@@ -129,7 +129,8 @@ class ApiTest(unittest.TestCase):
 
     # -- writes --------------------------------------------------------------
     def test_writes_need_the_token(self):
-        for path in ("/api/sync", "/api/import", "/api/backup", "/api/upload", "/api/cancel", "/api/settings"):
+        for path in ("/api/sync", "/api/import", "/api/backup", "/api/upload", "/api/cancel", "/api/settings",
+                     "/api/activity-note", "/api/training-settings"):
             code, _ = self.post(path, token=False)
             self.assertEqual(code, 403, path)
 
@@ -178,6 +179,54 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(code, 400)
         code, _ = self.post("/api/settings", json.dumps({"timezone": "Nowhere/Land"}).encode())
         self.assertEqual(code, 400)
+
+    def test_load_by_sport(self):
+        total = self.get("/api/load?days=30")
+        parts = [self.get(f"/api/load?days=30&sport={s}") for s in ("running", "cycling", "swimming", "other")]
+        self.assertAlmostEqual(sum(p["series"][-1]["fitness"] for p in parts if p["found"]), total["series"][-1]["fitness"], delta=.1)
+        self.assertEqual([p["found"] for p in parts], [True, False, False, True])
+        day = next(p for p in reversed(total["series"]) if p["load"])
+        self.assertAlmostEqual(self.get(f"/api/load/day?date={day['date']}")["points"], day["load"], delta=.2)
+        for bad in ("/api/load?sport=rowing", "/api/load/day?date=2026-03-01&sport=steps", "/api/load/day", "/api/load/day?date=2026-99-99"):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(self.base + bad, timeout=5)
+            with e.exception as reply:
+                self.assertEqual(reply.code, 400, bad)
+                self.assertTrue(json.loads(reply.read())["error"], bad)
+
+    def test_workout_notes(self):
+        run = next(a["id"] for a in self.get("/api/activities?type=running&days=0")["items"])
+
+        def note(**body):
+            return self.post("/api/activity-note", json.dumps(body).encode())
+
+        code, d = note(id=run, effort="race", official_distance_m=5000, official_seconds=1500, counting="exclude")
+        self.assertEqual((code, d["note"]["official_seconds"]), (200, 1500))
+        w = self.get(f"/api/workout?id={run}")
+        self.assertEqual((w["note"]["effort"], w["effort"]["how"], w["sport"]), ("race", "left out", "running"))
+        self.assertIn(run, [f["id"] for f in self.get("/api/load?days=3650")["flagged"]])
+        self.assertEqual(note(id=run, effort=None, official_distance_m=None, official_seconds=None, counting="auto"), (200, {"ok": True, "note": None}))
+        for status, body in ((400, {"id": run}), (400, {"id": run, "effort": "fast"}), (400, {"effort": "race"}), (400, {"id": "1", "effort": "race"}),
+                             (400, {"id": True, "effort": "race"}), (400, {"id": 2 ** 70, "effort": "race"}), (404, {"id": 1, "effort": "race"}),
+                             (400, {"id": run, "official_distance_m": -5, "official_seconds": 10})):
+            with self.subTest(body=body):
+                code, d = note(**body)
+                self.assertEqual((code, d["ok"]), (status, False))
+                self.assertTrue(d["message"])
+
+    def test_training_settings(self):
+        def save(**body):
+            return self.post("/api/training-settings", json.dumps(body).encode())
+
+        before = self.get("/api/state")["auto_sync"]["time"]
+        code, d = save(units="imperial", max_hr={"swimming": 172})
+        self.assertEqual((code, d["units"], d["max_hr"]["swimming"]["bpm"], d["max_hr"]["swimming"]["for_sport"]), (200, "imperial", 172, True))
+        self.assertEqual(self.post("/api/settings", b'{"auto_sync": false}')[0], 200)
+        self.assertEqual(self.get("/api/training-settings")["max_hr_chosen"], {"swimming": 172}, "saving other settings mustn't erase these")
+        self.assertEqual(self.get("/api/state")["auto_sync"]["time"], before)
+        for bad in ({}, {"max_hr": {"swimming": 20}}, {"max_hr": {"rowing": 190}}, {"units": "stone"}):
+            self.assertEqual(save(**bad)[0], 400, bad)
+        self.assertEqual(save(units=None, max_hr={"swimming": None})[1]["max_hr_chosen"], {})
 
     def test_backup_now(self):
         code, d = self.post("/api/backup")

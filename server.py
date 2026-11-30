@@ -38,6 +38,8 @@ sys.path.insert(0, str(PROJECT_DIR))
 import routes as routes_mod  # noqa: E402
 import backup as backup_mod  # noqa: E402
 import autosync  # noqa: E402
+import training  # noqa: E402
+from training import session_effort, zone_of  # noqa: E402, F401 - the same rules, under their old names
 WEB_DIR = PROJECT_DIR / "web"
 DB_PATH = Path(os.environ.get("GARMIN_DB") or PROJECT_DIR / "garmin.db")
 KEY_FILE = Path(
@@ -766,13 +768,19 @@ def workout_detail(conn, activity_id: int) -> dict:
     good_gps = bool(route) and w["route_quality"]["kind"] == "ok"
     if route:
         w["best_efforts"] = rank_efforts(conn, w, route) if good_gps else []
-        w["zones"] = hr_zones(conn, route.get("hr_hist") or {})
+        w["zones"] = hr_zones(conn, route.get("hr_hist") or {}, training.sport_of(w["type"]))
         if not good_gps:              # pace and hills from a track that isn't the workout mean nothing
             route["gap_pace"] = None
             for split in route.get("splits") or []:
                 split.pop("gap", None)
     if good_gps and w["type"] in ("running", "trail_running"):
         w["efficiency"] = run_efficiency(route.get("series"), w.get("avg_hr"), w.get("duration_s"))
+    w["sport"] = training.sport_of(w["type"])
+    w["note"] = user_notes(conn).get(activity_id)
+    if w["duplicate_of"] is None and w["start"]:
+        day = w["start"][:10]
+        mine = next((s for s in scored_sessions(conn, day) if s["id"] == activity_id), None)
+        w["effort"] = session_summary(mine) | {"max_hr": max_heart_rates(conn)[w["sport"]]} if mine else None
     w["collected"] = collected_streams(w, route)
     w["record"] = workout_record(w, payload, route)
     return w
@@ -823,56 +831,152 @@ def rank_efforts(conn, w: dict, route: dict) -> list[dict]:
     return out
 
 
-def zone_floors(conn) -> tuple:
-    """Heart-rate zone floors (zones 1-5), the max HR they top out at, and where
-    they came from: your Garmin Connect zones when set, otherwise 50/60/70/80/90 %
-    of the highest heart rate you've recorded."""
+def garmin_zones(conn) -> dict[str, dict]:
+    """Garmin Connect's heart-rate zones, by sport ("general" is its default)."""
     row = conn.execute("SELECT payload FROM raw_json WHERE metric = 'heart_rate_zones'"
                        " ORDER BY fetched_at DESC LIMIT 1").fetchone()
-    if row:
+    try:
+        zones = json.loads(row[0]) if row else []
+        return {{"DEFAULT": "general"}.get(z["sport"], str(z["sport"]).lower()): z for z in zones if z.get("zone1Floor")}
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return {}
+
+
+# What people tell the app about themselves and their workouts. It's in the
+# database so that backups include it, and in its own tables so that syncs and
+# imports never touch it. Workout ids don't change when Apple data is imported again.
+USER_TABLES = """
+CREATE TABLE IF NOT EXISTS user_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS user_notes (
+    activity_id INTEGER PRIMARY KEY, effort TEXT, official_distance_m REAL,
+    official_seconds REAL, counting TEXT, updated_at TEXT);
+"""
+NOTE_FIELDS = ("effort", "official_distance_m", "official_seconds", "counting")
+
+
+def user_settings(conn) -> dict:
+    if not _has_table(conn, "user_settings"):
+        return {}
+    return {k: json.loads(v) for k, v in conn.execute("SELECT key, value FROM user_settings")}
+
+
+def user_notes(conn) -> dict[int, dict]:
+    if not _has_table(conn, "user_notes"):
+        return {}
+    return {r[0]: dict(zip(NOTE_FIELDS, r[1:])) for r in conn.execute(
+        f"SELECT activity_id, {', '.join(NOTE_FIELDS)} FROM user_notes")}
+
+
+def save_settings(conn, changes: dict) -> None:
+    conn.executescript(USER_TABLES)
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for key, value in changes.items():
+        if value is None:
+            conn.execute("DELETE FROM user_settings WHERE key = ?", (key,))
+        else:
+            conn.execute("INSERT INTO user_settings VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET"
+                         " value = excluded.value, updated_at = excluded.updated_at", (key, json.dumps(value), now))
+    conn.commit()
+
+
+def save_note(conn, activity_id: int, changes: dict) -> None:
+    """Change only what was sent. Raises LookupError if there's no such workout."""
+    if not conn.execute("SELECT 1 FROM activities WHERE activity_id = ?", (activity_id,)).fetchone():
+        raise LookupError("no such workout")
+    conn.executescript(USER_TABLES)
+    note = {**dict.fromkeys(NOTE_FIELDS), **user_notes(conn).get(activity_id, {}), **changes}
+    conn.execute("DELETE FROM user_notes WHERE activity_id = ?", (activity_id,))
+    if any(v is not None for v in note.values()):
+        conn.execute(f"INSERT INTO user_notes (activity_id, {', '.join(NOTE_FIELDS)}, updated_at) VALUES (?,?,?,?,?,?)",
+                     (activity_id, *(note[f] for f in NOTE_FIELDS), datetime.now(timezone.utc).isoformat(timespec="seconds")))
+    conn.commit()
+
+
+def training_settings(conn) -> dict:
+    """Units and maximum heart rates: what was chosen, and what's used."""
+    saved = user_settings(conn)
+    units = saved.get("units")
+    if not units:
+        row = conn.execute("SELECT payload FROM raw_json WHERE metric = 'profile_settings' LIMIT 1").fetchone()
         try:
-            zs = json.loads(row[0])
-            z = next((x for x in zs if x.get("sport") == "RUNNING"), None) or \
-                next((x for x in zs if x.get("sport") == "DEFAULT"), None)
-            if z and z.get("zone1Floor"):
-                return ([z[f"zone{i}Floor"] for i in range(1, 6)], z.get("maxHeartRateUsed"),
-                        "Your Garmin Connect heart-rate zones")
-        except (ValueError, TypeError, KeyError):
-            pass
-    max_hr = conn.execute("SELECT MAX(max_hr) FROM activities WHERE duplicate_of IS NULL").fetchone()[0]
-    if not max_hr:
+            system = str((json.loads(row[0]).get("userData") or {}).get("measurementSystem") or "") if row else ""
+        except (ValueError, AttributeError):
+            system = ""
+        units = "imperial" if system.startswith("statute") else "metric"
+    return {"units": units, "units_chosen": "units" in saved, "max_hr": max_heart_rates(conn),
+            "max_hr_chosen": {k.removeprefix("max_hr."): v for k, v in saved.items() if k.startswith("max_hr.")}}
+
+
+def max_heart_rates(conn) -> dict[str, dict]:
+    saved = {k.removeprefix("max_hr."): v for k, v in user_settings(conn).items() if k.startswith("max_hr.")}
+    garmin = {sport: z.get("maxHeartRateUsed") for sport, z in garmin_zones(conn).items() if z.get("maxHeartRateUsed")}
+    got = training.max_hr_by_sport(saved, garmin, [])
+    if all(v["bpm"] for v in got.values()):
+        return got
+    has_routes = _has_table(conn, "routes")
+    seen = [{"hist": json.loads(h) if h else None, "max_hr": m} for h, m in conn.execute(
+        "SELECT " + ("r.hr_hist" if has_routes else "NULL") + ", a.max_hr FROM activities a"
+        + (" LEFT JOIN routes r ON r.activity_id = a.activity_id" if has_routes else "") + " WHERE a.duplicate_of IS NULL")]
+    return training.max_hr_by_sport(saved, garmin, seen)
+
+
+def zone_floors(conn, sport: str = "running") -> tuple:
+    """Heart-rate zone floors (zones 1-5) for showing time in zones, the max HR
+    they top out at, and where they came from: that sport's Garmin Connect
+    zones, then Garmin's general ones, then 50/60/70/80/90 % of maximum.
+    Training load doesn't use these; see training.effort_floors."""
+    zones = garmin_zones(conn)
+    for key, name in ((sport, "Your Garmin Connect heart-rate zones"),
+                      ("general", "Your general Garmin Connect heart-rate zones")):
+        z = zones.get(key)
+        if z and all(z.get(f"zone{i}Floor") for i in range(1, 6)):
+            return [z[f"zone{i}Floor"] for i in range(1, 6)], z.get("maxHeartRateUsed"), name
+    used = max_heart_rates(conn)[sport]
+    if not used["bpm"]:
         return None, None, None
-    return ([round(max_hr * f) for f in (0.5, 0.6, 0.7, 0.8, 0.9)], max_hr,
-            f"50–90 % of your highest recorded heart rate ({round(max_hr)} bpm)")
+    return ([round(used["bpm"] * f) for f in training.ZONE_STARTS], used["bpm"],
+            f"50–90 % of {round(used['bpm'])} bpm ({used['source']})")
 
 
-def zone_of(bpm: float, floors: list) -> int:
-    """0 below zone 1, otherwise 1-5."""
-    return sum(1 for f in floors if bpm >= f)
+def scored_sessions(conn, since: str | None = None) -> list[dict]:
+    """Every workout, with what it adds to training time and load. Copies of the
+    same session are merged, borrowing heart rate from a copy that has it."""
+    has_routes = _has_table(conn, "routes")
+    # A few days early, so a session that began before `since` still overlaps properly.
+    early = _shift(since, -15) if since else "0000"
+    rows = conn.execute(
+        "SELECT a.activity_id, a.duplicate_of, a.type, a.start_time_local, a.duration_s, a.distance_m, a.calories,"
+        " a.avg_hr, a.max_hr, a.name, " + ("r.hr_hist" if has_routes else "NULL") + " FROM activities a"
+        + (" LEFT JOIN routes r ON r.activity_id = a.activity_id" if has_routes else "")
+        + " WHERE a.start_time_local IS NOT NULL AND substr(a.start_time_local,1,10) >= ?"
+          " ORDER BY a.start_time_local, a.activity_id", (early,)).fetchall()
+    keys = ("id", "copy_of", "type", "start", "seconds", "meters", "calories", "avg_hr", "max_hr", "name", "hist")
+    every = [dict(zip(keys, r)) for r in rows]
+    main = {s["id"]: s for s in every if s["copy_of"] is None}
+    for s in every:
+        s["hist"] = json.loads(s["hist"]) if s["hist"] else None
+    for s in every:
+        original = main.get(s["copy_of"])
+        if original and s["hist"] and not original["hist"]:
+            original["hist"] = s["hist"]
+        if original and s["avg_hr"] and not original["avg_hr"]:
+            original["avg_hr"] = s["avg_hr"]
+    choices = {i: n["counting"] for i, n in user_notes(conn).items() if n["counting"]}
+    out = training.score(list(main.values()), max_heart_rates(conn), choices)
+    return [s for s in out if not since or s["start"][:10] >= since]
 
 
-def session_effort(hist: dict | None, avg_hr: float | None, seconds: float | None,
-                   floors: list | None) -> tuple:
-    """Edwards' training load (TRIMP): minutes in each heart-rate zone times the
-    zone number, so an hour easy scores 60-120 and an hour hard 240-300.
-
-    Uses every heart-rate sample on the route when there is one; otherwise the
-    session's average heart rate for its whole duration (an estimate, flagged).
-    Returns (points, "samples" | "average" | None)."""
-    if not floors:
-        return None, None
-    if hist:
-        return round(sum(t / 60.0 * zone_of(float(b), floors) for b, t in hist.items()), 1), "samples"
-    if avg_hr and seconds:
-        return round(seconds / 60.0 * zone_of(avg_hr, floors), 1), "average"
-    return None, None
+def session_summary(s: dict) -> dict:
+    return {**{k: s[k] for k in ("id", "type", "sport", "start", "seconds", "points", "how", "flag", "choice", "included", "counted_s")},
+            "title": workout_title({"type": s["type"], "start": s["start"], "name": s["name"], "source": "garmin" if s["name"] else None}),
+            "overlap_s": round((s["seconds"] or 0) - s["counted_s"]) if s["included"] else 0}
 
 
-def hr_zones(conn, hist: dict) -> dict | None:
+def hr_zones(conn, hist: dict, sport: str = "running") -> dict | None:
     """Time in each heart-rate zone for one session."""
     if not hist:
         return None
-    floors, max_hr, source = zone_floors(conn)
+    floors, max_hr, source = zone_floors(conn, sport)
     if not floors:
         return None
     secs = [0.0] * 6     # [below zone 1, z1..z5]
@@ -1350,14 +1454,14 @@ def build_training(conn) -> dict:
     """Activity-derived aggregates: volume, consistency, mix, records."""
     today = local_today()
     since = (today - timedelta(days=370)).isoformat()
-    per_day = {
-        row[0]: {"sessions": row[1], "seconds": row[2] or 0, "meters": row[3] or 0}
-        for row in conn.execute(
-            "SELECT substr(start_time_local, 1, 10), COUNT(*), SUM(duration_s),"
-            " SUM(distance_m) FROM activities"
-            " WHERE duplicate_of IS NULL AND start_time_local IS NOT NULL"
-            " AND substr(start_time_local,1,10) >= ? GROUP BY 1", (since,))
-    }
+    everything = scored_sessions(conn)
+    scored = [s for s in everything if s["start"][:10] >= since]
+    per_day: dict = {}
+    for s in scored:
+        d = per_day.setdefault(s["start"][:10], {"sessions": 0, "seconds": 0, "meters": 0})
+        d["sessions"] += 1
+        d["seconds"] += s["counted_s"]                 # overlaps and likely mistakes count once or not at all
+        d["meters"] += (s["meters"] or 0) if s["included"] else 0
     streak, cursor = 0, today
     if cursor.isoformat() not in per_day:
         cursor -= timedelta(days=1)
@@ -1367,28 +1471,17 @@ def build_training(conn) -> dict:
 
     # Training load per day for the weekly chart's Effort view.
     monday = today - timedelta(days=today.weekday())
-    floors, _, zone_source = zone_floors(conn)
-    load: dict = defaultdict(lambda: {"effort": 0.0, "with_hr": 0, "estimated": 0, "no_hr": 0})
-    has_routes = _has_table(conn, "routes")
-    for day, hist, avg_hr, secs in conn.execute(
-            "SELECT substr(a.start_time_local, 1, 10), "
-            + ("r.hr_hist" if has_routes else "NULL") +
-            ", a.avg_hr, a.duration_s FROM activities a"
-            + (" LEFT JOIN routes r ON r.activity_id = a.activity_id" if has_routes else "") +
-            " WHERE a.duplicate_of IS NULL AND substr(a.start_time_local,1,10) >= ?",
-            ((monday - timedelta(weeks=13)).isoformat(),)):
-        pts, how = session_effort(json.loads(hist) if hist else None, avg_hr, secs, floors)
-        d = load[day]
-        if pts is None:
-            d["no_hr"] += 1
-        else:
-            d["effort"] += pts
-            d["with_hr" if how == "samples" else "estimated"] += 1
+    load: dict = defaultdict(lambda: {"effort": 0.0, "with_hr": 0, "estimated": 0, "no_hr": 0, "left_out": 0})
+    kinds = {"samples": "with_hr", "average": "estimated", "no heart rate": "no_hr", "left out": "left_out"}
+    for s in scored:
+        d = load[s["start"][:10]]
+        d["effort"] += s["points"] or 0
+        d[kinds[s["how"]]] += 1
 
     weeks = []
     for i in range(13, -1, -1):
         start = monday - timedelta(weeks=i)
-        total = {"sessions": 0, "seconds": 0, "meters": 0, "effort": 0.0, "with_hr": 0, "estimated": 0, "no_hr": 0}
+        total = {"sessions": 0, "seconds": 0, "meters": 0, "effort": 0.0, "with_hr": 0, "estimated": 0, "no_hr": 0, "left_out": 0}
         for offset in range(7):
             key = (start + timedelta(days=offset)).isoformat()
             for src in (per_day.get(key), load.get(key)):
@@ -1399,49 +1492,38 @@ def build_training(conn) -> dict:
                       "end": (start + timedelta(days=6)).isoformat(),
                       "label": start.strftime("%-d %b"), **total})
 
-    def window(days: int) -> dict:
-        start = (today - timedelta(days=days - 1)).isoformat()
-        row = conn.execute(
-            "SELECT COUNT(*), SUM(duration_s), SUM(distance_m), SUM(calories)"
-            " FROM activities WHERE duplicate_of IS NULL"
-            " AND substr(start_time_local,1,10) >= ?", (start,)).fetchone()
-        return {"sessions": row[0] or 0, "seconds": row[1] or 0,
-                "meters": row[2] or 0, "calories": row[3] or 0}
+    def total(start: date | None = None, end: date | None = None) -> dict:
+        out = {"sessions": 0, "seconds": 0, "meters": 0, "calories": 0}
+        for s in scored:
+            if (start is None or s["start"][:10] >= start.isoformat()) and (end is None or s["start"][:10] <= end.isoformat()):
+                out["sessions"] += 1
+                out["seconds"] += s["counted_s"]
+                if s["included"]:
+                    out["meters"] += s["meters"] or 0
+                    out["calories"] += s["calories"] or 0
+        return out
 
-    def mix(days: int | None) -> list:
-        clause, args = "duplicate_of IS NULL", []
-        if days:
-            clause += " AND substr(start_time_local,1,10) >= ?"
-            args.append((today - timedelta(days=days - 1)).isoformat())
-        return [{"type": r[0] or "other", "sessions": r[1], "seconds": r[2] or 0,
-                 "meters": r[3] or 0}
-                for r in conn.execute(
-                    f"SELECT type, COUNT(*), SUM(duration_s), SUM(distance_m)"
-                    f" FROM activities WHERE {clause} GROUP BY type ORDER BY 3 DESC LIMIT 8",
-                    args)]
+    def mix(rows: list[dict]) -> list:
+        out: dict[str, dict] = {}
+        for s in rows:
+            m = out.setdefault(s["type"] or "other", {"type": s["type"] or "other", "sessions": 0, "seconds": 0, "meters": 0})
+            m["sessions"] += 1
+            m["seconds"] += s["counted_s"]
+            m["meters"] += (s["meters"] or 0) if s["included"] else 0
+        return sorted(out.values(), key=lambda m: -m["seconds"])[:8]
 
     prev_monday = monday - timedelta(weeks=1)
-    last_week = conn.execute(
-        "SELECT COUNT(*), SUM(duration_s), SUM(distance_m), SUM(calories) FROM activities"
-        " WHERE duplicate_of IS NULL AND substr(start_time_local,1,10) BETWEEN ? AND ?",
-        (prev_monday.isoformat(), (monday - timedelta(days=1)).isoformat())).fetchone()
-
-    # The fair comparison part-way through a week: last week up to the same weekday.
-    so_far = conn.execute(
-        "SELECT COUNT(*), SUM(duration_s), SUM(distance_m), SUM(calories) FROM activities"
-        " WHERE duplicate_of IS NULL AND substr(start_time_local,1,10) BETWEEN ? AND ?",
-        (prev_monday.isoformat(), (today - timedelta(days=7)).isoformat())).fetchone()
+    last_90 = (today - timedelta(days=89)).isoformat()
 
     return {
         "per_day": per_day, "streak": streak, "weeks": weeks,
-        "effort_zones": zone_source,
-        "this_week": window(today.weekday() + 1),
-        "last_week": {"sessions": last_week[0] or 0, "seconds": last_week[1] or 0,
-                      "meters": last_week[2] or 0, "calories": last_week[3] or 0},
-        "last_week_so_far": {"sessions": so_far[0] or 0, "seconds": so_far[1] or 0,
-                             "meters": so_far[2] or 0, "calories": so_far[3] or 0},
-        "last_7": window(7), "last_28": window(28),
-        "mix_90": mix(90), "mix_all": mix(None),
+        "max_hr": max_heart_rates(conn),
+        "this_week": total(monday),
+        "last_week": total(prev_monday, monday - timedelta(days=1)),
+        # The fair comparison part-way through a week: last week up to the same weekday.
+        "last_week_so_far": total(prev_monday, today - timedelta(days=7)),
+        "last_7": total(today - timedelta(days=6)), "last_28": total(today - timedelta(days=27)),
+        "mix_90": mix([s for s in scored if s["start"][:10] >= last_90]), "mix_all": mix(everything),
     }
 
 
@@ -1598,40 +1680,41 @@ def metric_insights(key: str, rows: list, points: list) -> dict:
     return out
 
 
-def training_load(conn, days: int = 180) -> dict:
-    """Fitness (42-day), fatigue (7-day) and form (fitness − fatigue) from daily
-    effort: a simplified form of Banister's model, not fitted to the person."""
-    floors, _, zone_source = zone_floors(conn)
-    if not floors:
-        return {"found": False}
-    has_routes = _has_table(conn, "routes")
-    daily: dict[str, float] = defaultdict(float)
-    for day, hist, avg_hr, secs in conn.execute(
-            "SELECT substr(a.start_time_local, 1, 10), " + ("r.hr_hist" if has_routes else "NULL") +
-            ", a.avg_hr, a.duration_s FROM activities a"
-            + (" LEFT JOIN routes r ON r.activity_id = a.activity_id" if has_routes else "") +
-            " WHERE a.duplicate_of IS NULL AND a.start_time_local IS NOT NULL"):
-        pts, _ = session_effort(json.loads(hist) if hist else None, avg_hr, secs, floors)
-        if pts:
-            daily[day] += pts
-    if not daily:
-        return {"found": False}
-    start, end = date.fromisoformat(min(daily)), local_today()
-    ctl = atl = 0.0
-    series = []
-    d = start
-    while d <= end:
-        load = daily.get(d.isoformat(), 0.0)
-        ctl += (load - ctl) / 42
-        atl += (load - atl) / 7
-        series.append({"date": d.isoformat(), "load": round(load), "fitness": round(ctl, 1),
-                       "fatigue": round(atl, 1), "form": round(ctl - atl, 1)})
-        d += timedelta(days=1)
-    return {"found": True, "series": series[-days:], "zones": zone_source,
-            "note": "Each day's effort is minutes in each heart-rate zone × the zone number. Fitness is its "
-                    "42-day exponentially weighted average, fatigue the 7-day one, and form is fitness minus "
-                    "fatigue: a simplified model based on Banister's, with the same settings for everyone "
-                    "rather than fitted to you. It only includes sessions with heart rate."}
+def training_load(conn, days: int = 180, sport: str | None = None) -> dict:
+    """Long-term load (42-day), short-term load (7-day) and balance from daily
+    effort, for one sport or all of them. A simplified form of Banister's model,
+    not fitted to the person. Worked out on the whole history, then cut to
+    `days`, so changing the period never changes a day's value."""
+    every = scored_sessions(conn)
+    scored = [s for s in every if sport in (None, s["sport"])]
+    limits = max_heart_rates(conn)
+    series = training.load_series(training.daily_points(scored), local_today(), (sport,) if sport else training.SPORTS)
+    if not series:
+        return {"found": False, "sport": sport, "coverage": training.coverage(scored), "max_hr": limits}
+    shown = series[-days:]
+    recent = [s for s in scored if s["start"][:10] >= shown[0]["date"]]
+    building = [b for b in training.building(scored) if b["until"] >= shown[0]["date"]]
+    kinds: dict[str, float] = defaultdict(float)          # what's in Other
+    for s in recent:
+        if s["sport"] == "other" and s["points"]:
+            kinds[s["type"] or "other"] += s["points"]
+    return {"found": True, "sport": sport, "series": shown, "coverage": training.coverage(recent),
+            "building": building, "max_hr": {k: v for k, v in limits.items() if sport in (None, k)},
+            "other_types": [{"type": k, "points": round(v)} for k, v in sorted(kinds.items(), key=lambda x: -x[1])],
+            "flagged": [session_summary(s) for s in recent if s["flag"] or s["choice"]],
+            "note": "Effort is minutes in each heart-rate zone (50, 60, 70, 80 and 90 % of maximum) × the zone number "
+                    "(Edwards). Long-term load is its 42-day weighted average, short-term load the 7-day one, and "
+                    "balance is yesterday's long-term minus yesterday's short-term load, so it shows how fresh you were "
+                    "before today. Other apps call these fitness, fatigue and form. It's a simplified model based on "
+                    "Banister's, with the same settings for everyone. It adds up heart-rate effort only: an hour of "
+                    "running, cycling and swimming affects your body differently."}
+
+
+def load_day(conn, day: str, sport: str | None = None) -> dict:
+    """How one day's effort was worked out, session by session."""
+    sessions = [session_summary(s) for s in scored_sessions(conn, day)
+                if s["start"][:10] == day and sport in (None, s["sport"])]
+    return {"date": day, "sport": sport, "sessions": sessions, "points": round(sum(s["points"] or 0 for s in sessions), 1)}
 
 
 def run_efficiency(series: list, avg_hr: float | None, seconds: float | None) -> dict | None:
@@ -2155,12 +2238,17 @@ def week_detail(conn, start: str | None) -> dict:
                           (days[0], days[-1])):
         w = _workout_row(r)
         workouts.append({k: w.get(k) for k in ("id", "name", "type", "start", "distance_m", "duration_s", "avg_hr", "calories")})
+    counted = {s["id"]: s for s in scored_sessions(conn, days[0])}
+    for w in workouts:
+        s = counted.get(w["id"])
+        w["left_out"] = bool(s and not s["included"])
+        w["counted_s"] = s["counted_s"] if s else w["duration_s"] or 0
     by_type: dict[str, dict] = {}
     for w in workouts:
         t = by_type.setdefault(w["type"] or "other", {"type": w["type"] or "other", "count": 0, "duration_s": 0.0, "distance_m": 0.0})
         t["count"] += 1
-        t["duration_s"] += w["duration_s"] or 0
-        t["distance_m"] += w["distance_m"] or 0
+        t["duration_s"] += w["counted_s"]
+        t["distance_m"] += 0 if w["left_out"] else w["distance_m"] or 0
     # Training load across the week.
     load = None
     tl = training_load(conn, max(60, (today - monday).days + 60))
@@ -2204,8 +2292,8 @@ def week_detail(conn, start: str | None) -> dict:
         sentences.append({"text": f"Busiest day: {(monday + timedelta(days=i)).strftime('%A')}, {steps['daily'][i]:,.0f} steps.",
                           "favourable": None, "day": days[i]})
     if workouts:
-        longest = max(workouts, key=lambda w: w["duration_s"] or 0)
-        sentences.append({"text": f"{len(workouts)} workout{'s' if len(workouts) != 1 else ''}, {sum(w['duration_s'] or 0 for w in workouts) / 3600:.1f} h in all; "
+        longest = max(workouts, key=lambda w: w["counted_s"])
+        sentences.append({"text": f"{len(workouts)} workout{'s' if len(workouts) != 1 else ''}, {sum(w['counted_s'] for w in workouts) / 3600:.1f} h in all; "
                                   f"the longest was {pretty_type(longest['type'])} on {date.fromisoformat(longest['start'][:10]).strftime('%A')}.",
                           "favourable": None, "workout": longest["id"]})
     for fl in flags:
@@ -2434,7 +2522,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path in ("/api/metric", "/api/activities", "/api/workouts", "/api/workout",
                     "/api/catalog", "/api/day", "/api/rhythm", "/api/sleep", "/api/load",
-                    "/api/efficiency", "/api/correlate", "/api/group", "/api/week"):
+                    "/api/load/day", "/api/training-settings", "/api/efficiency", "/api/correlate", "/api/group", "/api/week"):
             q = parse_qs(route.query)
             arg = lambda k, d="": (q.get(k) or [d])[0]
             try:
@@ -2465,8 +2553,18 @@ class Handler(BaseHTTPRequestHandler):
                     payload = rhythm(conn, arg("name"), days)
                 elif path == "/api/sleep":
                     payload = sleep_detail(conn, days)
+                elif path in ("/api/load", "/api/load/day") and arg("sport") not in ("", *training.SPORTS):
+                    self._json(400, {"error": f"sport must be one of: {', '.join(training.SPORTS)}"})
+                    return
                 elif path == "/api/load":
-                    payload = training_load(conn, days or 180)
+                    payload = training_load(conn, days or 180, arg("sport") or None)
+                elif path == "/api/load/day":
+                    if not _is_day(arg("date")):
+                        self._json(400, {"error": "date must look like 2026-03-01"})
+                        return
+                    payload = load_day(conn, arg("date"), arg("sport") or None)
+                elif path == "/api/training-settings":
+                    payload = training_settings(conn)
                 elif path == "/api/week":
                     payload = week_detail(conn, arg("start") or None)
                 elif path == "/api/group":
@@ -2572,6 +2670,32 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"ok": False, "message": str(e)})
                 return
             self._json(200, {"ok": True, "auto_sync": auto_sync_state()})
+            return
+
+        if path in ("/api/activity-note", "/api/training-settings"):
+            body = self._read_json()
+            if not DB_PATH.exists():
+                self._json(409, {"ok": False, "message": "There's no data yet. Sync or import first."})
+                return
+            conn = sqlite3.connect(DB_PATH, timeout=30)
+            try:
+                if path == "/api/training-settings":
+                    save_settings(conn, training.clean_settings(body))
+                    self._json(200, {"ok": True, **training_settings(conn)})
+                else:
+                    changes = training.clean_note(body)
+                    if isinstance(body.get("id"), bool) or not isinstance(body.get("id"), int) or abs(body["id"]) >= 2 ** 63:
+                        raise ValueError("id must be a workout's id")
+                    save_note(conn, body["id"], changes)
+                    self._json(200, {"ok": True, "note": user_notes(conn).get(body["id"])})
+            except ValueError as e:
+                self._json(400, {"ok": False, "message": str(e)})
+            except LookupError as e:
+                self._json(404, {"ok": False, "message": str(e)})
+            except sqlite3.OperationalError:
+                self._json(503, {"ok": False, "message": "The database is busy. Try again in a moment."})
+            finally:
+                conn.close()
             return
 
         if path == "/api/upload":

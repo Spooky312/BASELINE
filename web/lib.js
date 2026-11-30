@@ -112,6 +112,8 @@ function dayLabel(iso, withYear) {
   if (withYear || d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
   return d.toLocaleDateString(undefined, opts);
 }
+// +3, -3 or 0, and never "-0".
+const signed = (n, d = 0) => { const r = Number(Number(n).toFixed(d)) || 0; return (r > 0 ? "+" : "") + nf(r, d); };
 // Your own calendar day as YYYY-MM-DD. toISOString() would give the UTC day,
 // which is the wrong one for part of every day outside the UK.
 const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -196,6 +198,15 @@ function useFetch(url) {
     return () => { live = false; };
   }, [url]);
   return state;
+}
+/* Save something. Resolves to the reply, with ok: false and a message if it didn't work. */
+async function postJson(url, body) {
+  try {
+    const r = await fetch(url, { method: "POST", body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", "X-Sync-Token": window.__SYNC_TOKEN__ } });
+    const d = await r.json();
+    return r.ok ? d : { ok: false, message: d.message || d.error || "That didn't work. Try again." };
+  } catch { return { ok: false, message: "Couldn't reach Baseline. Check it's running, then try again." }; }
 }
 function useMounted(delay = 40) {
   const [on, set] = useState(false);
@@ -767,8 +778,8 @@ function SourceChip({ src }) {
 }
 
 window.H = { html, useState, useEffect, useRef, useMemo, useCallback, reduced,
-  nf, dur, clock, ago, dayLabel, isoDay, mondayOf, timeOf, pretty, esc, M, metaOf, fmtVal, unitOf,
-  useCountUp, CountUp, useFetch, useMounted, useWidth, isDark, press, Readout,
+  nf, signed, dur, clock, ago, dayLabel, isoDay, mondayOf, timeOf, pretty, esc, M, metaOf, fmtVal, unitOf,
+  useCountUp, CountUp, useFetch, postJson, useMounted, useWidth, isDark, press, Readout,
   Icon, Badge, Arc, Ring, Dial, RangeBar, BrandMark, Sparkline, LineChart, Bars, Donut,
   typeColor, typeIcon, RouteThumb, RouteMap, MapModal, Skel, Delta, SourceChip, haversine };
 })();

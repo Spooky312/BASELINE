@@ -3,7 +3,7 @@
    session) · Data (curiosity) · Sources (setup, kept out of the way). */
 (function () {
 const { html, useState, useEffect, useMemo, useRef, useWidth, nf, dur, clock, ago, dayLabel, isoDay, mondayOf, timeOf, pretty, esc,
-  metaOf, fmtVal, unitOf, CountUp, useFetch, press, Readout, Icon, Badge, Dial, RangeBar, Sparkline, LineChart,
+  metaOf, fmtVal, unitOf, CountUp, useFetch, postJson, press, Readout, Icon, Badge, Dial, RangeBar, Sparkline, LineChart,
   Bars, Donut, typeColor, typeIcon, RouteThumb, RouteMap, MapModal, Skel, Delta, SourceChip } = window.H;
 
 const BODY = ["sleep_seconds", "hrv", "resting_hr", "walking_hr", "respiration", "vo2max", "body_battery", "stress", "spo2", "weight"];
@@ -273,7 +273,7 @@ function WeeklyVolume({ t, nav }) {
          + (mode === "effort" && (w.no_hr || w.estimated) ? ` (${[w.estimated && `${w.estimated} from average HR`, w.no_hr && `${w.no_hr} without heart rate`].filter(Boolean).join(", ")})` : "")}`}
        action=${w => w.sessions ? { label: "View workouts", onClick: () => nav(`workouts?${qs({ from: w.start, to: w.end })}`) } : null}/></div>
     ${mode === "effort" && html`<div class="dim" style=${{ fontSize: "11.5px", marginTop: "8px", lineHeight: 1.45 }}>
-      ${`Effort = minutes in each heart-rate zone × the zone number (Edwards' training load), so an easy hour scores about 60–120 and a hard one 240–300. Zones: ${t.effort_zones || "not available"}.`}
+      ${`Effort = minutes in each heart-rate zone (50, 60, 70, 80 and 90 % of your maximum) × the zone number (Edwards' training load), so an easy hour scores about 60–120 and a hard one 240–300.`}
       ${(missing || estimated) ? ` ${[estimated && `${estimated} session${estimated === 1 ? "" : "s"} used average heart rate`, missing && `${missing} had no heart rate and add nothing`].filter(Boolean).join("; ")}.` : ""}</div>`}
   </div>`;
 }
@@ -546,7 +546,8 @@ function download(name, text, type) {
 }
 
 function Workout({ id, nav }) {
-  const { data: w } = useFetch(`/api/workout?id=${id}`);
+  const [version, setVersion] = useState(0);
+  const { data: w } = useFetch(`/api/workout?id=${id}&v=${version}`);
   const [open, setOpen] = useState(false);
   const [span, setSpan] = useState(null);         // highlighted stretch: {from, to, label} in metres
   const [cursor, setCursor] = useState(null);     // hovered distance, km
@@ -582,6 +583,7 @@ function Workout({ id, nav }) {
     elev != null && ["Elevation gain", nf(elev) + " m"], w.calories && ["Active energy", nf(w.calories) + " kcal"],
     w.avg_hr && ["Avg heart rate", Math.round(w.avg_hr) + " bpm"], w.max_hr && ["Max heart rate", Math.round(w.max_hr) + " bpm"],
     sensors.cadence && ["Avg cadence", Math.round(sensors.cadence.avg) + (/cycl|bik|ride|bmx|mtb/.test(w.type) ? " rpm" : " spm")], sensors.power && ["Avg power", Math.round(sensors.power.avg) + " W"],
+    w.effort?.points != null && ["Effort", `${nf(w.effort.points)}${w.effort.how === "average" ? " (estimate)" : ""}`],
     sensors.stride && ["Avg stride", nf(sensors.stride.avg, 2) + " m"], fastest && ["Best km", clock(fastest) + " /km"],
     q?.distance_off && ["GPS distance", `${nf(r.distance_m / 1000, 2)} km: more than 2 % off your watch, so best efforts may be off too`],
     w.efficiency && ["Aerobic decoupling", `${w.efficiency.decoupling > 0 ? "+" : ""}${w.efficiency.decoupling} %`],
@@ -637,6 +639,9 @@ function Workout({ id, nav }) {
               <div style=${{ color: "var(--dim)" }}><${Icon} name=${q?.kind === "stationary" ? "home" : "map"} size=${32} stroke=${1.7}/></div>
               <div class="muted" style=${{ marginTop: "6px", fontSize: "14px" }}>${q?.kind === "stationary" ? q.note : "No GPS route was recorded for this workout."}</div></div>`}</div>
         ${q?.kind === "partial" && html`<div class="note" style=${{ marginTop: "10px" }}>${q.note}</div>`}
+        ${(w.effort?.flag || w.effort?.choice) && html`<div class="note" style=${{ marginTop: "10px" }}>
+          <b>${w.effort.included ? "Counted in your training" : "Left out of your training totals and load"}</b>
+          <${window.Views.CountChoice} s=${w.effort} onSaved=${() => setVersion(v => v + 1)}/></div>`}
         ${!stacked && html`<div style=${{ marginTop: "12px" }}><${Matched} w=${w} nav=${nav}/></div>`}
       </div>
 

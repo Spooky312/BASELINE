@@ -145,3 +145,9 @@ test("a date is your own calendar day, whatever the time zone", () => {
     }
   } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; }
 });
+
+test("a balance near zero is 0, never -0", () => {
+  const { signed } = load().H;
+  assert.deepEqual([-0.4, 0.4, -0.6, 12.34, 0].map(n => signed(n)), ["0", "0", "-1", "+12", "0"]);
+  assert.deepEqual([-0.04, -0.06].map(n => signed(n, 1)), ["0", "-0.1"].map(x => x === "0" ? load().H.nf(0, 1) : x));
+});

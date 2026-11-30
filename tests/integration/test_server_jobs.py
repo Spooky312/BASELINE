@@ -136,6 +136,41 @@ class Importing(ServerTest):
         undo.run_app("backup.py", "--db", str(self.srv.db), "--restore", saved)
         self.assertEqual(self.steps(), 1000, "the running app shows the restored data")
 
+    def test_choices_survive_an_import_and_come_back_with_a_backup(self):
+        """Marked efforts and maximum heart rates are in the database, not in a file that backups miss."""
+        export = (b'<?xml version="1.0"?><HealthData><ExportDate value="2026-03-02 10:00:00 +0000"/>'
+                  b'<Workout workoutActivityType="HKWorkoutActivityTypeRunning" sourceName="w" duration="30" durationUnit="min" '
+                  b'startDate="2026-03-01 09:00:00 +0000" endDate="2026-03-01 09:30:00 +0000"/></HealthData>')
+        self.serve()
+
+        def load_export():
+            self.assertEqual(self.call("/api/upload", export, headers={"X-Filename": "export.xml"})[0], 200)
+            name = self.call("/api/state")[1]["imports"][0]["name"]
+            self.assertEqual(self.call("/api/import", {"file": name})[0], 200)
+            self.assertEqual(self.finished()["exit_code"], 0)
+
+        self.assertEqual(self.call("/api/training-settings", {"units": "metric"})[0], 409, "nothing to save it in yet")
+        load_export()
+        run = self.call("/api/activities?days=0")[1]["items"][0]["id"]
+        self.assertEqual(self.call("/api/activity-note", {"id": run, "effort": "race"})[0], 200)
+        self.assertEqual(self.call("/api/training-settings", {"max_hr": {"running": 191}})[0], 200)
+
+        def kept():
+            return (self.call(f"/api/workout?id={run}")[1]["note"] or {}).get("effort"), self.call("/api/training-settings")[1]["max_hr_chosen"]
+
+        load_export()
+        self.assertEqual(kept(), ("race", {"running": 191}), "the same workout keeps its id")
+        self.assertTrue(self.call("/api/backup", {})[1]["ok"])
+        saved = self.call("/api/state")[1]["backups"]["latest"][0]["name"]
+        self.call("/api/activity-note", {"id": run, "effort": None})
+        self.call("/api/training-settings", {"max_hr": {"running": None}})
+        self.assertEqual(kept(), (None, {}))
+        undo = CommandTest()
+        undo.setUp()
+        self.addCleanup(undo.doCleanups)
+        undo.run_app("backup.py", "--db", str(self.srv.db), "--restore", saved)
+        self.assertEqual(kept(), ("race", {"running": 191}))
+
     def test_only_listed_files_can_be_imported(self):
         self.serve()
         for name in ("../../etc/passwd", "/etc/passwd", "server.py", "", None):
