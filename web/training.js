@@ -260,7 +260,7 @@ function TrainingMetric({ arg, query, nav }) {
             unfinished=${!!last.so_far} label=${p => dayMonth(p.date)} action=${open} hint="Dashed: average of finished weeks"
             detail=${p => html`<strong style=${{ color: "var(--text)" }}>${fmt(p.value)}</strong>${` · ${weekName(p)} · ${p.n} workout${p.n === 1 ? "" : "s"}`}`}/>`
         : html`<${LineChart} points=${points} kind=${m.shown_by === "week" ? "line" : "dots"} color=${color} fmt=${fmt} loading=${loading} label=${m.label} height=${220}
-            invert=${FASTER_IS_LOWER.has(m.fmt)} action=${open} refs=${m.refs}
+            axis=${v => fmt(v).split(" ")[0]} invert=${FASTER_IS_LOWER.has(m.fmt)} action=${open} refs=${m.refs}
             describe=${p => [p.so_far && "so far", p.how === "average" && "estimated from average heart rate", p.pace && show("pace", p.pace),
               m.fmt === "strokes_min" && `${show("per_stroke", p.per_stroke, p)} a stroke`, m.fmt === "per_stroke" && show("strokes_min", p.rate),
               p.longest && `${kmOrMiles(p.metres)}, against ${kmOrMiles(p.longest)} before`, p.note].filter(Boolean).join(" · ")}/>`}

@@ -477,7 +477,7 @@ function PickBar({ picker, children, hint, action }) {
    (HRV, weight): daily readings are then small dots, in every period.
    `marks` highlights a set of dates; `pinDate` picks one from outside. */
 function LineChart({ points, color, fmt, height = 220, band, kind = "line", onPick, marks, pinDate, hint, usual, refs, trend, flags, loading,
-                     label = "Chart", invert = false, action, describe }) {
+                     label = "Chart", invert = false, action, describe, axis = fmt }) {
   const [box, W] = useWidth();
   const key = points && points.length ? `${points.length}|${points[0].date}|${points[points.length - 1].date}` : "";
   const picker = usePicker(points?.length || 0, { resetKey: key, onPick: i => onPick && onPick(i == null ? null : points[i]) });
@@ -533,7 +533,7 @@ function LineChart({ points, color, fmt, height = 220, band, kind = "line", onPi
       ${band && html`<path data-band d=${outline(points.filter(p => p.lo != null), p => p.lo, p => p.hi)} fill=${color} opacity=".16"/>`}
       ${ticks.map((t, i) => html`<g key=${i}>
         <line x1=${L} x2=${W - R} y1=${y(t)} y2=${y(t)} stroke="var(--outline)"/>
-        <text x=${L - 8} y=${y(t) + 4} text-anchor="end" font-size="11" fill="var(--dim)">${fmt(t)}</text></g>`)}
+        <text x=${L - 8} y=${y(t) + 4} text-anchor="end" font-size="11" fill="var(--dim)">${axis(t)}</text></g>`)}
       ${lineRefs.map((r, k) => html`<line key=${"r" + k} x1=${L} x2=${W - R} y1=${y(r.value)} y2=${y(r.value)} stroke="var(--text)" stroke-opacity=".4" stroke-dasharray=${k ? "2 4" : "6 4"}/>`)}
       ${!dotsOnly && !hasTrend && !band && !invert && runs.filter(r => r.length > 1).map((r, k) => html`<path key=${"a" + k}
           d=${`${join(r)}L${xAt(timeOfPoint(r[r.length - 1])).toFixed(1)},${H - B}L${xAt(timeOfPoint(r[0])).toFixed(1)},${H - B}Z`} fill=${`url(#${id})`}/>`)}
@@ -594,7 +594,7 @@ function Bars({ data, value, label, color, height = 140, fmt, highlightLast = tr
           <rect x=${i * (bw + gap)} y=${H - h} width=${Math.max(.5, bw)} height=${h} rx=${Math.min(5, bw / 3)} fill=${color} opacity=${opacity} style=${{ transition: "opacity .15s" }}/>
           ${sel === i && html`<rect x=${i * (bw + gap) - 1.5} y=${H - h - 1.5} width=${bw + 3} height=${h + 3}
                 rx=${Math.min(6, bw / 3)} fill="none" stroke=${color} stroke-width="1.5"/>`}
-          ${i % every === 0 && html`<text x=${i === 0 ? 0 : xs[i]} y=${H + 15} text-anchor=${i === 0 ? "start" : "middle"}
+          ${i % every === 0 && html`<text x=${i === 0 ? 0 : W - xs[i] < 24 ? W : xs[i]} y=${H + 15} text-anchor=${i === 0 ? "start" : W - xs[i] < 24 ? "end" : "middle"}
                 font-size="11" fill=${isFocus ? "var(--text)" : "var(--dim)"}>${label(d)}</text>`}
         </g>`;
       })}

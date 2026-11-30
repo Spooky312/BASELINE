@@ -162,6 +162,12 @@ class BrowserTest(unittest.TestCase):
             ctx.close()
 
 
+# Chart text that runs past the edge of its chart, so part of it can't be read.
+CUT_OFF = """els => els.filter(e => {
+    const t = e.getBoundingClientRect(), c = e.ownerSVGElement.getBoundingClientRect();
+    return t.width && (t.left < c.left - 1 || t.right > c.right + 1); }).map(e => e.textContent)"""
+
+
 class PeopleTest(BrowserTest):
     """Trends for made-up people (tests/people.py), from a first run to a professional."""
 
@@ -213,6 +219,7 @@ class PeopleTest(BrowserTest):
                                 for bad in ("NaN", "undefined", "Infinity", "[object"):
                                     self.assertNotIn(bad, text)
                                 self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 1)
+                                self.assertEqual(page.eval_on_selector_all("svg.chart text", CUT_OFF), [], "cut-off chart labels")
                                 self.assertEqual(problems, [])
                             except Exception as e:
                                 keep_evidence(page, f"{who} {name} {route}", problems, e)
