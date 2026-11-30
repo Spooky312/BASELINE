@@ -145,6 +145,35 @@ class PageTest(unittest.TestCase):
                     off = [s for s in sizes if abs(s[0] - s[1]) > 2]
                     self.assertEqual(off, [], "charts drawn at [drawn, shown] widths that differ")
 
+    def test_monday_is_monday_before_8am_in_utc_plus_8(self):
+        """Trends used the UTC date, so "this week" started on Sunday until 08:00."""
+        ctx = self.browser.new_context(viewport={"width": 1280, "height": 900}, timezone_id="Asia/Singapore", reduced_motion="reduce")
+        self.addCleanup(ctx.close)
+        page = ctx.new_page()
+        page.clock.set_fixed_time("2026-03-17T23:30:00Z")             # Wednesday 18 March, 07:30 in Singapore
+        page.goto(self.srv.base + "/#/trends")
+        page.get_by_role("button", name="Time this week: view workouts").click()
+        page.wait_for_url("**/#/workouts?*")
+        self.assertIn("from=2026-03-16", page.url)
+
+    def test_a_value_so_far_doesnt_break_today(self):
+        """Body Battery has a usual range, but today's value isn't compared with it yet."""
+        page = self.page(390, 844)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+
+        def so_far(route):
+            r = route.fetch()
+            d = r.json()
+            d["summary"]["series"]["body_battery"].update(
+                baseline={"mean": 50, "sd": 5, "low": 45, "high": 55, "days": 20, "window": 30}, position=None, so_far=True, stale_days=0)
+            route.fulfill(response=r, json=d)
+
+        page.route("**/api/state*", so_far)
+        page.goto(self.srv.base + "/")
+        page.get_by_text("so far", exact=True).first.wait_for(timeout=5000)
+        self.assertEqual(errors, [])
+
 
 if __name__ == "__main__":
     unittest.main()

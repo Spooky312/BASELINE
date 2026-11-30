@@ -1,7 +1,7 @@
 /* Views that show data at finer grain: a single day hour by hour, the
    time-of-day rhythm of a metric, a year as a calendar, and sleep timing. */
 (function () {
-const { html, useState, useEffect, useMemo, useRef, useWidth, nf, dur, clock, dayLabel, timeOf, pretty,
+const { html, useState, useEffect, useMemo, useRef, useWidth, nf, dur, clock, dayLabel, isoDay, mondayOf, timeOf, pretty,
   metaOf, fmtVal, unitOf, useFetch, press, Icon, Badge, Skel, typeColor, typeIcon, Readout } = window.H;
 
 const hhmm = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
@@ -149,7 +149,7 @@ function CalendarHeat({ name, nav }) {
       <div style=${{ display: "grid", gridTemplateColumns: "repeat(53, 1fr)", fontSize: "10.5px", color: "var(--dim)", marginBottom: "4px" }}>
         ${days.filter((_, i) => i % 7 === 0).map((d, i) => html`<span key=${i}>${months.includes(d) ? d.toLocaleDateString(undefined, { month: "short" }) : ""}</span>`)}</div>
       <div class="heat">${days.map((d, i) => {
-        const key = d.toISOString().slice(0, 10), v = byDay[key], future = d > today;
+        const key = isoDay(d), v = byDay[key], future = d > today;
         return html`<i key=${key} class=${future ? "" : "hit" + (sel === key ? " on" : "")} title=${v != null ? `${key}: ${fmt(v)}` : key}
           ...${future ? {} : { onClick: () => setSel(sel === key ? null : key) }}
           style=${{ background: future ? "transparent" : v != null ? tint(m.color, Math.min(1, v / hi)) : undefined, animationDelay: `${Math.floor(i / 7) * 6}ms` }}></i>`;
@@ -209,7 +209,7 @@ function SleepTiming({ nav }) {
     <div class="stats" style=${{ marginTop: "12px" }}>
       ${[["Bedtime", data.bed && sleepClock(data.bed.mean), sd(data.bed)], ["Wake", data.wake && sleepClock(data.wake.mean), sd(data.wake)],
          ["Midpoint", data.midpoint && sleepClock(data.midpoint.mean), sd(data.midpoint)], ["In bed", data.in_bed && dur(data.in_bed.mean * 60), sd(data.in_bed)],
-         ["Regularity", r ? `${r.sri}` : "—", r ? `${r.pairs} night pairs` : "needs 5+ consecutive nights"]].map(([k, v, s]) => html`<div class="stat" key=${k}>
+         [r?.basis ? "Bedtime regularity" : "Regularity", r ? `${r.sri}` : "—", r?.basis ? `${r.pairs} night pairs, from time in bed` : r ? `${r.pairs} night pairs` : "needs 5+ consecutive nights"]].map(([k, v, s]) => html`<div class="stat" key=${k}>
         <div class="k">${k}</div><div class="v" style=${{ fontSize: "19px" }}>${v || "—"}</div><div class="d muted">${s}</div></div>`)}
     </div>
     <div ref=${box} style=${{ marginTop: "12px" }}><svg viewBox=${`0 0 ${W} ${H}`} style=${{ width: "100%", height: H + "px", display: "block" }} onPointerLeave=${() => setHover(null)}>
@@ -395,12 +395,12 @@ function HrvWeekly({ weekly }) {
   const [sel, setSel] = useState(null);
   const [box, W] = useWidth();
   if (!weekly || weekly.length < 4) return null;
-  const now = new Date(), monday = new Date(now); monday.setHours(12, 0, 0, 0); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-  const thisWeek = monday.toISOString().slice(0, 10);
-  const cut = span ? new Date(now - span * 864e5).toISOString().slice(0, 10) : "0000";
+  const now = new Date(), thisWeek = mondayOf(now);
+  const cut = span ? isoDay(new Date(now - span * 864e5)) : "0000";
   const wk = weekly.filter(w => w.week >= cut);
   if (wk.length < 2) return null;
-  const done = weekly.filter(w => w.week < thisWeek), base = done.slice(-27, -1);
+  // "Usual" only uses weeks from the same device as the last full week.
+  const full = weekly.filter(w => w.week < thisWeek), done = full.filter(w => w.src === full[full.length - 1].src), base = done.slice(-27, -1);
   const usualMean = median(base.map(w => w.mean)), usualCv = median(base.map(w => w.cv));
   const t = iso => new Date(iso + "T12:00").getTime(), t0 = t(wk[0].week), t1 = Math.max(t(wk[wk.length - 1].week), t0 + 864e5);
   const L = 40, R = 10, T1 = 22, H1 = 110, gapY = 24, H2 = 70, B = 20, H = T1 + H1 + gapY + H2 + B;
@@ -408,7 +408,7 @@ function HrvWeekly({ weekly }) {
   const lo = Math.min(...wk.map(w => w.mean)) * .9, hi = Math.max(...wk.map(w => w.mean)) * 1.05, cvHi = Math.max(...wk.map(w => w.cv), usualCv || 0) * 1.1;
   const y1 = v => T1 + H1 - ((v - lo) / (hi - lo)) * H1, top2 = T1 + H1 + gapY, y2 = v => top2 + H2 - (v / cvHi) * H2;
   const bw = Math.max(2, Math.min(12, (W - L - R) / ((t1 - t0) / (7 * 864e5) + 1) * .6));
-  const line = []; wk.forEach((w, i) => { const gap = i && t(w.week) - t(wk[i - 1].week) > 21 * 864e5; line.push(`${i && !gap ? "L" : "M"}${x(w.week).toFixed(1)},${y1(w.mean).toFixed(1)}`); });
+  const line = []; wk.forEach((w, i) => { const gap = i && (t(w.week) - t(wk[i - 1].week) > 21 * 864e5 || w.src !== wk[i - 1].src); line.push(`${i && !gap ? "L" : "M"}${x(w.week).toFixed(1)},${y1(w.mean).toFixed(1)}`); });
   const s = sel != null ? wk[sel] : null;
   const short = iso => new Date(iso + "T12:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: span && span <= 365 ? undefined : "2-digit" });
   const last = done[done.length - 1];
@@ -447,8 +447,8 @@ function HrvWeekly({ weekly }) {
           onPointerEnter=${() => setSel(i)} onClick=${() => setSel(i)}/>`; })}
     </svg></div>
     <${Readout} hint="Dashed lines: your usual (median of the previous 26 weeks with readings) · red bars: variation 1.5× your usual (weeks with 4+ readings) · hollow dot: this week so far">
-      ${s && html`<strong style=${{ color: "var(--text)" }}>${`Week of ${short(s.week)}${s.week >= thisWeek ? " (so far)" : ""}`}</strong>${` · average ${s.mean} ms · variation ${s.cv.toFixed(1)} % · ${s.n} readings`}`}<//>
-    <div class="dim" style=${{ fontSize: "12px", marginTop: "8px", lineHeight: 1.5 }}>Each week's HRV is averaged on a log scale and its variation is the coefficient of variation of those log values — the weekly pair sports scientists track (Plews et al. 2012, 2013). Apple Watch measures SDNN at varying times of day and Garmin measures overnight, so expect more noise than a fixed morning reading, and a step when you switch watches.</div>
+      ${s && html`<strong style=${{ color: "var(--text)" }}>${`Week of ${short(s.week)}${s.week >= thisWeek ? " (so far)" : ""}`}</strong>${` · average ${s.mean} ms · variation ${s.cv.toFixed(1)} % · ${s.n} readings · ${s.src === "garmin" ? "Garmin" : "Apple"}`}`}<//>
+    <div class="dim" style=${{ fontSize: "12px", marginTop: "8px", lineHeight: 1.5 }}>Each week's HRV is averaged on a log scale and its variation is the coefficient of variation of those log values — the weekly pair sports scientists track (Plews et al. 2012, 2013). That work used RMSSD. Garmin measures RMSSD overnight; Apple Watch measures SDNN at varying times of day, so expect more noise. The line breaks when you switch devices, and they're never compared. The 1.5× cut-off for red bars is this app's choice.</div>
   </div>`;
 }
 
@@ -498,12 +498,11 @@ function LoadChart({ nav }) {
 }
 
 /* --------------------------------------------------------- running efficiency */
-const decColor = d => d <= 5 ? "var(--c-green)" : d <= 10 ? "var(--c-blue)" : "var(--c-red)";
 function EfficiencyChart({ nav }) {
   const { data } = useFetch(`/api/efficiency`);
   const [box, W] = useWidth();
   const [hover, setHover] = useState(null);
-  const cutoff = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
+  const cutoff = isoDay(new Date(Date.now() - 365 * 864e5));
   const all = data?.runs || [], recent = all.filter(r => r.start >= cutoff);
   const runs = recent.length >= 5 ? recent : all;
   if (runs.length < 3) return null;
@@ -522,15 +521,15 @@ function EfficiencyChart({ nav }) {
       ${[lo + (hi - lo) * .2, hi - (hi - lo) * .2].map((v, i) => html`<g key=${i}><line x1=${L} x2=${W - R} y1=${y(v)} y2=${y(v)} stroke="var(--outline)"/>
         <text x=${L - 6} y=${y(v) + 4} text-anchor="end" font-size="10.5" fill="var(--dim)">${v.toFixed(2)}</text></g>`)}
       <path class="draw" pathLength="1" d=${smooth.map((v, i) => `${i ? "L" : "M"}${x(ts[i]).toFixed(1)},${y(v).toFixed(1)}`).join("")} fill="none" stroke="var(--c-blue)" stroke-width="2.4" opacity=".6"/>
-      ${runs.map((rn, i) => html`<circle key=${rn.id} cx=${x(ts[i])} cy=${y(rn.ef)} r=${hover === i ? 7 : 5} fill=${decColor(rn.decoupling)} stroke="var(--surface)" stroke-width="2"
+      ${runs.map((rn, i) => html`<circle key=${rn.id} cx=${x(ts[i])} cy=${y(rn.ef)} r=${hover === i ? 7 : 5} fill="var(--c-blue)" stroke="var(--surface)" stroke-width="2"
           style=${{ cursor: "pointer", transition: "r .15s", animation: "pop .4s var(--spring) both", animationDelay: `${i * 25}ms` }}
           onPointerEnter=${() => setHover(i)} onClick=${() => nav("workout/" + rn.id)}/>`)}
       <text x=${L} y=${H - 4} font-size="11" fill="var(--dim)">${dayLabel(runs[0].start, true)}</text>
       <text x=${W - R} y=${H - 4} text-anchor="end" font-size="11" fill="var(--dim)">${dayLabel(runs[runs.length - 1].start, true)}</text>
     </svg></div>
-    <${Readout} hint="Higher = more distance per heartbeat · dot colour = decoupling: green ≤ 5 %, blue 5–10 %, red > 10 %">
+    <${Readout} hint="Higher = more distance per heartbeat · tap a run to open it">
       ${r && html`<strong style=${{ color: "var(--text)" }}>${dayLabel(r.start, true)}</strong>${` · efficiency ${r.ef} m/min per bpm · decoupling ${r.decoupling} %`}`}<//>
-    <div class="dim" style=${{ fontSize: "11.5px", lineHeight: 1.5 }}>Efficiency factor = average speed ÷ average heart rate. Decoupling = how much it fell from the first half to the second; ≤ 5 % on a steady run suggests sound aerobic endurance (Friel). Heat, hills and intervals all raise it — compare like with like.</div>
+    <div class="dim" style=${{ fontSize: "11.5px", lineHeight: 1.5 }}>Efficiency factor = average speed ÷ average heart rate. Decoupling = how much it fell from the first half to the second; coaches often use 5 % on a steady run as a rough guide (Friel), but it isn't a proven cut-off. Heat, hills and intervals all raise it, so compare similar runs. Runs where GPS didn't follow the workout, such as treadmill runs, are left out.</div>
   </div>`;
 }
 
@@ -562,8 +561,9 @@ function Correlate() {
       <div class="seg">${[[0, "same day"], [1, "next day"]].map(([v, l]) => html`<button key=${v} class=${lag === v ? "on" : ""} onClick=${() => setLag(v)} style=${{ padding: "5px 12px" }}>${l}</button>`)}</div>
     </div>
     ${data && html`<div class="display" style=${{ fontSize: "18px", fontWeight: 600, margin: "12px 0 2px" }}>${data.rho == null ? "Not enough days with both to compare."
+        : data.strength === "no clear" ? `No clear relationship (ρ ${data.rho > 0 ? "+" : ""}${data.rho})`
         : `${data.strength[0].toUpperCase() + data.strength.slice(1)} ${data.rho > 0 ? "positive" : "negative"} relationship (ρ ${data.rho > 0 ? "+" : ""}${data.rho})`}</div>
-      <div class=${few ? "" : "muted"} style=${{ fontSize: "12.5px", color: few ? "var(--watch)" : undefined, fontWeight: few ? 650 : 400 }}>${`${data.n} days with both${few ? " — too few to trust; treat as a hint" : ""}. `}<span class="dim" style=${{ fontWeight: 400 }}>Spearman rank correlation. An association in your data, not proof that one causes the other.</span></div>`}
+      <div class=${few ? "" : "muted"} style=${{ fontSize: "12.5px", color: few ? "var(--watch)" : undefined, fontWeight: few ? 650 : 400 }}>${`${data.n} days with both${few ? " — too few to trust; treat as a hint" : ""}${data.ci ? `, likely between ${data.ci[0]} and ${data.ci[1]}` : ""}. `}<span class="dim" style=${{ fontWeight: 400 }}>Spearman rank correlation, from one device for each. Nearby days aren't independent, so it's less certain than that range suggests. A link isn't proof that one causes the other.</span></div>`}
     <div ref=${box} style=${{ marginTop: "8px" }}>${pairs.length > 1 && html`<svg viewBox=${`0 0 ${W} ${H}`} style=${{ width: "100%", height: H + "px", display: "block" }}>
       <line x1=${L} x2=${W - R} y1=${H - B} y2=${H - B} stroke="var(--outline-2)"/><line x1=${L} x2=${L} y1=${T} y2=${H - B} stroke="var(--outline-2)"/>
       ${pairs.map((p, i) => html`<circle key=${p.date} cx=${x(p.a)} cy=${y(p.b)} r="3.6" fill="var(--c-blue)" opacity=".55"

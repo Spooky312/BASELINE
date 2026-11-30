@@ -271,6 +271,10 @@ def init_db(path: Path) -> sqlite3.Connection:
 # other. Wider than it sounds: apps stamp the start when you tap, not when the
 # sensor engages, so a few minutes of drift is normal.
 DUPLICATE_WINDOW_SECONDS = 15 * 60
+# Stricter when one of them says "other" (our choice): started within a minute
+# of each other, and the shorter is at least 75 % as long as the longer.
+CROSS_SPORT_SECONDS = 60
+CROSS_SPORT_LENGTH = 0.75
 
 
 def _source_rank(source: str | None, source_name: str | None) -> int:
@@ -326,6 +330,22 @@ def mark_duplicates(conn: sqlite3.Connection) -> int:
             if ra != rb:
                 parent[max(ra, rb)] = min(ra, rb)
 
+    # Across sports: one app calls it "other" and another names the sport. They
+    # must start almost together and last about as long, because two different
+    # sessions can follow each other closely.
+    by_start = sorted(rows, key=lambda r: epoch(r[2]))
+    for i, a in enumerate(by_start):
+        for b in by_start[i + 1:]:
+            if epoch(b[2]) - epoch(a[2]) > CROSS_SPORT_SECONDS:
+                break
+            short, long = sorted((a[3] or 0, b[3] or 0))
+            if (a[1] == b[1] or "other" not in (a[1], b[1]) or (a[5] or "") == (b[5] or "")
+                    or not long or short / long < CROSS_SPORT_LENGTH):
+                continue
+            ra, rb = find(a[0]), find(b[0])
+            if ra != rb:
+                parent[max(ra, rb)] = min(ra, rb)
+
     by_id = {r[0]: r for r in rows}
     groups: dict[int, list[int]] = {}
     for aid in by_id:
@@ -336,10 +356,11 @@ def mark_duplicates(conn: sqlite3.Connection) -> int:
     for members in groups.values():
         if len(members) < 2:
             continue
-        # Winner: most trustworthy source, then the longest recording.
+        # Winner: a named sport over "other", then the most trustworthy source,
+        # then the longest recording.
         def key(aid: int):
             r = by_id[aid]
-            return (_source_rank(r[4], r[5]), -(r[3] or 0), aid)
+            return (r[1] == "other", _source_rank(r[4], r[5]), -(r[3] or 0), aid)
         winner, *losers = sorted(members, key=key)
         conn.execute("UPDATE activities SET duplicate_of = NULL WHERE activity_id = ?",
                      (winner,))

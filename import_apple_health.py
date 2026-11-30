@@ -177,6 +177,14 @@ STREAM_TYPES = {
 }
 
 
+def streams_for(sport: str | None) -> set[str]:
+    """Which sensor streams belong to a sport. Step counts are cadence on foot,
+    but not when pedalling or swimming."""
+    if sport in ("cycling", "hand_cycling"):
+        return {"power"}
+    return set() if sport == "swimming" else set(STREAM_TYPES.values())
+
+
 def rank_of(el) -> int:
     """0 = Apple Watch, 1 = iPhone, 2 = anything else (apps, other devices).
 
@@ -946,7 +954,7 @@ def main(argv=None) -> int:
                         if best is not None:
                             pt["hr"] = hr_v[best]
                 for key, (st, en, va) in streams.items():
-                    if not st or not pts:
+                    if not st or not pts or key not in streams_for(w["type"]):
                         continue
                     for pt in pts:
                         t = pt.get("t")

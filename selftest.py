@@ -442,7 +442,7 @@ def main() -> int:
     wk = server.hrv_weekly([("2026-11-02", 40), ("2026-11-04", 40), ("2026-11-08", 40),   # Mon..Sun, flat
                             ("2026-11-09", 20), ("2026-11-10", 80), ("2026-11-12", 40),   # spread
                             ("2026-11-16", 50), ("2026-11-17", 50)])                      # only 2: dropped
-    exp_cv = round(__import__("statistics").pstdev([_m.log(20), _m.log(80), _m.log(40)]) / _m.log(40) * 100, 2)
+    exp_cv = round(__import__("statistics").stdev([_m.log(20), _m.log(80), _m.log(40)]) / _m.log(40) * 100, 2)
     failures += not check("three weeks in, two kept (the 2-reading week is dropped)", [w["week"] for w in wk] == ["2026-11-02", "2026-11-09"], wk)
     failures += not check("flat week: 40 ms, 0 % variation", (wk[0]["mean"], wk[0]["cv"]) == (40.0, 0.0), wk[0])
     failures += not check("20/80/40 week: geometric mean 40 ms, CV of ln values", (wk[1]["mean"], wk[1]["cv"]) == (40.0, exp_cv), (wk[1], exp_cv))

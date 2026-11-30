@@ -295,7 +295,9 @@ def process_track(raw: list[dict]) -> dict | None:
     sensor_s = {}
     sensors = {}
     for key, (label, unit) in SENSORS.items():
-        raw = [p.get(key) if p.get(key) not in (0, None) else None for p in pts]
+        # 0 W is real (coasting). For the others, 0 means nothing was measured:
+        # cadence, for example, is the rate while you're moving.
+        raw = [p.get(key) if key == "power" or p.get(key) != 0 else None for p in pts]
         have = [v for v in raw if v is not None]
         if len(have) < 10:
             continue
@@ -303,6 +305,8 @@ def process_track(raw: list[dict]) -> dict | None:
         sensors[key] = {"label": label, "unit": unit, "avg": round(sum(have) / len(have), 2),
                         "min": round(min(have), 2), "max": round(max(have), 2),
                         "samples": len(have), "coverage": round(len(have) / len(pts) * 100)}
+        if key == "power":
+            sensors[key]["zeros"] = True      # worked out since coasting started to count
 
     efforts, hr_hist, gap_pace = [], {}, None
     if timed:
@@ -352,7 +356,8 @@ def process_track(raw: list[dict]) -> dict | None:
                     "gap": round(secs / ((q - prev_q) / 1000.0), 1) if q - prev_q > 0 else None,
                     "partial": last,
                     **{key: round(sum(v) / len(v), 1) for key in sensor_s
-                       for v in [[x for x in (p.get(key) for p in pts[prev_i:i + 1]) if x]] if v},
+                       for v in [[x for x in (p.get(key) for p in pts[prev_i:i + 1])
+                                  if x is not None and (x or key == "power")]] if v},
                 })
             if last:
                 break
