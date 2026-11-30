@@ -228,6 +228,22 @@ class UnfinishedDays(OnAFixedDay):
         self.assertEqual((t["last_week"]["seconds"], t["last_week_so_far"]["seconds"]), (7200, 1200))
 
 
+class StartingOut(OnAFixedDay):
+    def test_weeks_before_someone_started_arent_in_their_average(self):
+        """A new athlete's 13 empty weeks before their first workout dragged their average down."""
+        self.workout(1, "2026-03-04 08:00:00")
+        self.workout(2, "2026-03-17 08:00:00")
+        self.assertEqual([w["start"] for w in server.build_training(self.conn)["weeks"]], ["2026-03-02", "2026-03-09", "2026-03-16"])
+        self.conn.execute("DELETE FROM activities")
+        self.assertEqual(server.build_training(self.conn)["weeks"], [])
+
+    def test_energy_nobody_recorded_isnt_zero(self):
+        self.workout(1, "2026-03-17 08:00:00")
+        self.assertIsNone(server.build_training(self.conn)["this_week"]["calories"])
+        self.workout(2, "2026-03-17 18:00:00", calories=300)
+        self.assertEqual(server.build_training(self.conn)["this_week"]["calories"], 300)
+
+
 class SameWorkoutTwoSports(OnAFixedDay):
     """A strength session that a watch recorded as "other" counted twice."""
 

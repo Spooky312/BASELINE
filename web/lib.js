@@ -117,6 +117,7 @@ const signed = (n, d = 0) => { const r = Number(Number(n).toFixed(d)) || 0; retu
 // Your own calendar day as YYYY-MM-DD. toISOString() would give the UTC day,
 // which is the wrong one for part of every day outside the UK.
 const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const dayMonth = iso => new Date(iso + "T12:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
 const mondayOf = d => isoDay(new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7)));
 const timeOf = (iso) => (iso || "").slice(11, 16);
 const pretty = (t) => (t || "other").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
@@ -199,6 +200,21 @@ function useFetch(url) {
   }, [url]);
   return state;
 }
+/* Distances, speeds and paces, in the units someone chose. Pool swims keep the
+   pool's own units, because that's what their times mean. */
+const MILE = 1609.344, FOOT = 0.3048;
+let units = "metric";
+const setUnits = u => { units = u === "imperial" ? "imperial" : "metric"; };
+const unitsNow = () => units;
+const kmOrMiles = (m, d = 1) => units === "imperial" ? `${nf(m / MILE, d)} mi` : `${nf(m / 1000, d)} km`;
+const paceText = s => s == null ? "—" : units === "imperial" ? `${clock(s * MILE / 1000)} /mi` : `${clock(s)} /km`;
+const SHOW = {
+  distance: v => kmOrMiles(v), distance_m: v => units === "imperial" ? `${nf(v / 0.9144)} yd` : `${nf(v)} m`,
+  duration: v => dur(v), count: v => nf(v), kcal: v => `${nf(v)} kcal`, points: v => nf(v), zones: v => dur(v * 60),
+  pace: paceText, speed: v => units === "imperial" ? `${nf(v * 3600 / MILE, 1)} mph` : `${nf(v * 3.6, 1)} km/h`,
+  pace_100: (v, p) => `${clock(v)} /100 ${p?.unit || "m"}`, climb: v => units === "imperial" ? `${nf(v / FOOT)} ft` : `${nf(v)} m`,
+};
+const show = (fmt, v, point) => v == null || Number.isNaN(v) ? "—" : (SHOW[fmt] || (x => nf(x, 1)))(v, point);
 /* Save something. Resolves to the reply, with ok: false and a message if it didn't work. */
 async function postJson(url, body) {
   try {
@@ -816,9 +832,9 @@ function SourceChip({ src }) {
 }
 
 window.H = { html, useState, useEffect, useRef, useMemo, useCallback, reduced,
-  nf, signed, dur, clock, ago, dayLabel, isoDay, mondayOf, timeOf, pretty, esc, M, metaOf, fmtVal, unitOf,
+  nf, signed, dur, clock, ago, dayLabel, isoDay, dayMonth, mondayOf, timeOf, pretty, esc, M, metaOf, fmtVal, unitOf,
   useCountUp, CountUp, useFetch, postJson, useMounted, useWidth, isDark, press, Readout,
   Icon, Badge, Arc, Ring, Dial, RangeBar, BrandMark, Sparkline, LineChart, Bars, Donut,
-  timeOfPoint, segments, nearest, usePicker, sliderProps, PickBar,
+  SHOW, show, setUnits, unitsNow, kmOrMiles, paceText, MILE, timeOfPoint, segments, nearest, usePicker, sliderProps, PickBar,
   SPORT_COLOR, sportOf, typeColor, typeIcon, RouteThumb, RouteMap, MapModal, Skel, Delta, SourceChip, haversine };
 })();
