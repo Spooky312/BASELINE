@@ -5,8 +5,9 @@ import unittest
 from datetime import timedelta
 
 from common import ROOT  # noqa: F401 - keeps tests away from real data
-from test_metrics import TODAY, session
+from test_metrics import TODAY, context, graph, session
 
+import metrics
 import swimming as sw
 
 
@@ -137,6 +138,44 @@ class Technique(unittest.TestCase):
     def test_rate_and_distance_per_stroke_go_together(self):
         point, = sw.technique([swim(strokes={"freestyle": {"lengths": 8, **self.FOUND}})], "rate")
         self.assertEqual((point["value"], point["rate"], point["per_stroke"], point["unit"]), (30, 30, 1.4, "m"))
+
+
+class OnTheSwimmingPage(unittest.TestCase):
+    POOL_ONLY = ("best_swims", "critical_swim_speed", "stroke_rate", "stroke_distance", "swolf")
+
+    def test_open_water_hides_everything_that_needs_lengths(self):
+        ctx = context(session(kind="open_water_swimming", open_water=True), sport="swimming")
+        for name in self.POOL_ONLY:
+            self.assertIsNone(graph(name, ctx), name)
+        self.assertEqual({c["name"] for s in metrics.page(ctx) for c in s["cards"]} & set(self.POOL_ONLY), set())
+
+    def test_a_first_pool_swim_says_what_critical_speed_needs(self):
+        got = graph("critical_swim_speed", context(swim(0, {50: 60, 100: 130}), sport="swimming"))
+        self.assertEqual((got["state"], got["points"], got["rows"][0]["state"]), ("ok", [], "not_enough"))
+        self.assertIn("200 and 400", got["rows"][0]["reason"])
+
+    def test_sections(self):
+        found = {"freestyle": {"lengths": 8, **Technique.FOUND}}
+        ctx = context(swim(1, {200: 200, 400: 420}, strokes=found), sport="swimming")
+        self.assertEqual({s["section"]: [c["name"] for c in s["cards"] if c["name"] in self.POOL_ONLY] for s in metrics.page(ctx)
+                          if s["section"] != "Overview" and s["section"] != "Training load"},
+                         {"Performance": ["best_swims", "critical_swim_speed"], "Technique": ["stroke_rate", "stroke_distance"],
+                          "Advanced": ["swolf"]})
+
+    def test_they_only_apply_to_swimming(self):
+        for name in self.POOL_ONLY:
+            for sport in ("running", "cycling", "other"):
+                self.assertIsNone(metrics.find(name, sport))
+        self.assertIsNone(metrics.find("race_times", "swimming"))
+
+    def test_the_explanations_dont_claim_too_much(self):
+        def how(name):
+            return str(metrics.describe(metrics.find(name, "swimming")))
+
+        for words in ("isn't a lactate threshold", "no study of new adult swimmers", "doesn't mean they were accurate"):
+            self.assertIn(words, how("critical_swim_speed"))
+        self.assertIn("A lower score isn't always better", how("swolf"))
+        self.assertIn("no single best rate", how("stroke_rate"))
 
 
 if __name__ == "__main__":
