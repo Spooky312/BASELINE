@@ -185,6 +185,40 @@ class RunnersOfEveryLevel(PersonTest):
         self.assertEqual(self.times()["10K"], before)
 
 
+class CyclistsOfEveryKind(PersonTest):
+    def test_a_new_cyclist_without_a_power_meter(self):
+        self.person("new_cyclist")
+        page = self.get("/api/trends?sport=cycling")
+        self.assertEqual([s["section"] for s in page["sections"]], ["Overview", "Training load", "Technique"])
+        for name in ("avg_power", "threshold", "best_power", "weight_power"):
+            self.assertEqual(self.graph("cycling", name)["state"], "hidden", name)
+
+    def test_a_professional_with_two_power_meters(self):
+        self.person("pro_cyclist")
+        got = {r["target"]: r for r in self.graph("cycling", "threshold", days=0)["rows"]}
+        self.assertEqual({k: (r["state"], r["value"]) for k, r in got.items()},
+                         {"Power meter 1": ("reliable", 380), "Power meter 2": ("rough", 247)})
+        average = [p["value"] for p in self.graph("cycling", "avg_power", days=0)["points"] if p["group"] == "Power meter 1"]
+        self.assertLess(max(average), 310, "a tenth of each ride is spent coasting, and that counts")
+        for p in self.graph("cycling", "weight_power", days=0)["points"]:
+            self.assertTrue(3.5 < p["value"] < 6, p)
+        self.assertEqual(self.graph("cycling", "cadence", days=0)["points"][0]["value"], 85)
+
+    def test_motors_and_hands_arent_compared_with_legs(self):
+        self.person("adaptive_athletes")
+        for name in ("avg_power", "threshold", "best_power"):
+            got = self.graph("cycling", name, days=0)
+            self.assertTrue(all("Handcycling" in g for g in got["groups"]), (name, got["groups"]))
+        self.assertEqual({r["value"] for r in self.graph("cycling", "threshold")["rows"]}, {86})
+
+    def test_marking_a_test(self):
+        self.person("triathlete")
+        before, = self.graph("cycling", "threshold")["rows"]
+        self.assertEqual((before["state"], before["value"]), ("rough", 180))
+        self.call("/api/activity-note", {"id": before["source"]["id"], "effort": "test"})
+        self.assertEqual(self.graph("cycling", "threshold")["rows"][0]["state"], "reliable")
+
+
 class WrongChoices(PersonTest):
     def test_metrics_that_dont_apply_are_refused(self):
         self.person("triathlete")

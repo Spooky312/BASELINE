@@ -321,6 +321,21 @@ class PeopleTest(BrowserTest):
         self.assertEqual(problems, [])
         ctx.close()
 
+    def test_cycling_power_is_clear_about_each_meter(self):
+        self.person("pro_cyclist")
+        ctx, page, problems = self.open(VIEWS[1][1], "dark", reduced=True)
+        self.visit(page, "trends/cycling")
+        self.assertEqual(page.get_by_role("region", name="Performance").count(), 1)
+        self.visit(page, "training/cycling/threshold")
+        for text in ("about 380 W", "about 247 W", "Based on 400 W for 20 minutes", "probably too low"):
+            page.get_by_text(text).first.wait_for()
+        page.get_by_role("group", name="Compare within").get_by_role("button", name="Power meter 2").click()
+        page.wait_for_url("**group=Power+meter+2")
+        page.get_by_text("How this works").click()
+        page.get_by_text("riders lasted about 34 minutes").wait_for()
+        self.assertEqual(problems, [])
+        ctx.close()
+
     def test_a_graph_that_doesnt_exist(self):
         self.person("new_runner")
         ctx, page, problems = self.open(VIEWS[0][1], "light", reduced=True)

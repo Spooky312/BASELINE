@@ -50,21 +50,22 @@ function Recent({ card, color }) {
       : html`<circle key=${i} cx=${(i + .5) * slot} cy=${y(p.value)} r="2.6" fill=${color} opacity=${i === points.length - 1 ? 1 : .5}/>`)}</svg>`;
 }
 
-/* Race times, and other lists of results. Each row says how reliable it is and why. */
+/* Race times, best power and other lists of results. Each row says how reliable it is and why. */
+const rowValue = r => r.value != null ? show(r.fmt, r.value, r) : r.seconds != null ? raceClock(r.seconds) : null;
 function ResultRows({ rows, nav, brief }) {
   return html`<div>${rows.map(r => html`<div key=${r.target} style=${{ padding: "9px 0", borderTop: "1px solid var(--outline)" }}>
     <div style=${{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
       <span style=${{ fontWeight: 650, flex: 1, minWidth: "96px" }}>${r.target}</span>
       ${r.state && (r.kind === "result" ? html`<span class="chip">Your result</span>` : html`<${Level} state=${r.state}/>`)}
-      <span class="num" style=${{ fontWeight: 750, fontSize: "18px" }}>${r.seconds == null ? "—" : `${r.kind === "estimate" ? "about " : ""}${raceClock(r.seconds)}`}</span></div>
+      <span class="num" style=${{ fontWeight: 750, fontSize: "18px" }}>${rowValue(r) == null ? "—" : `${r.kind === "estimate" ? "about " : ""}${rowValue(r)}`}</span></div>
     ${!brief && html`<div class="muted" style=${{ fontSize: "12.5px", lineHeight: 1.5, marginTop: "3px" }}>
       ${r.low != null && html`<div>${`${raceClock(r.low)}–${raceClock(r.high)}: how much the formula varies, not your chance of finishing in that time`}</div>`}
       ${r.reason && html`<div>${r.reason}${r.needs_m ? ` At least ${kmOrMiles(r.needs_m)} is needed.` : ""}</div>`}
       ${r.hint && html`<div style=${{ color: "var(--text)" }}>${r.hint}</div>`}
       ${r.source && html`<div><button class="linkish" style=${{ color: "var(--primary-ink)", fontWeight: 600, fontSize: "inherit" }} onClick=${() => nav("workout/" + r.source.id)}>
-        ${`Based on ${kmOrMiles(r.source.metres, 2)} in ${raceClock(r.source.seconds)}, ${dayLabel(r.source.date, true)}`}</button>${r.expires ? ` · used until ${dayMonth(r.expires)}` : ""}</div>`}
+        ${`Based on ${r.source.over ? `${rowValue(r.source)} for ${r.source.over}` : `${kmOrMiles(r.source.metres, 2)} in ${raceClock(r.source.seconds)}`}, ${dayLabel(r.source.date, true)}`}</button>${r.expires ? ` · used until ${dayMonth(r.expires)}` : ""}</div>`}
       ${r.id && html`<div><button class="linkish" style=${{ color: "var(--primary-ink)", fontWeight: 600, fontSize: "inherit" }} onClick=${() => nav("workout/" + r.id)}>${dayLabel(r.date, true)}</button>
-        ${r.recent ? r.recent.id !== r.id && html` · last 16 weeks: <button class="linkish" style=${{ color: "var(--primary-ink)", fontWeight: 600, fontSize: "inherit" }} onClick=${() => nav("workout/" + r.recent.id)}>${raceClock(r.recent.seconds)}</button>` : " · none in the last 16 weeks"}</div>`}
+        ${r.recent ? r.recent.id !== r.id && html` · last 16 weeks: <button class="linkish" style=${{ color: "var(--primary-ink)", fontWeight: 600, fontSize: "inherit" }} onClick=${() => nav("workout/" + r.recent.id)}>${rowValue({ fmt: r.fmt, ...r.recent })}</button>` : " · none in the last 16 weeks"}</div>`}
     </div>`}</div>`)}</div>`;
 }
 
@@ -114,7 +115,7 @@ function MetricCard({ card, sport, nav, i }) {
     <div style=${{ display: "flex", gap: "8px", alignItems: "center", justifyContent: "space-between" }}>
       <span style=${{ fontWeight: 650, fontSize: "14px" }}>${card.label}</span><${Level} state=${card.state}/></div>
     <div class="muted" style=${{ fontSize: "12.5px", lineHeight: 1.4, margin: "3px 0 10px", flex: 1 }}>${card.what}</div>
-    ${card.state === "not_enough" ? html`<${Missing} m=${card}/>` : card.rows ? html`<${ResultRows} rows=${card.name === "best_efforts" ? card.rows.slice(-4) : card.rows} nav=${nav} brief=${true}/>` : p && html`<div>
+    ${card.state === "not_enough" ? html`<${Missing} m=${card}/>` : card.rows ? html`<${ResultRows} rows=${card.name === "best_efforts" ? card.rows.slice(-4) : card.rows.slice(0, 5)} nav=${nav} brief=${true}/>` : p && html`<div>
       <div class="big" style=${{ fontSize: "25px" }}>${show(card.fmt, p.value, p)}</div>
       <div class="dim" style=${{ fontSize: "12px", marginBottom: "8px" }}>${[week ? (p.so_far ? "this week so far" : `week of ${dayMonth(p.date)}`) : dayLabel(p.start || p.date, true),
         card.groups?.length > 1 && p.group, card.previous && `last week ${show(card.fmt, card.previous.value, card.previous)}`].filter(Boolean).join(" · ")}</div>
@@ -237,10 +238,10 @@ function TrainingMetric({ arg, query, nav }) {
       <div style=${{ minWidth: 0 }}><button class="linkish" style=${{ color: "var(--primary-ink)", fontSize: "13px", fontWeight: 600 }} onClick=${() => nav("trends/" + sport)}>${SPORTS[sport][0]}</button>
         <h1 class="page-title" style=${{ margin: 0, fontSize: "26px" }}>${m.label}</h1></div></div>
     <p class="muted" style=${{ fontSize: "14px", margin: "10px 0 0" }}>${m.what}</p>
-    ${m.rows && html`<div class="card pad rise" style=${{ marginTop: "14px" }}><span class="label">${name === "race_times" ? "Today" : "Your fastest"}</span>
+    ${m.rows && html`<div class="card pad rise" style=${{ marginTop: "14px" }}><span class="label">${m.rows.some(r => r.kind) ? "Today" : "Your bests"}</span>
       <div style=${{ marginTop: "8px" }}><${ResultRows} rows=${m.rows} nav=${nav}/></div></div>`}
     <div class="card pad rise" style=${{ marginTop: "14px" }}>
-      ${name === "race_times" && html`<span class="label">How your estimates have changed</span>`}
+      ${m.rows?.some(r => r.kind) && html`<span class="label">How your estimates have changed</span>`}
       <div style=${{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
         <div>${last && html`<div class="label">${m.shown_by === "week" ? weekName(last) : `Latest · ${dayLabel(last.start || last.date, true)}`}</div>
           <div class="big" style=${{ fontSize: "32px" }}>${show(m.fmt, last.value, last)}</div>`}</div><${Level} state=${m.state}/></div>
