@@ -573,23 +573,6 @@ function LoadChart({ nav, sport }) {
   </div>`;
 }
 
-/* --------------------------------------------------------- running efficiency */
-function EfficiencyChart({ nav }) {
-  const { data } = useFetch(`/api/efficiency`);
-  const cutoff = isoDay(new Date(Date.now() - 365 * 864e5));
-  const all = data?.runs || [], recent = all.filter(r => r.start >= cutoff);
-  const runs = recent.length >= 5 ? recent : all;
-  if (runs.length < 3) return null;
-  const points = runs.map(r => ({ id: r.id, date: r.start.slice(0, 10), start: r.start, value: r.ef, decoupling: r.decoupling }));
-  return html`<div class="card pad rise">
-    <span class="label">Running efficiency</span>
-    <div class="muted" style=${{ fontSize: "13px", margin: "6px 0 2px" }}>${`${runs.length} runs of 20+ minutes${runs === recent ? " in the last year" : ""}. Higher means more distance for each heartbeat.`}</div>
-    <${LineChart} points=${points} kind="dots" color="var(--c-red)" height=${170} fmt=${v => v.toFixed(2)} label="Running efficiency"
-      describe=${p => `decoupling ${p.decoupling} %`} action=${p => ({ label: "Open run", onClick: () => nav("workout/" + p.id) })}/>
-    <div class="dim" style=${{ fontSize: "11.5px", lineHeight: 1.5, marginTop: "6px" }}>Efficiency factor = average speed (metres a minute) ÷ average heart rate. Decoupling = how much it fell from the first half to the second; coaches often use 5 % on a steady run as a rough guide (Friel), but it isn't a proven cut-off. Heat, hills and intervals all raise it, so compare similar runs. Runs where GPS didn't follow the workout, such as treadmill runs, are left out.</div>
-  </div>`;
-}
-
 /* -------------------------------------------------- relationships between measures */
 const PAIRS = [["sleep_seconds", "hrv", 1, "Sleep → next-day HRV"], ["steps", "resting_hr", 0, "Steps and resting HR"],
                ["exercise_minutes", "hrv", 1, "Active minutes → next-day HRV"], ["active_energy", "sleep_seconds", 1, "Activity → that night's sleep"],
@@ -779,5 +762,5 @@ function GroupLinks({ nav }) {
   </div>`;
 }
 
-window.Views = { GroupPage, GroupLinks, groupOf, DayView, WeekView, CalendarHeat, Rhythm, SleepTiming, SleepStages, HrvWeekly, LoadChart, CountChoice, EfficiencyChart, Correlate, RHYTHM, hhmm };
+window.Views = { GroupPage, GroupLinks, groupOf, DayView, WeekView, CalendarHeat, Rhythm, SleepTiming, SleepStages, HrvWeekly, LoadChart, CountChoice, Correlate, RHYTHM, hhmm };
 })();

@@ -133,6 +133,58 @@ class WhatEachPersonSees(PersonTest):
                           self.graph("cycling", "distance")["units"]}, {"imperial"})
 
 
+class RunnersOfEveryLevel(PersonTest):
+    """The same rules give each runner what their own data supports."""
+
+    def times(self):
+        return {r["target"]: r for r in self.graph("running", "race_times", days=0)["rows"]}
+
+    def test_a_new_runner(self):
+        self.person("new_runner")
+        self.assertEqual({r["state"] for r in self.times().values()}, {"not_enough"}, "1.2 km walk-runs are too short")
+        self.assertTrue(all(r["seconds"] is None and r["reason"] for r in self.times().values()))
+        cards = self.cards("running")
+        self.assertEqual((cards["long_run"]["progress"]["need"], cards["efficiency"]["state"]), (30, "not_enough"))
+        self.assertNotIn("steady_pace", cards, "there's no heart rate to use")
+
+    def test_an_amateur_with_a_marked_5k(self):
+        self.person("amateur_runner")
+        got = self.times()
+        self.assertEqual([(got[n]["state"], got[n]["kind"]) for n in got],
+                         [("ok", "result"), ("reliable", "estimate"), ("rough", "estimate"), ("rough", "estimate")])
+        self.assertEqual((got["5K"]["seconds"], got["10K"]["seconds"], got["10K"]["source"]["official"]), (1500, 3149, True))
+        self.assertEqual(got["Marathon"]["source"]["marked"], None, "a 5K can't reach a marathon, so a long training run is used")
+        cards = self.cards("running")
+        for name in ("gap", "efficiency", "steady_pace", "long_run", "cadence", "decoupling", "best_efforts"):
+            self.assertEqual(cards[name]["state"], "ok", name)
+        self.assertTrue(all(p["value"] == 164 or p["value"] == 166 for p in self.graph("running", "cadence", days=0)["points"]))
+
+    def test_a_professional_with_an_official_10k(self):
+        self.person("pro_runner")
+        got = self.times()
+        self.assertEqual((got["10K"]["kind"], got["10K"]["seconds"]), ("result", 1695))
+        self.assertEqual((got["Half marathon"]["state"], got["5K"]["state"], got["Marathon"]["state"]), ("reliable", "reliable", "rough"))
+        self.assertLess(got["5K"]["seconds"], 830)
+
+    def test_coming_back_after_a_break(self):
+        self.person("coming_back")
+        self.assertEqual({r["state"] for r in self.times().values()}, {"rough", "not_enough"})
+        last = self.graph("running", "long_run", days=0)["points"][-1]
+        self.assertEqual((last["value"], last["longest"] > 2900), (0, True), "only compared with the run since the break")
+
+    def test_marking_an_effort_changes_the_estimate_until_its_undone(self):
+        self.person("older_athlete")
+        before = self.times()["10K"]
+        self.assertEqual((before["state"], before["source"]["marked"]), ("rough", None))
+        run = before["source"]["id"]
+        self.assertEqual(self.call("/api/activity-note", {"id": run, "effort": "race", "official_distance_m": 8000, "official_seconds": 2880})[0], 200)
+        got = self.times()["10K"]
+        self.assertEqual((got["state"], got["source"]["metres"], got["seconds"]), ("reliable", 8000, 3657))
+        self.assertEqual(self.graph("running", "race_times", days=0)["points"][-1]["state"] in ("reliable", "rough", "ok"), True)
+        self.call("/api/activity-note", {"id": run, "effort": None, "official_distance_m": None, "official_seconds": None})
+        self.assertEqual(self.times()["10K"], before)
+
+
 class WrongChoices(PersonTest):
     def test_metrics_that_dont_apply_are_refused(self):
         self.person("triathlete")

@@ -12,6 +12,7 @@ from unittest import mock
 
 from common import DatabaseTest, TempDirTest
 
+import analysis
 import autosync
 import import_apple_health
 import pull
@@ -279,6 +280,9 @@ class PoorGps(OnAFixedDay):
             (aid, gps_m, json.dumps([[51, 0], [51 + spread, 0]]), json.dumps(series),
              json.dumps([{"km": 1, "metres": 1000, "seconds": 360, "pace": 360, "gap": 300}]),
              json.dumps([{"name": "1K", "metres": 1000, "seconds": 200 if spread < .01 else 360, "start_m": 0, "end_m": 1000}])))
+        steps = 160
+        analysis.store(self.conn, aid, "garmin", "a.fit", {"info": {"points": 1}, "hr_hist": {}, "power": None, "swim": None, "grid": {
+            "step": 15, "secs": [15] * steps, "hr": [150] * steps, "speed": [2.8] * steps, "gap": [2.8] * steps}})
 
     def setUp(self):
         super().setUp()
@@ -288,7 +292,10 @@ class PoorGps(OnAFixedDay):
         self.run_with_gps(3, "2026-03-03 08:00:00", .02, 5150)        # 3 % long
 
     def test_treadmill_gps_isnt_used_for_pace(self):
-        self.assertEqual([r["id"] for r in server.efficiency_trend(self.conn)], [1, 3])
+        # Run 3's GPS measured 3 % long, so since phase 6 it isn't used either.
+        self.assertEqual([(r["id"], r["ef"], r["decoupling"]) for r in server.efficiency_trend(self.conn)], [(1, 1.12, 0)])
+        self.assertEqual(server.workout_detail(self.conn, 1)["efficiency"], {"ef": 1.12, "decoupling": 0})
+        self.assertIsNone(server.workout_detail(self.conn, 3).get("efficiency"))
         w = server.workout_detail(self.conn, 2)
         self.assertEqual((w.get("best_efforts"), w.get("efficiency"), w["route"]["gap_pace"]), ([], None, None))
         self.assertNotIn("gap", w["route"]["splits"][0])

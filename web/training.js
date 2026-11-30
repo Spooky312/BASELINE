@@ -2,7 +2,7 @@
    applies to each sport (metrics.py); this only draws it, always the same way. */
 (function () {
 const { html, useState, useEffect, useFetch, postJson, useWidth, useRef, nf, dur, dayLabel, dayMonth, pretty, press, Icon, Badge, Skel, LineChart, Bars, Readout,
-  SPORT_COLOR, typeIcon, show, unitsNow, usePicker, sliderProps, PickBar, nearest } = window.H;
+  SPORT_COLOR, typeIcon, show, raceClock, readClock, kmOrMiles, MILE, unitsNow, usePicker, sliderProps, PickBar, nearest } = window.H;
 
 const SPORTS = { running: ["Running", "run"], cycling: ["Cycling", "bike"], swimming: ["Swimming", "swim"], other: ["Other", "sparkle"] };
 const TABS = { overview: ["Overview", "home"], ...SPORTS, health: ["Health", "heart"] };
@@ -10,7 +10,7 @@ const ASKS = { Overview: "How much am I doing?", Performance: "How fast or stron
   Technique: "How am I moving?", Advanced: "More detailed or experimental numbers, and their limits" };
 const ZONE = ["var(--ash)", "var(--c-lightblue)", "var(--c-blue)", "var(--c-green)", "var(--amber)", "var(--c-red)"];
 const ADDS_UP = new Set(["distance", "distance_m", "duration", "count", "kcal", "climb", "points", "zones"]);
-const FASTER_IS_LOWER = new Set(["pace", "pace_100"]);
+const FASTER_IS_LOWER = new Set(["pace", "pace_100", "race_time"]);
 const LEVEL = { not_enough: ["Not enough data", "timer"], rough: ["Rough", "gauge"], reliable: ["More reliable", "check"], no_period: ["No data in this period", "calendar"] };
 
 function Level({ state }) {
@@ -50,6 +50,62 @@ function Recent({ card, color }) {
       : html`<circle key=${i} cx=${(i + .5) * slot} cy=${y(p.value)} r="2.6" fill=${color} opacity=${i === points.length - 1 ? 1 : .5}/>`)}</svg>`;
 }
 
+/* Race times, and other lists of results. Each row says how reliable it is and why. */
+function ResultRows({ rows, nav, brief }) {
+  return html`<div>${rows.map(r => html`<div key=${r.target} style=${{ padding: "9px 0", borderTop: "1px solid var(--outline)" }}>
+    <div style=${{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+      <span style=${{ fontWeight: 650, flex: 1, minWidth: "96px" }}>${r.target}</span>
+      ${r.state && (r.kind === "result" ? html`<span class="chip">Your result</span>` : html`<${Level} state=${r.state}/>`)}
+      <span class="num" style=${{ fontWeight: 750, fontSize: "18px" }}>${r.seconds == null ? "—" : `${r.kind === "estimate" ? "about " : ""}${raceClock(r.seconds)}`}</span></div>
+    ${!brief && html`<div class="muted" style=${{ fontSize: "12.5px", lineHeight: 1.5, marginTop: "3px" }}>
+      ${r.low != null && html`<div>${`${raceClock(r.low)}–${raceClock(r.high)}: how much the formula varies, not your chance of finishing in that time`}</div>`}
+      ${r.reason && html`<div>${r.reason}${r.needs_m ? ` At least ${kmOrMiles(r.needs_m)} is needed.` : ""}</div>`}
+      ${r.hint && html`<div style=${{ color: "var(--text)" }}>${r.hint}</div>`}
+      ${r.source && html`<div><button class="linkish" style=${{ color: "var(--primary-ink)", fontWeight: 600, fontSize: "inherit" }} onClick=${() => nav("workout/" + r.source.id)}>
+        ${`Based on ${kmOrMiles(r.source.metres, 2)} in ${raceClock(r.source.seconds)}, ${dayLabel(r.source.date, true)}`}</button>${r.expires ? ` · used until ${dayMonth(r.expires)}` : ""}</div>`}
+      ${r.id && html`<div><button class="linkish" style=${{ color: "var(--primary-ink)", fontWeight: 600, fontSize: "inherit" }} onClick=${() => nav("workout/" + r.id)}>${dayLabel(r.date, true)}</button>
+        ${r.recent ? r.recent.id !== r.id && html` · last 16 weeks: <button class="linkish" style=${{ color: "var(--primary-ink)", fontWeight: 600, fontSize: "inherit" }} onClick=${() => nav("workout/" + r.recent.id)}>${raceClock(r.recent.seconds)}</button>` : " · none in the last 16 weeks"}</div>`}
+    </div>`}</div>`)}</div>`;
+}
+
+/* Say that a workout was a race, all-out or a test, so estimates can rely on it. */
+const MARKS = [[null, "No"], ["race", "Race"], ["all_out", "All-out effort"], ["test", "Test"]];
+const MARK_HELP = { running: "Race times become more reliable when they're based on a race or all-out run. If only part of the run was all-out, add just that part's distance and time.",
+  cycling: "Mark a 20-minute all-out test to make your 20-minute threshold estimate more reliable.",
+  swimming: "Mark all-out 200, 400 and 800 m swims to make your critical swim speed more reliable." };
+function EffortMark({ w, onSaved }) {
+  const note = w.note || {}, unit = unitsNow() === "imperial" ? MILE : 1000;
+  const [distance, setDistance] = useState(note.official_distance_m ? String(Number((note.official_distance_m / unit).toFixed(4))) : "");
+  const [time, setTime] = useState(note.official_seconds ? raceClock(note.official_seconds) : "");
+  const [message, setMessage] = useState(null);
+  const [busy, setBusy] = useState(false);
+  if (!MARK_HELP[w.sport]) return null;
+  const save = async (body, done) => {
+    setBusy(true); setMessage(null);
+    const d = await postJson("/api/activity-note", { id: w.id, ...body });
+    setBusy(false);
+    if (d.ok) { onSaved(); setMessage(done); } else setMessage(d.message);
+  };
+  const result = () => {
+    if (!distance.trim() && !time.trim()) return save({ official_distance_m: null, official_seconds: null }, "Official result removed.");
+    const metres = Number(distance.replace(",", ".")) * unit, seconds = readClock(time);
+    if (!(metres > 0)) return setMessage(`Enter the distance in ${unit === MILE ? "miles" : "kilometres"}, such as ${unit === MILE ? "3.1" : "5"}.`);
+    if (!seconds) return setMessage("Enter the time like 25:00 or 1:56:40.");
+    save({ official_distance_m: Math.round(metres * 10) / 10, official_seconds: seconds }, "Official result saved.");
+  };
+  return html`<div class="card pad" style=${{ marginTop: "12px" }}>
+    <div style=${{ fontWeight: 650, fontSize: "14px" }}>Was this all-out?</div>
+    <div class="muted" style=${{ fontSize: "12.5px", lineHeight: 1.5, margin: "3px 0 10px" }}>${MARK_HELP[w.sport]}</div>
+    <div role="radiogroup" aria-label="Was this all-out?" style=${{ display: "flex", gap: "8px", flexWrap: "wrap" }}>${MARKS.map(([v, l]) => html`<button key=${l} role="radio"
+      class=${"filter" + ((note.effort || null) === v ? " on" : "")} aria-checked=${(note.effort || null) === v} disabled=${busy} onClick=${() => save({ effort: v }, v ? `Marked as: ${l.toLowerCase()}.` : "Mark removed.")}>${l}</button>`)}</div>
+    ${note.effort && w.sport === "running" && html`<div style=${{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end", marginTop: "12px", fontSize: "12.5px" }}>
+      <label style=${{ display: "grid", gap: "4px" }}>${`Official distance (${unit === MILE ? "miles" : "km"})`}<input class="filter" inputmode="decimal" style=${{ width: "124px", font: "inherit", fontSize: "14px" }} value=${distance} onInput=${e => setDistance(e.target.value)}/></label>
+      <label style=${{ display: "grid", gap: "4px" }}>Official time<input class="filter" placeholder="25:00" style=${{ width: "124px", font: "inherit", fontSize: "14px" }} value=${time} onInput=${e => setTime(e.target.value)}/></label>
+      <button class="btn sm outline" disabled=${busy} onClick=${result}>Save result</button></div>`}
+    ${message && html`<div role="status" class="muted" style=${{ fontSize: "12.5px", marginTop: "8px" }}>${message}</div>`}
+  </div>`;
+}
+
 /* Every metric's card: name, plain sentence, value, and what it's based on. */
 function MetricCard({ card, sport, nav, i }) {
   const color = SPORT_COLOR[sport], p = card.latest, week = card.shown_by === "week";
@@ -58,7 +114,7 @@ function MetricCard({ card, sport, nav, i }) {
     <div style=${{ display: "flex", gap: "8px", alignItems: "center", justifyContent: "space-between" }}>
       <span style=${{ fontWeight: 650, fontSize: "14px" }}>${card.label}</span><${Level} state=${card.state}/></div>
     <div class="muted" style=${{ fontSize: "12.5px", lineHeight: 1.4, margin: "3px 0 10px", flex: 1 }}>${card.what}</div>
-    ${card.state === "not_enough" ? html`<${Missing} m=${card}/>` : p && html`<div>
+    ${card.state === "not_enough" ? html`<${Missing} m=${card}/>` : card.rows ? html`<${ResultRows} rows=${card.name === "best_efforts" ? card.rows.slice(-4) : card.rows} nav=${nav} brief=${true}/>` : p && html`<div>
       <div class="big" style=${{ fontSize: "25px" }}>${show(card.fmt, p.value, p)}</div>
       <div class="dim" style=${{ fontSize: "12px", marginBottom: "8px" }}>${[week ? (p.so_far ? "this week so far" : `week of ${dayMonth(p.date)}`) : dayLabel(p.start || p.date, true),
         card.groups?.length > 1 && p.group, card.previous && `last week ${show(card.fmt, card.previous.value, card.previous)}`].filter(Boolean).join(" · ")}</div>
@@ -79,7 +135,6 @@ function SportPage({ sport, nav }) {
         <div class="section"><div><h2>${section}</h2><div class="sub">${ASKS[section]}</div></div></div>
         ${section === "Training load" && html`<div style=${{ marginBottom: "12px" }}><${window.Views.LoadChart} nav=${nav} sport=${sport}/></div>`}
         ${cards(rows)}
-        ${sport === "running" && section === "Overview" && html`<div style=${{ marginTop: "12px" }}><${window.Views.EfficiencyChart} nav=${nav}/></div>`}
         ${sport === "other" && section === "Overview" && html`<${OtherTypes} types=${data.types} nav=${nav}/>`}
       </section>`)}
   </div>`;
@@ -182,7 +237,10 @@ function TrainingMetric({ arg, query, nav }) {
       <div style=${{ minWidth: 0 }}><button class="linkish" style=${{ color: "var(--primary-ink)", fontSize: "13px", fontWeight: 600 }} onClick=${() => nav("trends/" + sport)}>${SPORTS[sport][0]}</button>
         <h1 class="page-title" style=${{ margin: 0, fontSize: "26px" }}>${m.label}</h1></div></div>
     <p class="muted" style=${{ fontSize: "14px", margin: "10px 0 0" }}>${m.what}</p>
+    ${m.rows && html`<div class="card pad rise" style=${{ marginTop: "14px" }}><span class="label">${name === "race_times" ? "Today" : "Your fastest"}</span>
+      <div style=${{ marginTop: "8px" }}><${ResultRows} rows=${m.rows} nav=${nav}/></div></div>`}
     <div class="card pad rise" style=${{ marginTop: "14px" }}>
+      ${name === "race_times" && html`<span class="label">How your estimates have changed</span>`}
       <div style=${{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
         <div>${last && html`<div class="label">${m.shown_by === "week" ? weekName(last) : `Latest · ${dayLabel(last.start || last.date, true)}`}</div>
           <div class="big" style=${{ fontSize: "32px" }}>${show(m.fmt, last.value, last)}</div>`}</div><${Level} state=${m.state}/></div>
@@ -200,7 +258,8 @@ function TrainingMetric({ arg, query, nav }) {
             detail=${p => html`<strong style=${{ color: "var(--text)" }}>${fmt(p.value)}</strong>${` · ${weekName(p)} · ${p.n} workout${p.n === 1 ? "" : "s"}`}`}/>`
         : html`<${LineChart} points=${points} kind=${m.shown_by === "week" ? "line" : "dots"} color=${color} fmt=${fmt} loading=${loading} label=${m.label} height=${220}
             invert=${FASTER_IS_LOWER.has(m.fmt)} action=${open} refs=${m.refs}
-            describe=${p => [p.so_far && "so far", p.how === "average" && "estimated from average heart rate", p.note].filter(Boolean).join(" · ")}/>`}
+            describe=${p => [p.so_far && "so far", p.how === "average" && "estimated from average heart rate", p.pace && show("pace", p.pace),
+              p.longest && `${kmOrMiles(p.metres)}, against ${kmOrMiles(p.longest)} before`, p.note].filter(Boolean).join(" · ")}/>`}
       ${FASTER_IS_LOWER.has(m.fmt) && points.length > 0 && html`<div class="dim" style=${{ fontSize: "12px" }}>Higher on the graph is faster.</div>`}
       ${m.reason && m.state !== "not_enough" && html`<div class="note info" style=${{ marginTop: "10px", fontSize: "13px" }}>${m.reason}</div>`}
       ${m.coverage && html`<div class="muted" style=${{ fontSize: "12.5px", marginTop: "8px" }}>${`Heart rate on ${m.coverage.samples + m.coverage.average} of ${m.coverage.sessions} workouts.`}</div>`}
@@ -241,5 +300,5 @@ function TrainingSettings({ onUnits }) {
   </div></div>`;
 }
 
-window.Training = { SportPage, TrendTabs, WeekBySport, TrainingMetric, TrainingSettings, savedTab, TABS, SPORTS };
+window.Training = { EffortMark, SportPage, TrendTabs, WeekBySport, TrainingMetric, TrainingSettings, savedTab, TABS, SPORTS };
 })();

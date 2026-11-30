@@ -41,6 +41,7 @@ import pull as pull_mod  # noqa: E402
 import autosync  # noqa: E402
 import analysis as analysis_mod  # noqa: E402
 import metrics as metrics_mod  # noqa: E402
+import running as running_mod  # noqa: E402
 import training  # noqa: E402
 from training import session_effort, zone_of  # noqa: E402, F401 - the same rules, under their old names
 WEB_DIR = PROJECT_DIR / "web"
@@ -774,8 +775,11 @@ def workout_detail(conn, activity_id: int) -> dict:
             route["gap_pace"] = None
             for split in route.get("splits") or []:
                 split.pop("gap", None)
-    if good_gps and w["type"] in ("running", "trail_running"):
-        w["efficiency"] = run_efficiency(route.get("series"), w.get("avg_hr"), w.get("duration_s"))
+    if good_gps and found and found["grid"] and not w["route_quality"]["distance_off"] \
+            and training.sport_of(w["type"]) == "running" and w["type"] not in training.TOTALS_ONLY:
+        ef, drift = running_mod.efficiency(found["grid"]), running_mod.decoupling(found["grid"])
+        w["efficiency"] = {"ef": ef, "decoupling": drift} if ef is not None else None
+        w["route"]["gap_pace"] = running_mod.adjusted_pace(found["grid"]) or w["route"]["gap_pace"]      # without pauses
     w["sport"] = training.sport_of(w["type"])
     w["zones"] = hr_zones(conn, (found or {}).get("hr_hist") or (route or {}).get("hr_hist") or {}, w["sport"])
     w["note"] = user_notes(conn).get(activity_id)
@@ -993,12 +997,12 @@ def training_context(conn, sport: str, scored: list[dict] | None = None) -> metr
     found = {r[0]: [json.loads(v) if v else None for v in r[1:]] for r in conn.execute(
         "SELECT activity_id, info, power, swim FROM activity_analysis WHERE info IS NOT NULL")} if has_analysis else {}
     tracks = {r[0]: r[1:] for r in conn.execute(
-        "SELECT activity_id, distance_m, elapsed_s, bounds, gain_m, efforts FROM routes WHERE n_points > 0")} if has_routes else {}
+        "SELECT activity_id, distance_m, elapsed_s, bounds, gain_m, efforts, sensors FROM routes WHERE n_points > 0")} if has_routes else {}
     for s in rows:
         source, climb, indoor, where = extra.get(s["id"], (None, None, None, None))
         info, power, swim = found.get(s["id"]) or (None, None, None)
         sub = (info or {}).get("sub_sport")
-        metres, elapsed, bounds, gain, efforts = tracks.get(s["id"], (None,) * 5)
+        metres, elapsed, bounds, gain, efforts, sensors = tracks.get(s["id"], (None,) * 6)
         quality = route_quality({"distance_m": metres, "elapsed_s": elapsed, "bounds": json.loads(bounds)},
                                 s["seconds"], s["meters"]) if bounds else None
         if swim and sport == "swimming":
@@ -1009,7 +1013,7 @@ def training_context(conn, sport: str, scored: list[dict] | None = None) -> metr
             indoor=bool((s["type"] or "") in training.INDOOR_DISTANCE or indoor or sub in INDOOR_SUB_SPORTS
                         or (quality and quality["kind"] == "stationary")),
             open_water=(s["type"] == "open_water_swimming" or sub == "open_water" or str(where) == "2"),
-            climb=climb if climb is not None else gain, gps=quality, analysed=info is not None,
+            climb=climb if climb is not None else gain, gps=quality, analysed=info is not None, sensors=json.loads(sensors or "{}"),
             efforts=json.loads(efforts or "[]") if quality and quality["kind"] == "ok" else [])
 
     def grid(activity_id: int) -> dict | None:
@@ -1841,37 +1845,17 @@ def load_day(conn, day: str, sport: str | None = None) -> dict:
     return {"date": day, "sport": sport, "sessions": sessions, "points": round(sum(s["points"] or 0 for s in sessions), 1)}
 
 
-def run_efficiency(series: list, avg_hr: float | None, seconds: float | None) -> dict | None:
-    """Efficiency factor (metres per minute per heartbeat) and aerobic decoupling
-    — how much it drops from the first half to the second (TrainingPeaks / Friel)."""
-    pts = [p for p in series or [] if p.get("t") is not None and p.get("hr") and p.get("pace")]
-    if len(pts) < 20 or not seconds or seconds < 1200:
-        return None
-    half = pts[-1]["t"] / 2
-    def ef(sub):
-        speed = sum(1000 / p["pace"] * 60 for p in sub) / len(sub)      # m/min
-        hr = sum(p["hr"] for p in sub) / len(sub)
-        return speed / hr
-    a, b = [p for p in pts if p["t"] < half], [p for p in pts if p["t"] >= half]
-    if len(a) < 5 or len(b) < 5:
-        return None
-    ea, eb, whole = ef(a), ef(b), ef(pts)
-    return {"ef": round(whole, 3), "decoupling": round((ea - eb) / ea * 100, 1)}
-
-
 def efficiency_trend(conn) -> list[dict]:
+    """Efficiency and decoupling for each outdoor run, worked out as they are in
+    Trends. Either can be missing: decoupling needs a longer, steadier run."""
+    ctx = training_context(conn, "running")
     out = []
-    if not _has_table(conn, "routes"):
-        return out
-    for aid, start, metres, secs, avg_hr, series in conn.execute(
-            "SELECT a.activity_id, a.start_time_local, a.distance_m, a.duration_s, a.avg_hr, r.series FROM activities a"
-            " JOIN routes r ON r.activity_id = a.activity_id WHERE a.duplicate_of IS NULL AND r.n_points > 0"
-            " AND a.type IN ('running', 'trail_running') ORDER BY a.start_time_local").fetchall():
-        if not gps_is_good(conn, aid, secs, metres):
-            continue
-        e = run_efficiency(json.loads(series or "[]"), avg_hr, secs)
-        if e:
-            out.append({"id": aid, "start": start, **e})
+    for s in ctx.sessions:
+        if s["included"] and s["analysed"] and running_mod.good_track(s):
+            grid = ctx.grid(s["id"])
+            ef = running_mod.efficiency(grid)
+            if ef is not None:
+                out.append({"id": s["id"], "start": s["start"], "ef": ef, "decoupling": running_mod.decoupling(grid)})
     return out
 
 
