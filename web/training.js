@@ -64,6 +64,8 @@ function ResultRows({ rows, nav, brief }) {
       ${r.hint && html`<div style=${{ color: "var(--text)" }}>${r.hint}</div>`}
       ${r.source && html`<div><button class="linkish" style=${{ color: "var(--primary-ink)", fontWeight: 600, fontSize: "inherit" }} onClick=${() => nav("workout/" + r.source.id)}>
         ${`Based on ${r.source.over ? `${rowValue(r.source)} for ${r.source.over}` : `${kmOrMiles(r.source.metres, 2)} in ${raceClock(r.source.seconds)}`}, ${dayLabel(r.source.date, true)}`}</button>${r.expires ? ` · used until ${dayMonth(r.expires)}` : ""}</div>`}
+      ${r.used?.length > 0 && html`<div>Based on ${r.used.map((u, i) => html`<span key=${u.id + "-" + u.distance}>${i ? ", " : ""}<button class="linkish"
+          style=${{ color: "var(--primary-ink)", fontWeight: 600, fontSize: "inherit" }} onClick=${() => nav("workout/" + u.id)}>${`${u.distance} ${u.unit} in ${raceClock(u.seconds)}, ${dayMonth(u.date)}`}</button></span>`)}${r.expires ? ` · used until ${dayMonth(r.expires)}` : ""}</div>`}
       ${r.id && html`<div><button class="linkish" style=${{ color: "var(--primary-ink)", fontWeight: 600, fontSize: "inherit" }} onClick=${() => nav("workout/" + r.id)}>${dayLabel(r.date, true)}</button>
         ${r.recent ? r.recent.id !== r.id && html` · last 16 weeks: <button class="linkish" style=${{ color: "var(--primary-ink)", fontWeight: 600, fontSize: "inherit" }} onClick=${() => nav("workout/" + r.recent.id)}>${rowValue({ fmt: r.fmt, ...r.recent })}</button>` : " · none in the last 16 weeks"}</div>`}
     </div>`}</div>`)}</div>`;
@@ -260,6 +262,7 @@ function TrainingMetric({ arg, query, nav }) {
         : html`<${LineChart} points=${points} kind=${m.shown_by === "week" ? "line" : "dots"} color=${color} fmt=${fmt} loading=${loading} label=${m.label} height=${220}
             invert=${FASTER_IS_LOWER.has(m.fmt)} action=${open} refs=${m.refs}
             describe=${p => [p.so_far && "so far", p.how === "average" && "estimated from average heart rate", p.pace && show("pace", p.pace),
+              m.fmt === "strokes_min" && `${show("per_stroke", p.per_stroke, p)} a stroke`, m.fmt === "per_stroke" && show("strokes_min", p.rate),
               p.longest && `${kmOrMiles(p.metres)}, against ${kmOrMiles(p.longest)} before`, p.note].filter(Boolean).join(" · ")}/>`}
       ${FASTER_IS_LOWER.has(m.fmt) && points.length > 0 && html`<div class="dim" style=${{ fontSize: "12px" }}>Higher on the graph is faster.</div>`}
       ${m.reason && m.state !== "not_enough" && html`<div class="note info" style=${{ marginTop: "10px", fontSize: "13px" }}>${m.reason}</div>`}

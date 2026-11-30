@@ -201,6 +201,16 @@ test("race times are written and read like a race clock", () => {
   assert.deepEqual([show("change", 20), show("change", -5.2), show("change", -0.2)], ["+20 %", "-5 %", "0 %"]);
 });
 
+test("swimming values use the pool's own units, even in miles", () => {
+  const { show, setUnits } = load().H;
+  for (const units of ["metric", "imperial"]) {
+    setUnits(units);
+    assert.deepEqual([show("per_stroke", 1.39, { unit: "yd" }), show("per_stroke", 1.39, { unit: "m" }), show("strokes_min", 43.2), show("swolf", 43)],
+      ["1.39 yd", "1.39 m", "43.2 strokes/min", show("swolf", 43)], units);
+    assert.ok(show("swolf", 43).startsWith("43"));
+  }
+});
+
 test("every activity gets its sport's colour", () => {
   const { sportOf } = load().H;
   const want = { running: ["treadmill_running", "ultra_run", "canicross", "virtual_run", "obstacle_run"],
