@@ -260,6 +260,41 @@ class SwimmersOfEveryKind(PersonTest):
         self.assertEqual(self.speeds()["Freestyle · 25 m pool"]["state"], "not_enough")
 
 
+class AdvancedMetrics(PersonTest):
+    def test_acwr_never_comes_without_its_warning(self):
+        for who in people.PEOPLE:
+            self.person(who)
+            for sport in self.get("/api/trends")["tabs"]:
+                card = self.cards(sport).get("acwr")
+                self.assertEqual(sport == "other" and card is not None, False, who)
+                if card:
+                    for got in (card, self.graph(sport, "acwr", days=0)):
+                        with self.subTest(who=who, sport=sport, state=got["state"]):
+                            self.assertIn("Not an injury predictor", got["warning"])
+                            self.assertTrue(all({"week", "usual"} <= set(p) for p in got.get("points", [])))
+            self.srv.stop()
+
+    def test_acwr_for_different_people(self):
+        for who, sport, state in (("new_runner", "running", "not_enough"), ("coming_back", "running", "not_enough"),
+                                  ("pro_runner", "running", "ok"), ("pro_cyclist", "cycling", "ok"), ("competitive_swimmer", "swimming", "ok")):
+            self.person(who)
+            got = self.graph(sport, "acwr", days=0)
+            self.assertEqual((got["state"], bool(got["points"])), (state, state == "ok"), who)
+            self.srv.stop()
+
+    def test_critical_speed_is_rough_or_not_shown(self):
+        for who in ("new_runner", "amateur_runner", "pro_runner", "older_athlete"):
+            self.person(who)
+            row, = self.graph("running", "critical_speed", days=0)["rows"]
+            self.assertIn(row["state"], ("rough", "not_enough"), who)
+            self.assertEqual(row["value"] is None, row["state"] == "not_enough", who)
+            self.srv.stop()
+
+    def test_critical_power_isnt_offered(self):
+        self.person("pro_cyclist")
+        self.assertEqual(self.call("/api/derived?sport=cycling&name=critical_power")[0], 400)
+
+
 class WrongChoices(PersonTest):
     def test_metrics_that_dont_apply_are_refused(self):
         self.person("triathlete")
