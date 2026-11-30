@@ -144,9 +144,11 @@ class Importing(ServerTest):
         self.serve()
 
         def load_export():
-            self.assertEqual(self.call("/api/upload", export, headers={"X-Filename": "export.xml"})[0], 200)
-            name = self.call("/api/state")[1]["imports"][0]["name"]
-            self.assertEqual(self.call("/api/import", {"file": name})[0], 200)
+            code, up = self.call("/api/upload", export)
+            self.assertEqual(code, 200, up)
+            self.assertEqual([e["name"] for e in self.call("/api/state")[1]["imports"]], [up["name"]],
+                             "a test must only ever see its own export")
+            self.assertEqual(self.call("/api/import", {"file": up["name"]})[0], 200)
             self.assertEqual(self.finished()["exit_code"], 0)
 
         self.assertEqual(self.call("/api/training-settings", {"units": "metric"})[0], 409, "nothing to save it in yet")

@@ -166,6 +166,14 @@ class OneDeviceAtATime(OnAFixedDay):
         self.assertEqual({(w["src"], w["mean"]) for w in weekly}, {("apple", 20.0), ("garmin", 70.0)})
         self.assertEqual(len({w["week"] for w in weekly}), len(weekly), "one row a week")
 
+    def test_the_hrv_trend_line_breaks_where_the_device_changes(self):
+        """The 7-day line ran straight from Apple's readings into Garmin's."""
+        rows = server._combined(self.conn, server.SERIES["hrv"])
+        trend = server.metric_insights("hrv", rows, [{"date": r[0]} for r in rows])["trend"]
+        for part in ("points", "band"):
+            self.assertEqual({(q["src"], q["date"] >= "2026-03-15") for q in trend[part]} - {("garmin", True)}, {("apple", False)})
+        self.assertIn("garmin", {q["src"] for q in trend["points"]})
+
     def test_relationships_use_one_device(self):
         for ago in range(40, -1, -1):
             self.put("dailySleepDTO.sleepTimeSeconds", ago, 25000 + ago * 10, "sleep")
@@ -478,6 +486,24 @@ class LoadFromTheDatabase(OnAFixedDay):
         got = server.training_load(self.conn)
         self.assertEqual((got["found"], got["coverage"]["none"]), (False, 4))
         self.assertEqual(server.build_training(self.conn)["weeks"][-1]["seconds"], 7200, "time still counts")
+
+
+class ExportsBelongToTheirDatabase(TempDirTest):
+    """With its database somewhere else, the app still listed exports in the
+    project's own folders, so a test server could import someone's real one."""
+
+    def names(self, db):
+        with mock.patch.object(server, "PROJECT_DIR", self.tmp / "project"), mock.patch.object(server, "DB_PATH", db):
+            return {e["name"] for e in server.find_exports()}
+
+    def test_only_folders_that_go_with_the_database_are_searched(self):
+        for path in ("project/export.zip", "project/data/export-real.zip", "elsewhere/export-mine.zip"):
+            f = self.tmp / path
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(b"x")
+        self.assertEqual(self.names(self.tmp / "elsewhere" / "garmin.db"), {"export-mine.zip"})
+        for inside in ("project/garmin.db", "project/data/garmin.db"):          # how the app is normally run
+            self.assertEqual(self.names(self.tmp / inside), {"export.zip", "export-real.zip"}, inside)
 
 if __name__ == "__main__":
     unittest.main()
