@@ -34,6 +34,9 @@ POWER_BESTS = (5, 60, 120, 300, 720, 1200, 3600)
 SWIM_BESTS = (50, 100, 200, 400, 800, 1500)
 YARD = 0.9144
 
+# Fastest hill-adjusted efforts, for critical speed, in metres.
+HILL_EFFORTS = (400, 800, 5000)
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS activity_analysis (
     activity_id INTEGER PRIMARY KEY, calc_version INTEGER, source TEXT, file TEXT,
@@ -121,6 +124,17 @@ def timeline(points: list[dict], clock: list[float]) -> dict | None:
            "gap": [round(s["h"] / s["hs"], 3) if s["hs"] >= s["s"] / 2 > 0 else None for s in steps],
            **{key: [mean(s, key) for s in steps] for key in ("hr", "cadence", "power")}}
     return {k: v for k, v in out.items() if k in ("step", "secs") or any(x is not None for x in v)}
+
+
+def hill_adjusted_efforts(points: list[dict]) -> dict[str, float]:
+    """The fastest time over each distance in HILL_EFFORTS, with the distance
+    adjusted for hills. By the clock, so stops count. Needs GPS and altitude at
+    every point."""
+    if len(points) < 2 or any(p.get("lat") is None or p.get("lon") is None or p.get("ele") is None for p in points):
+        return {}
+    _, hills = routes.hill_adjusted(points)
+    times = [p["t"] for p in points]
+    return {str(m): found[0]["seconds"] for m in HILL_EFFORTS if (found := routes.best_efforts(hills, times, [(str(m), m)]))}
 
 
 # -------------------------------------------------------------------- power
@@ -304,7 +318,8 @@ def analyse(points: list[dict], *, pauses: list | None = None, lengths: list | N
     elapsed = pts[-1]["t"] - pts[0]["t"] if pts else None
     return {"info": {"timer_s": round(clock[-1], 1) if clock else None, "elapsed_s": round(elapsed, 1) if elapsed is not None else None,
                      "points": len(pts), "sub_sport": session.get("sub_sport"),
-                     "gps": bool(pts) and all(p.get("lat") is not None for p in pts)},
+                     "gps": bool(pts) and all(p.get("lat") is not None for p in pts),
+                     "hill_efforts": hill_adjusted_efforts(pts)},
             "hr_hist": hist, "power": power, "swim": swim, "grid": grid}
 
 

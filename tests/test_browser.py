@@ -363,6 +363,33 @@ class PeopleTest(BrowserTest):
         self.assertEqual(problems, [])
         ctx.close()
 
+    def test_the_acwr_warning_is_always_beside_the_number(self):
+        """It must never need a tap to see, and the number is never coloured."""
+        self.person("triathlete")
+        for view, vp, scheme in VIEWS:
+            ctx, page, problems = self.open(vp, scheme, reduced=True)
+            for sport in ("running", "cycling", "swimming"):
+                with self.subTest(view=view, sport=sport):
+                    self.visit(page, f"training/{sport}/acwr")
+                    note = page.get_by_role("note").first
+                    self.assertTrue(note.is_visible())
+                    self.assertIn("Not an injury predictor.", note.inner_text())
+                    self.assertEqual("not this sport" in note.inner_text(), sport != "running")
+                    number = page.locator(".card .big").first
+                    self.assertRegex(number.inner_text(), r"^\d+\.\d\d×$")
+                    self.assertEqual(number.evaluate("e => getComputedStyle(e).color"),
+                                     page.locator("h1").first.evaluate("e => getComputedStyle(e).color"))
+                    gap = note.bounding_box()["y"] - (number.bounding_box()["y"] + number.bounding_box()["height"])
+                    self.assertTrue(0 <= gap < 60, f"{gap}px from the number")
+                    page.get_by_text("a week before").first.wait_for()
+                    self.assertEqual(page.locator("svg.chart [data-band]").count(), 0)
+                    self.visit(page, "trends/" + sport)
+                    page.get_by_text("Advanced", exact=True).click()
+                    card = page.get_by_role("button", name=re.compile("workload ratio"))
+                    self.assertTrue(card.get_by_role("note").is_visible())
+            self.assertEqual(problems, [])
+            ctx.close()
+
     def test_a_graph_that_doesnt_exist(self):
         self.person("new_runner")
         ctx, page, problems = self.open(VIEWS[0][1], "light", reduced=True)

@@ -18,7 +18,7 @@ def session(ago=0, minutes=30, metres=5000.0, kind="running", **extra):
     return {"id": extra.pop("id", 1000 - ago), "type": kind, "sport": training.sport_of(kind), "seconds": minutes * 60, "meters": metres,
             "start": f"{TODAY - timedelta(days=ago)} 08:00:00", "included": True, "counted_s": minutes * 60, "calories": None, "hist": None,
             "avg_hr": None, "points": None, "how": "no heart rate", "indoor": False, "open_water": False, "climb": None, "swim": None,
-            "power": None, "note": None, "gps": None, "efforts": [], "sensors": {}, "source": "garmin", "analysed": True, **extra}
+            "power": None, "note": None, "gps": None, "efforts": [], "sensors": {}, "hill_efforts": {}, "source": "garmin", "analysed": True, **extra}
 
 
 def context(*sessions, sport="running", **extra):
@@ -40,7 +40,7 @@ class TheList(unittest.TestCase):
             with self.subTest(metric.name):
                 self.assertIn(metric.section, m.SECTIONS)
                 self.assertTrue(metric.sports and set(metric.sports) <= set(training.SPORTS))
-                self.assertTrue(set(metric.by) <= {"week", "session"})
+                self.assertTrue(set(metric.by) <= {"week", "session", "day"})
                 for text in (metric.label, metric.what, metric.how, metric.studied):
                     self.assertGreater(len(text), 3)
                 self.assertTrue(metric.what.endswith("."))
@@ -180,6 +180,60 @@ class TrainingLoad(unittest.TestCase):
         self.assertEqual((got["points"][0]["parts"], got["points"][0]["value"], got["zones_from"]), ([1, 3, 1, 0, 0, .5], 5.5, "Garmin"))
         self.assertEqual(graph("zones", context(session(hist=hist)))["state"], "not_enough")
         self.assertIsNone(graph("zones", context(session(avg_hr=150))), "an average can't be split into zones")
+
+
+class Acwr(unittest.TestCase):
+    KINDS = {"running": "running", "cycling": "road_biking", "swimming": "lap_swimming"}
+
+    def month(self, sport="running", first=28, **extra):
+        return context(*(session(ago, kind=self.KINDS[sport], **extra) for ago in range(1, first + 1)), sport=sport)
+
+    def test_the_warning_is_always_there(self):
+        for sport in self.KINDS:
+            for ctx in (self.month(sport), self.month(sport, 10)):
+                for got in (graph("acwr", ctx), m.card(m.find("acwr", sport), ctx)):
+                    self.assertTrue(got["warning"].startswith("Not an injury predictor."), (sport, got["state"]))
+                    for words in ("5,205 runners", "went with fewer injuries", "Don't use it to decide whether it's safe to train",
+                                  "talk to a health professional"):
+                        self.assertIn(words, got["warning"])
+                    self.assertEqual("not this sport" in got["warning"], sport != "running")
+
+    def test_both_totals_come_with_the_number(self):
+        for sport, fmt, amount in (("running", "distance", 5000), ("cycling", "duration", 1800), ("swimming", "distance_m", 5000)):
+            got = graph("acwr", self.month(sport))
+            point, = got["points"]
+            self.assertEqual((point["value"], point["week"], point["usual"], got["amount_fmt"]), (1, amount * 7, amount * 7, fmt))
+
+    def test_today_isnt_included(self):
+        ctx = context(*self.month().sessions, session(0, metres=99_999.0))
+        self.assertEqual([(p["date"], p["value"]) for p in graph("acwr", ctx)["points"]], [((TODAY - timedelta(days=1)).isoformat(), 1)])
+
+    def test_day_twenty_seven_and_twenty_eight(self):
+        self.assertEqual(graph("acwr", self.month(first=28))["state"], "ok")
+        got = graph("acwr", self.month(first=27))
+        self.assertEqual((got["state"], got["progress"], got["points"]), ("not_enough", {"have": 27, "need": 28}, []))
+
+    def test_after_a_break_or_with_a_missing_distance(self):
+        for ctx in (context(session(100), session(2)), context(*self.month().sessions, session(5, metres=None))):
+            got = graph("acwr", ctx)
+            self.assertEqual((got["state"], got["points"], got["progress"]), ("not_enough", [], None))
+
+    def test_which_workouts_count(self):
+        treadmill = context(*self.month().sessions, session(3, metres=9000.0, indoor=True), session(4, included=False))
+        self.assertEqual(graph("acwr", treadmill)["points"][0]["value"], 1)
+        indoor = context(*self.month("cycling").sessions, session(3, kind="virtual_ride", indoor=True), sport="cycling")
+        self.assertGreater(graph("acwr", indoor)["points"][0]["value"], 1)
+        self.assertIsNone(graph("acwr", context(session(indoor=True))))
+        self.assertIsNone(m.find("acwr", "other"))
+
+    def test_no_zones_colours_or_advice(self):
+        for sport in self.KINDS:
+            metric = m.find("acwr", sport)
+            got = graph("acwr", self.month(sport))
+            self.assertEqual((metric.section, metric.fmt, got.get("refs"), got.get("rows")), ("Advanced", "times", None, None))
+            text = str(m.describe(metric)).lower()
+            for words in ("0.8", "1.3", "sweet spot", "optimal", "danger", "high risk", "low risk"):
+                self.assertNotIn(words, text.replace("high-risk-running-sessio", ""))
 
 
 class Pages(unittest.TestCase):

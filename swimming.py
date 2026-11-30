@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+import training
+
 RECENT_DAYS = 112                  # 16 weeks, as for running (our choice here)
 CSS_DISTANCES = (200, 400, 800)    # in the pool's own units
 ALL_OUT = ("race", "all_out", "test")
@@ -57,16 +59,7 @@ def best_swims(sessions: list[dict], today: date) -> tuple[list[dict], list[dict
 
 # -------------------------------------------------------- critical swim speed
 
-def slope(swims: list[dict]) -> float | None:
-    """Critical speed: how much further each extra second takes you, from a
-    straight line through distance against time. None if a longer swim wasn't
-    at a slower pace, because then they can't both have been all-out."""
-    swims = sorted(swims, key=lambda e: e["distance"])
-    if any(round(b["seconds"] / b["distance"] - a["seconds"] / a["distance"], 9) <= 0 for a, b in zip(swims, swims[1:])):
-        return None
-    t = sum(e["seconds"] for e in swims) / len(swims)
-    d = sum(e["distance"] for e in swims) / len(swims)
-    return sum((e["seconds"] - t) * (e["distance"] - d) for e in swims) / sum((e["seconds"] - t) ** 2 for e in swims)
+slope = training.distance_time_slope
 
 
 def css(swims: list[dict], stroke: str, today: date) -> dict:

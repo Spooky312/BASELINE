@@ -146,6 +146,59 @@ class BestEfforts(unittest.TestCase):
         self.assertIsNone(graph("best_efforts", context(session())))
 
 
+class CriticalSpeed(unittest.TestCase):
+    @staticmethod
+    def fast(ago=10, **efforts):
+        return session(ago, 30, 6000.0, gps=OK, hill_efforts={k[1:]: v for k, v in efforts.items()})
+
+    def speed(self, *runs):
+        return r.critical_speed(list(runs), TODAY)
+
+    def test_by_hand(self):
+        # 400 in 1:30, 800 in 3:15 and 5,000 in 25:00
+        t, d = (90 + 195 + 1500) / 3, 6200 / 3
+        pairs = [(90, 400), (195, 800), (1500, 5000)]
+        want = sum((x - t) * (y - d) for x, y in pairs) / sum((x - t) ** 2 for x, _ in pairs)
+        got = self.speed(self.fast(d400=90, d800=195, d5000=1500))
+        self.assertEqual((got["value"], got["state"]), (round(1000 / want, 1), "rough"))
+        self.assertEqual(got["value"], 308.3)          # slope 4,003,000 / 1,234,050 = 3.244 m/s
+
+    def test_it_is_never_more_than_rough(self):
+        runs = [self.fast(20, d400=90), self.fast(15, d800=195), self.fast(10, d5000=1500)]
+        for s in runs:
+            s["note"] = {"effort": "all_out"}
+        got = self.speed(*runs)
+        self.assertEqual((got["state"], [u["distance"] for u in got["used"]]), ("rough", [400, 800, 5000]))
+        self.assertIn("experimental", got["reason"])
+
+    def test_it_needs_all_three_and_the_fastest_is_used(self):
+        for missing in ("d400", "d800", "d5000"):
+            efforts = {k: v for k, v in {"d400": 90, "d800": 195, "d5000": 1500}.items() if k != missing}
+            self.assertEqual(self.speed(self.fast(**efforts))["state"], "not_enough", missing)
+        got = self.speed(self.fast(20, d400=90, d800=195, d5000=1500), self.fast(5, d400=100, d800=190, d5000=1600))
+        self.assertEqual([u["seconds"] for u in got["used"]], [90, 190, 1500])
+
+    def test_a_longer_effort_must_be_slower(self):
+        steady = self.speed(self.fast(d400=120, d800=240, d5000=1500))
+        self.assertEqual((steady["state"], steady["value"]), ("not_enough", None), "every training run at one pace")
+
+    def test_what_can_be_used(self):
+        good = dict(d400=90, d800=195, d5000=1500)
+        for ago, state in ((112, "rough"), (113, "not_enough")):
+            self.assertEqual(self.speed(self.fast(ago, **good))["state"], state, ago)
+        for bad in ({"indoor": True}, {"gps": {**OK, "distance_off": True}}, {"included": False}, {"type": "canicross"}):
+            self.assertEqual(self.speed({**self.fast(**good), **bad})["state"], "not_enough", bad)
+
+    def test_on_the_page(self):
+        got = graph("critical_speed", context(self.fast(30, d400=95, d800=200, d5000=1600), self.fast(d400=90, d800=195, d5000=1500)))
+        self.assertEqual((len(got["points"]), got["rows"][0]["value"], got["section"]), (2, got["points"][-1]["value"], "Advanced"))
+        self.assertIsNone(graph("critical_speed", context(session(indoor=True))))
+        how = str(metrics.describe(metrics.find("critical_speed", "running")))
+        for words in ("experimental", "always rough", "isn't used to predict your race times", "couldn't check that study's exact hill"):
+            self.assertIn(words, " ".join(how.split()))
+        self.assertIsNone(metrics.find("critical_power", "cycling"), "its method couldn't be checked, so it isn't included")
+
+
 class LongRuns(unittest.TestCase):
     def value(self, *runs):
         got = r.long_runs(list(runs))

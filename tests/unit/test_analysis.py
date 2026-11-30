@@ -167,6 +167,33 @@ class Timeline(unittest.TestCase):
         self.assertIsNone(analysis.analyse(points(100)))
 
 
+class HillAdjustedEfforts(unittest.TestCase):
+    @staticmethod
+    def track(rise=0.0, n=600, speed=3.0):
+        return [{"t": float(i), "lat": 51 + i * speed / 111195, "lon": 0.0, "ele": 20 + i * speed * rise} for i in range(n)]
+
+    def test_on_the_flat_its_just_distance_and_time(self):
+        got = analysis.hill_adjusted_efforts(self.track())
+        self.assertEqual(set(got), {"400", "800"})
+        self.assertAlmostEqual(got["400"], 400 / 3, delta=.3)
+        self.assertAlmostEqual(got["800"], 800 / 3, delta=.5)
+
+    def test_the_same_time_uphill_is_a_faster_effort(self):
+        flat, up, down = (analysis.hill_adjusted_efforts(self.track(rise))["800"] for rise in (0, .05, -.05))
+        self.assertLess(up, flat * .85)
+        self.assertGreater(down, flat * 1.1)
+
+    def test_it_needs_gps_and_altitude_throughout(self):
+        for key in ("lat", "ele"):
+            pts = self.track()
+            pts[300][key] = None
+            self.assertEqual(analysis.hill_adjusted_efforts(pts), {}, key)
+        self.assertEqual(analysis.hill_adjusted_efforts(self.track(n=1)), {})
+
+    def test_its_saved_with_the_workout(self):
+        self.assertEqual(set(analysis.analyse([{**p, "hr": 150} for p in self.track()])["info"]["hill_efforts"]), {"400", "800"})
+
+
 class Swimming(unittest.TestCase):
     def length(self, seconds=30.0, stroke="freestyle", start=None, active=True):
         return {"seconds": seconds, "stroke": stroke, "start": start, "active": active, "strokes": 20}

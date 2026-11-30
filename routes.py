@@ -61,7 +61,7 @@ EFFORTS = [("400m", 400), ("1/2 mile", 804.67), ("1K", 1000), ("1 mile", 1609.34
            ("30K", 30000), ("Marathon", 42195), ("50K", 50000)]
 
 
-def best_efforts(dist: list[float], t: list[float]) -> list[dict]:
+def best_efforts(dist: list[float], t: list[float], distances: list | None = None) -> list[dict]:
     """Fastest elapsed time over each benchmark distance inside one track.
 
     Like a race clock, elapsed time is used: a stop in the middle counts.
@@ -70,7 +70,7 @@ def best_efforts(dist: list[float], t: list[float]) -> list[dict]:
     """
     out = []
     n = len(dist)
-    for name, metres in EFFORTS:
+    for name, metres in distances or EFFORTS:
         if dist[-1] < metres:
             break
         best = None

@@ -113,20 +113,48 @@ Your day at a glance.
 
 ### Trends
 
-How things are moving.
+How things are moving, with a page for each sport you do:
+**Overview · Running · Cycling · Swimming · Other · Health**. A sport's page
+appears after its first workout. Walking, strength and everything else are
+under **Other**.
 
-- **Highlights** — your last 30 days against the 90 before them.
-- **Training** — weekly volume as time, distance or **effort** (minutes in each
-  heart-rate zone × the zone number, so a hard hour counts for more than an
-  easy one), plus your sport mix.
-- **Load and efficiency** — fitness, fatigue and form; running efficiency.
-- **Every metric** — a tile for each, opening its own page.
-- **Consistency** — a 53-week grid of the days you trained.
-- **Last week** — a one-page recap of the week: each metric against your usual
-  week (the median of the previous 8), workouts by sport, training load, sleep
-  and anything that stood out, in plain sentences. Step back and forward with
-  the arrows or **←** / **→**.
-- **Customise** picks which metrics appear.
+Each sport has the same sections. Empty ones are hidden, and **Advanced**
+starts closed.
+
+| Section | The question it answers | Examples |
+|---|---|---|
+| **Overview** | How much am I doing? | Distance, time, pace or speed, climb |
+| **Performance** | How fast or strong am I? | Race times, best power, critical swim speed |
+| **Training load** | How hard has my training been? | Load, effort, time in heart-rate zones, long runs |
+| **Technique** | How am I moving? | Cadence, stroke rate. There are no targets |
+| **Advanced** | More detailed or experimental numbers | Decoupling, SWOLF, ACWR, experimental critical speed |
+
+- **Every metric works the same way:** a plain sentence, its latest value, and
+  its own graph. **How this works** gives the method, its limits and who it was
+  studied on, and says which limits are the app's own choice.
+- **There are no skill levels.** What you see depends on what you've recorded.
+  Metrics you've never recorded data for, such as power without a power meter,
+  are hidden. Otherwise they say what's missing. Missing data is never shown as 0.
+- **Estimates say how reliable they are:** *Not enough data*, *Rough* or
+  *More reliable*, with the reason. To improve one, open a workout and mark it
+  as a **race**, **all-out effort** or **test**. For runs, you can add the
+  official distance and time. Marathon estimates are always rough.
+- **Training load** shows each sport's share. Pick a day to see how each workout
+  was counted. Sessions that were probably left running are left out, with the
+  reason and a **Count it** button. Being long is never enough on its own.
+- **ACWR always shows a warning next to it.** It isn't an injury predictor,
+  and you shouldn't use it to decide whether it's safe to train.
+- **Health** has the things that describe your whole day or body, such as sleep,
+  HRV and steps, so they're never split by sport. **Highlights** compare your
+  last 30 days with the 90 before. **Customise** picks which metrics appear.
+- **Last week** is a one-page recap: each metric against your usual week (the
+  median of the previous 8), workouts by sport, training load, sleep and
+  anything that stood out. Step through weeks with the arrows or **←** / **→**.
+
+**Picking a point on a graph:** drag, tap, or use the previous and next buttons or
+the arrow keys. It stays picked, and its value is shown above the graph. Tap it
+again, press **×** or **Esc** to clear it. Lines break at long gaps and when the
+device changes.
 
 ### Workouts
 
@@ -140,7 +168,10 @@ Open one for:
   been on the flat), heart rate, cadence and power.
 - **Best efforts** — 400 m to 50 K, ranked against all your runs. Tap one to
   see where on the route it happened.
-- **Zones** — time in each heart-rate zone, from your Garmin Connect zones.
+- **Zones** — time in each heart-rate zone, from your Garmin Connect zones for
+  that sport, then your general ones, then 50–90 % of your maximum.
+- **Was this all-out?** — mark a run, ride or swim as a race, all-out effort or
+  test. Estimates become more reliable when they can use it.
 - **Analysis** — pace, heart rate, cadence, power, running dynamics and
   elevation, stacked, over distance or time.
 - **Matched runs** — your pace in similar sessions over time, and how this one ranks.
@@ -182,6 +213,11 @@ The engine room.
   this hour.
 - **Sync automatically every day** and its time.
 - **Apple Health** — drop an export, import, and how old your Apple data is.
+- **Training** — kilometres or miles, and your maximum heart rate for each
+  sport. Leave it empty if you're not sure: it's never guessed from your age.
+  Pool swims always use the pool's own units.
+- **Older workouts** — updates workouts saved before newer features. It asks
+  before downloading from Garmin, makes a backup first, and does up to 40 at a time.
 - **Backups** — the copies kept, **Back up now**, and the off-machine copy's status.
 - **Display** — theme (system, light or dark), compact layout, and Customise
   for Today and Trends.
@@ -197,8 +233,10 @@ Preferences like theme and card order are kept per browser.
 - **Comparisons never mix devices.** Usual ranges, highlights, the usual week
   and the HRV and resting-HR methods compare a device only with itself, so a
   new device isn't mistaken for a change in you.
-- **Methods are shown where they're used**, with their source paper, so you can
-  check any inference yourself.
+- **Methods are shown where they're used**, with their sources where there are
+  any, who they were studied on and their limits.
+- **A value that's still changing says "so far".** Today's steps aren't compared
+  with whole days, and this week is compared with the same days last week.
 
 Baseline is not a medical device. Talk to a doctor about anything that worries you.
 
@@ -396,10 +434,12 @@ outcome. Data that failed is fetched again next time automatically.
 for sleep (or all day) in Garmin Connect → your device → health settings, then
 sync after a night.
 
-**I changed my heart-rate zones.** Press **Sync**. Baseline works out zones
-when you open a run, so every run — old ones too — and the effort numbers on
-Trends follow your new zones. Garmin Connect's own zone chart may still show
-the zones the watch had during the run, so update the watch too.
+**I changed my heart-rate zones.** Press **Sync**. Baseline works out time in
+zones when you open a workout, so old workouts follow your new zones too. Garmin
+Connect's own zone chart may still show the zones the watch had at the time, so
+update the watch too. **Effort and load don't use these zones**, only your
+maximum heart rate. If you haven't set one in **Sources → Training**, they use
+Garmin's, so changing that in Garmin does change your load, including past load.
 
 **A reading moved to "History only" under Body check.** It comes only from
 Apple Health and hasn't had a new reading for a few days — for example because
@@ -414,6 +454,18 @@ latest reading. It needs 7 days from that device. For the same reason Trends
 highlights, the week recap's "usual week", the HRV normal range and the
 resting-heart-rate flags only compare readings from one device, so highlights
 come back once the new device has about 40 days of history.
+
+**Training load looks too high or too low.** Pick a day on the load graph to
+see each workout's part. If a session was left running, choose **Leave it out**,
+and if one was wrongly left out, choose **Count it**. Check your maximum heart
+rate in **Sources → Training**, too: changing it recalculates past load. In the
+first 84 days with heart rate, load is marked **still building**.
+
+**A metric says "Not enough data".** It also says what's missing. Older runs and
+pool swims may need updating in **Sources → Older workouts**.
+
+**A race time or swim estimate looks slow.** It may be based on a workout that
+wasn't all-out. Mark a race or all-out effort on its workout page.
 
 **Apple data stops at an old date.** Apple data only arrives when you export
 it. Export again and import; only new data is added.
@@ -488,15 +540,49 @@ activity goals, workout statistics and each workout's GPX route.
   recorded and marked "not recorded" when not.
 - **Units are normalised** (miles → m, lb → kg, °F → °C, fractions → %).
 
+### Sports
+
+- **Each workout belongs to one sport**, so each sport's load adds up to the total. A
+  multisport workout counts as its parts, or under Other if only the whole
+  recording was synced.
+- **Effort** is minutes in each heart-rate zone (50, 60, 70, 80 and 90 % of your
+  maximum) × the zone number. It doesn't use your Garmin zones, but it does use
+  Garmin's maximum heart rate if you haven't set your own. When workouts
+  overlap, each minute counts once.
+- **Load** is a 42-day (long-term) and 7-day (short-term) average. **Balance** is
+  yesterday's long-term load minus yesterday's short-term load. Other apps call
+  them fitness, fatigue and form.
+- **Workouts without GPS keep their other data**, such as heart rate, power and
+  pool lengths. They never get a made-up map.
+- **Only fair comparisons.** Power uses one power meter at a time. Pool lengths,
+  strokes and open water are separate, and so are handcycles and recumbents.
+  E-bikes count towards totals, but not speed or power records. Indoor
+  distance is separate from outdoor, and sports' distances are never added together.
+
+> **Still being tested:** cycling, swimming and multisport have only been tested
+> with made-up files so far, not real recordings. Apple swim lengths and strokes
+> aren't read yet.
+
 ### Methods used
 
-Fitness, fatigue and form (Banister); training effort (Edwards' TRIMP); HRV
-7-day trend against your normal range and weekly HRV variation (Plews, AIS);
-unusually high resting heart-rate days (Mishra 2020); weight trend
-(exponential smoothing); running efficiency and aerobic decoupling (Friel);
-Sleep Regularity Index; headphone sound dose against the WHO allowance
-(80 dB for 40 h a week); relationships by Spearman correlation. Each is
-explained on the page that uses it.
+Every training metric explains its method under **How this works**. In short:
+effort (Edwards); load, a simplified model based on Banister's; race times (Riegel,
+tested by Vickers & Vertosick 2016); hill adjustment (Minetti 2002); long runs and
+ACWR (Schuster Brandt Frandsen 2025, Impellizzeri 2020); experimental critical
+speed (Smyth & Muniz-Pumares 2020); 95 % of 20-minute power; and critical swim
+speed from 200, 400 and 800.
+
+**Left out on purpose:** injury-risk scores, "safe" ACWR ranges, a 180 cadence
+target, readiness scores and 80/20 targets. The evidence doesn't support them, no
+single target suits everyone, or it isn't clear what the score means. Critical
+power isn't included either, because we couldn't check its full method.
+
+For health data: the HRV 7-day trend and weekly variation (Plews; AIS), with a
+normal range that's this app's own choice; unusually high resting heart rate
+(this app's own rule, inspired by Mishra 2020); weight trend (exponential
+smoothing); Sleep Regularity Index; headphone sound dose against the WHO
+allowance (80 dB for 40 h a week); and relationships by Spearman correlation,
+with their likely range.
 
 ### No duplicates, and old data never overwrites new
 
@@ -534,7 +620,13 @@ light/dark and reduced-motion settings.
 
 ## Privacy and security
 
-Your data stays in `data/garmin.db` on your computer. What leaves it:
+Your data stays in `data/garmin.db` on your computer. Garmin's original
+files are kept in `data/fit/` (with `--local`, in `fit/`), so future improvements
+don't need to download them again. They can include where you were, so Git and
+Docker ignore them, and the app never serves them. **Backups don't include these
+files**, but they do include the results.
+
+What leaves your computer:
 
 - requests to **Garmin's API**, with your key;
 - **map tiles** from Stadia Maps (or OpenStreetMap) while you view a route —
@@ -586,11 +678,15 @@ Set these in `.env`, then `./start.sh --rebuild`.
 | `pull.py` | Garmin puller (all endpoints, routes, rate limiter) |
 | `import_apple_health.py` | Apple Health importer |
 | `routes.py` | GPX/FIT parsing, splits, elevation, route geometry |
+| `analysis.py` | Heart rate, power, pool lengths and timelines, with or without GPS |
+| `training.py` | Sports, effort, load, overlaps and ACWR. Calculations only, no database or web code |
+| `running.py`, `cycling.py`, `swimming.py` | Each sport's calculations |
+| `metrics.py` | Every training metric: where it's shown, what it needs and how it's explained |
 | `autosync.py` | When the daily sync should run |
 | `backup.py` | Rotating database copies, mirror, list and restore |
-| `web/` | `index.html` (design tokens and styles), `lib.js` (charts, dials, maps), `views.js`, `pages.js`, `app.js` |
+| `web/` | `index.html` (design tokens and styles), `lib.js` (charts, dials, maps), `views.js`, `training.js` (sport pages), `pages.js`, `app.js` |
 | `selftest.py` | Offline checks |
-| `tests/` | Synthetic-data generator; unit, integration, API, browser, map and regression tests |
+| `tests/` | Synthetic-data generator, made-up people and FIT files; unit, integration, API, browser, map and regression tests |
 | `docs/` | Testing guide, and how the phone map was fixed |
 
 ### Database (`data/garmin.db`, SQLite)
@@ -603,6 +699,8 @@ Set these in `.env`, then `./start.sh --rebuild`.
 | `field_info` | Label, unit and kind for each Apple field |
 | `activities` | Workouts, with `source`, `source_name`, `duplicate_of` |
 | `routes` | Per-workout track, splits, chart series |
+| `activity_analysis` | Per-workout heart rate, power, pool lengths and timeline |
+| `user_notes`, `user_settings` | Marked efforts, official results, what counts towards load, units and maximum heart rates. Imports never change them |
 | `fetch_log` | Outcome of every request |
 | `rate_limit` | The shared request budget |
 
