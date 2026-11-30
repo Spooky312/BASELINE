@@ -189,7 +189,8 @@ class CyclistsOfEveryKind(PersonTest):
     def test_a_new_cyclist_without_a_power_meter(self):
         self.person("new_cyclist")
         page = self.get("/api/trends?sport=cycling")
-        self.assertEqual([s["section"] for s in page["sections"]], ["Overview", "Training load", "Technique"])
+        self.assertEqual([s["section"] for s in page["sections"]], ["Overview", "Training load", "Technique", "Advanced"])
+        self.assertEqual([c["name"] for c in page["sections"][-1]["cards"]], ["acwr"], "no power metrics")
         for name in ("avg_power", "threshold", "best_power", "weight_power"):
             self.assertEqual(self.graph("cycling", name)["state"], "hidden", name)
 
