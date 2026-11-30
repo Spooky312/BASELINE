@@ -322,6 +322,31 @@ def load_series(points: dict[str, dict[str, float]], end: date, sports: tuple = 
     return out
 
 
+# --------------------------------------------------------------------- ACWR
+
+ACUTE_DAYS, EARLIER_DAYS = 7, 21
+
+
+def acwr(amounts: dict[str, float], unknown: set[str], first: str, end: date) -> list[dict]:
+    """The last 7 days compared with the weekly average of the 21 days before
+    them. The two periods never overlap. One point for each full day.
+
+    There's no point until there are 28 days of history, if any of those days
+    has a workout with no value, or if nothing was done in the earlier 21 days.
+    It only compares amounts: it says nothing about injuries."""
+    out = []
+    day = date.fromisoformat(first) + timedelta(days=ACUTE_DAYS + EARLIER_DAYS - 1)
+    while day <= end:
+        days = [(day - timedelta(days=i)).isoformat() for i in range(ACUTE_DAYS + EARLIER_DAYS)]
+        if not unknown.intersection(days):
+            week = sum(amounts.get(d, 0.0) for d in days[:ACUTE_DAYS])
+            usual = sum(amounts.get(d, 0.0) for d in days[ACUTE_DAYS:]) / (EARLIER_DAYS / 7)
+            if usual > 0:
+                out.append({"date": day.isoformat(), "value": round(week / usual, 2), "week": round(week, 1), "usual": round(usual, 1)})
+        day += timedelta(days=1)
+    return out
+
+
 # ------------------------------------------------- what people can tell us
 
 EFFORT_MARKS = ("race", "all_out", "test")

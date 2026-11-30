@@ -238,6 +238,45 @@ class Load(unittest.TestCase):
         self.assertEqual((dict(got["running"]), dict(got["other"])), ({"2026-03-01": 60}, {}))
 
 
+class Acwr(unittest.TestCase):
+    END = date(2026, 3, 28)
+
+    def day(self, ago):
+        return (self.END - timedelta(days=ago)).isoformat()
+
+    def points(self, amounts, unknown=(), first=27):
+        return t.acwr({self.day(ago): v for ago, v in amounts.items()}, {self.day(ago) for ago in unknown}, self.day(first), self.END)
+
+    def test_by_hand(self):
+        point, = self.points({0: 10, 6: 5, 7: 12, 27: 18})
+        self.assertEqual(point, {"date": "2026-03-28", "value": 1.5, "week": 15, "usual": 10})
+
+    def test_the_two_periods_never_overlap(self):
+        for ago, week, usual in ((0, 110, 10), (6, 110, 10), (7, 10, 43.3), (27, 10, 43.3)):
+            amounts = {0: 10, 7: 30}
+            amounts[ago] = amounts.get(ago, 0) + 100
+            point, = self.points(amounts)
+            self.assertEqual((point["week"], point["usual"]), (week, usual), ago)
+
+    def test_it_needs_twenty_eight_days(self):
+        for first, shown in ((27, 1), (26, 0)):
+            self.assertEqual(len(self.points({0: 10, 10: 10}, first=first)), shown)
+        self.assertEqual(len(self.points({ago: 10 for ago in range(40)}, first=39)), 13, "one for each full day since")
+
+    def test_nothing_in_the_earlier_weeks_cant_be_divided_by(self):
+        self.assertEqual(self.points({0: 10, 6: 10}), [])
+        self.assertEqual(self.points({7: 10})[0]["value"], 0, "but a week off is a real 0")
+
+    def test_a_workout_with_no_value_means_unknown(self):
+        for ago in (0, 27):
+            self.assertEqual(self.points({0: 10, 10: 10}, unknown=[ago]), [], ago)
+        self.assertEqual(len(self.points({0: 10, 10: 10}, unknown=[28], first=28)), 1, "older ones don't matter: only the 28 days do")
+
+    def test_any_amount_of_training_uses_the_same_sum(self):
+        for scale in (.1, 1, 50):
+            self.assertEqual(self.points({0: 10 * scale, 10: 30 * scale})[0]["value"], 1)
+
+
 class StillBuilding(unittest.TestCase):
     @staticmethod
     def rows(*days):
