@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
+import cycling
 import running
 import training
 
@@ -157,22 +158,16 @@ def build_pace(ctx: Context, by: str) -> dict | None:
     return ready(weekly(ctx, rows, lambda week: ratio(week, "seconds", "meters", 1000)))
 
 
-def bike_group(s: dict) -> str:
-    """Handcycles and recumbents aren't compared with other bikes."""
-    kind = s["type"] or ""
-    return "Handcycling" if "hand_" in kind else "Recumbent" if "recumbent" in kind else "Cycling"
-
-
 def build_speed(ctx: Context, by: str) -> dict | None:
     """Metres a second."""
     rows = comparable(ctx)
     if not rows:
         return None
     if by == "session":
-        return grouped(per_session(rows, lambda s: round(s["meters"] / s["seconds"], 3), group=bike_group))
+        return grouped(per_session(rows, lambda s: round(s["meters"] / s["seconds"], 3), group=cycling.bike))
     points = []
-    for name in dict.fromkeys(map(bike_group, rows)):
-        mine = [s for s in rows if bike_group(s) == name]
+    for name in dict.fromkeys(map(cycling.bike, rows)):
+        mine = [s for s in rows if cycling.bike(s) == name]
         points += [{**p, "group": name} for p in weekly(ctx, mine, lambda week: ratio(week, "meters", "seconds"))]
     return grouped(sorted(points, key=lambda p: p["date"]))
 
@@ -357,12 +352,57 @@ def sensor(key: str) -> Callable:
     return lambda s: (s["sensors"].get(key) or {}).get("avg")
 
 
+# ------------------------------------------------------------------ cycling
+
+def build_power(read: Callable, whole_ride: bool = True) -> Callable:
+    """A power value for each ride, one meter at a time. Hidden without a power meter."""
+    def build(ctx: Context, by: str) -> dict | None:
+        rides = cycling.powered(ctx.sessions)
+        if not rides:
+            return None
+        names = cycling.meters(rides)
+        usable = [s for s in rides if not whole_ride or cycling.mostly_covered(s)]
+        points = per_session(usable, lambda s: read(s, ctx), group=lambda s: names[cycling.meter_key(s)])
+        return grouped(points) if points else None
+    return build
+
+
+def weight_adjusted(s: dict, ctx: Context) -> float | None:
+    watts, kg = s["power"]["best"].get(str(cycling.THRESHOLD_S)), cycling.weight_on(ctx.weights, s["start"])
+    return round(watts / kg, 2) if watts and kg else None
+
+
+def build_best_power(ctx: Context, by: str) -> dict | None:
+    rows, points, order = cycling.best_power(ctx.sessions, ctx.today)
+    return ready(points, groups=order, rows=rows) if rows else None
+
+
+def build_threshold(ctx: Context, by: str) -> dict | None:
+    if not cycling.powered(ctx.sessions):
+        return None
+    rows, points = cycling.thresholds(ctx.sessions, ctx.today), cycling.threshold_history(ctx.sessions, ctx.today)
+    order = list(dict.fromkeys([r["target"] for r in rows if r["value"]] + [p["group"] for p in reversed(points)]))
+    return ready(points, groups=order, rows=rows)
+
+
+def build_pedalling(ctx: Context, by: str) -> dict | None:
+    """E-bikes count: how fast someone pedals doesn't depend on the motor's power."""
+    rides = [s for s in counted(ctx) if s["analysed"]]
+    found = {s["id"]: cycling.cadence(ctx.grid(s["id"])) for s in rides}
+    points = per_session(rides, lambda s: found[s["id"]],
+                         group=lambda s: device(s) if cycling.bike(s) == "Cycling" else f"{cycling.bike(s)} · {device(s)}")
+    return grouped(points) if points else None
+
+
 EDWARDS = ("Edwards' zones, as used in Shaw 2020", "https://www.frontiersin.org/journals/physiology/articles/10.3389/fphys.2020.00480/full")
 
 RIEGEL = ("Vickers & Vertosick 2016", "https://pmc.ncbi.nlm.nih.gov/articles/PMC5000509")
 MINETTI = ("Minetti 2002", "https://pubmed.ncbi.nlm.nih.gov/12183501/")
 HILLS = ("Hills are adjusted with a curve from 10 runners on a treadmill, which is least reliable on downhills. It may suit newer "
          "runners less well.")
+
+SAME_METER = "Power meters don't all read the same, so each one is kept separate. Handcycles and recumbents are also kept separate."
+NO_EBIKES = "E-bike, downhill, enduro and BMX rides are left out."
 
 METRICS: list[Metric] = [
     Metric("distance", "Distance", "Overview", ("running", "cycling"), "distance", "How far you went outdoors.",
@@ -437,6 +477,45 @@ METRICS: list[Metric] = [
            studied="This is a common coaching measure. It isn't from one study, so compare it only with your own similar runs.",
            limits="How hard you run changes it, so compare runs with a similar effort. Heat and sensor errors change it too. " + HILLS,
            choices="The 10-minute warm-up, and at least 20 minutes after it.", sources=(MINETTI,)),
+    Metric("avg_power", "Average power", "Performance", ("cycling",), "watts", "How much power you put out, including coasting.",
+           "The average of every second of power, counting time at 0 W. Paused time and missing readings aren't counted. " + NO_EBIKES,
+           build_power(lambda s, _ctx: s["power"]["avg"]), ("session",), limits=SAME_METER,
+           choices="Power must be recorded for at least half of the ride. A reading stands for up to 10 seconds."),
+    Metric("weighted_power", "Weighted power", "Performance", ("cycling",), "watts",
+           "An average that gives hard efforts more weight, because they're more tiring.",
+           "A 30-second rolling average, to the 4th power, averaged, then the 4th root. Rides need at least 10 minutes of power. " + NO_EBIKES,
+           build_power(lambda s, _ctx: s["power"]["weighted"]), ("session",),
+           studied="This is a widely used training method rather than the result of one study. Some of its values are a judgement call.",
+           limits="It's less useful for short rides. " + SAME_METER, choices="Power must be recorded for at least half of the ride.",
+           sources=(("How it's calculated", "https://www.trainingpeaks.com/coach-blog/normalized-power-how-coaches-use/"),)),
+    Metric("best_power", "Best power", "Performance", ("cycling",), "watts", "The most power you've held for different lengths of time.",
+           "Your highest average over 5 seconds, 1, 5 and 20 minutes and 1 hour, without a pause or gap. “Recent” means the last 16 "
+           "weeks. " + NO_EBIKES, build_best_power, ("session",),
+           studied="A study of 3,336 ride files found that bests of 5 minutes or longer, from training and races together, reflect what a "
+                   "cyclist can do. Shorter efforts, or training rides alone, may need proper tests.",
+           limits="If you haven't gone all-out, your real best is higher. " + SAME_METER,
+           choices="The 5-second best needs a power reading at least every 2 seconds. The other bests need one at least every 10.",
+           sources=(("Best power from 3,336 rides", "https://pubmed.ncbi.nlm.nih.gov/35894875/"),)),
+    Metric("threshold", "20-minute threshold estimate", "Performance", ("cycling",), "watts",
+           "An estimate of your threshold power, often called FTP.",
+           "95 % of your best 20-minute power from the last 16 weeks, for each power meter. A ride you mark as all-out or a test is "
+           "used first. " + NO_EBIKES, build_threshold, ("session",),
+           studied="Small studies of 11 to 20 cyclists, mostly trained. At least three were men only, and none tested complete beginners. "
+                   "The results are mixed. One found 95 % was 1.4 % off a lab measure on average, but the gap for each rider varied widely. "
+                   "Another found it differed by 12 watts. Another found differences from −45 to +51 watts.",
+           limits="This isn't power you can necessarily hold for an hour: in one study, riders lasted about 34 minutes. It may be too "
+                  "low for recreational riders. It isn't the same as a lab test. " + SAME_METER,
+           choices="Using 16 weeks, and only treating a marked all-out effort or test as more reliable.",
+           sources=(("Trained cyclists, 2019", "https://pubmed.ncbi.nlm.nih.gov/30676826/"), ("Lillo-Beviá 2022", "https://pubmed.ncbi.nlm.nih.gov/31714462/"),
+                    ("Jeffries 2021", "https://pubmed.ncbi.nlm.nih.gov/31269000/"),
+                    ("Recreational and trained cyclists, 2018", "https://pubmed.ncbi.nlm.nih.gov/29745765/"),
+                    ("How long FTP lasted, 2022", "https://pubmed.ncbi.nlm.nih.gov/36803419/"))),
+    Metric("weight_power", "20-minute power for your weight", "Performance", ("cycling",), "wkg",
+           "Your best 20-minute power on each ride, divided by your body weight.",
+           "Best 20-minute power ÷ your latest weight from the 30 days up to that ride. Without one, the ride is left out. "
+           + NO_EBIKES, build_power(weight_adjusted, whole_ride=False), ("session",),
+           limits="It mostly matters on climbs, and a higher number isn't a reason to lose weight. If you're worried about your weight or "
+                  "eating, talk to a health professional. " + SAME_METER, choices="Using a weight from the last 30 days."),
     Metric("effort", "Effort", "Training load", ("running", "cycling", "swimming", "other"), "points",
            "How hard your heart worked, combining time and intensity.",
            "Minutes in each heart-rate zone (50, 60, 70, 80 and 90 % of your maximum) × the zone number. It uses heart-rate samples "
@@ -472,6 +551,10 @@ METRICS: list[Metric] = [
            limits="There's no target, because no one number suits everyone. That study doesn't show that changing cadence prevents injuries.",
            choices="At least 130 steps a minute counts as running, for at least 5 minutes in all.",
            sources=(("Heiderscheit 2011", "https://pubmed.ncbi.nlm.nih.gov/20581720/"),)),
+    Metric("cadence", "Pedal cadence", "Technique", ("cycling",), "rpm", "How fast you turn the pedals.",
+           "Your average pedal turns a minute while pedalling. Coasting isn't counted. E-bike rides are included.", build_pedalling,
+           ("session",), limits="There's no target, because what works best depends on you, your effort, your bike and the road. Each brand "
+                                "of device is kept separate, and so are handcycles and recumbents.", choices="At least 5 minutes of pedalling."),
     *(Metric(name, label, "Technique", ("running",), fmt, what, how, build_form(read), ("session",),
              limits="Devices measure this differently, so each brand is kept separate. There's no target: pace, height and shoes all "
                     "change it, and higher or lower isn't simply better.",
