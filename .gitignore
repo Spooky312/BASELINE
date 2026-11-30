@@ -1,0 +1,34 @@
+.venv/
+__pycache__/
+*.pyc
+
+# Never commit credentials or pulled personal data
+connect-personal-api-key
+*.key
+garmin.db
+garmin.db-journal
+csv/
+activities/
+
+# Private notes
+/TODO.md
+/research/
+
+# Your data and settings, including copies of them
+data/
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+export*.zip
+export*.xml
+*bearer-token*
+
+# Test coverage data
+.coverage
+.coverage.*
+!.coveragerc
+
+# macOS
+.DS_Store

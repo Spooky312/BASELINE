@@ -1,0 +1,213 @@
+"""End-to-end API checks: start the real server on a synthetic database and
+exercise every endpoint, the write guards, uploads and backups.
+
+    python tests/make_fixture.py --out /tmp/fx
+    FIXTURE_DIR=/tmp/fx python -m unittest tests/test_api.py -v
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from support import PHONE_ORIGIN, LiveServer, fixture_dir  # noqa: E402
+
+
+class ApiTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        fx = fixture_dir()
+        if not fx:
+            raise unittest.SkipTest("set FIXTURE_DIR to a folder made by tests/make_fixture.py")
+        cls.srv = LiveServer(fx)
+        cls.base, cls.token = cls.srv.base, cls.srv.token
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.stop()
+
+    # -- helpers -------------------------------------------------------------
+    def get(self, path: str) -> dict:
+        with urllib.request.urlopen(self.base + path, timeout=30) as r:
+            self.assertEqual(r.status, 200, path)
+            d = json.loads(r.read())
+        if isinstance(d, dict):
+            self.assertNotIn("error", d, f"{path}: {d.get('error')}")
+        return d
+
+    def post(self, path: str, body: bytes = b"{}", token: bool = True, headers: dict | None = None) -> tuple[int, dict]:
+        h = {"Content-Type": "application/json", **(headers or {})}
+        if token:
+            h["X-Sync-Token"] = self.token
+        req = urllib.request.Request(self.base + path, data=body, method="POST", headers=h)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read() or b"{}")
+
+    # -- reads ---------------------------------------------------------------
+    def test_page_and_assets(self):
+        for p in ("/", "/static/lib.js", "/static/views.js", "/static/pages.js", "/static/app.js"):
+            with urllib.request.urlopen(self.base + p, timeout=5) as r:
+                self.assertEqual(r.status, 200, p)
+                self.assertGreater(len(r.read()), 500, p)
+
+    def test_state_summary(self):
+        s = self.get("/api/state")
+        self.assertTrue(s["summary"]["exists"])
+        self.assertGreater(s["summary"]["counts"]["activities"], 20)
+        self.assertIn("backups", s)
+        w = s["next_window"]
+        self.assertLessEqual(w["start"], w["end"])
+        sources = {x["source"] for x in s["summary"]["sources"]}
+        self.assertEqual(sources, {"apple_health", "garmin"})
+
+    def test_every_metric(self):
+        from server import SERIES  # noqa: PLC0415
+        for name in SERIES:
+            for days in (30, 365, 0):
+                d = self.get(f"/api/metric?name={name}&days={days}")
+                self.assertIn("found", d, name)
+        self.assertGreater(len(self.get("/api/metric?name=hrv&days=0").get("weekly", [])), 4)
+
+    def test_field_pages_and_references(self):
+        d = self.get("/api/metric?field=hk.WalkingSpeed&days=0")
+        self.assertTrue(d["found"])
+        self.assertTrue(d.get("refs"), "walking speed reference lines")
+        d = self.get("/api/metric?field=hk.HeartRateRecoveryOneMinute&days=0")
+        self.assertEqual(d["unit"], "bpm")
+        self.assertTrue(d.get("facts"))
+
+    def test_catalog_groups_correlate(self):
+        self.assertTrue(self.get("/api/catalog"))
+        groups = self.get("/api/group")["groups"]
+        self.assertGreater(groups["mobility"], 0)
+        self.assertGreater(groups["nutrition"], 0)
+        self.assertGreater(groups["hearing"], 0)
+        for g in groups:
+            self.assertTrue(self.get(f"/api/group?name={g}")["cards"], g)
+        self.assertIn("rho", json.dumps(self.get("/api/correlate?a=sleep_seconds&b=hrv&lag=1")))
+
+    def test_workouts_and_run_detail(self):
+        lst = self.get("/api/activities?type=all&days=0")
+        items = lst.get("activities") or lst.get("items") or []
+        self.assertTrue(items)
+        run = next(a for a in items if a.get("type") == "running")
+        w = self.get(f"/api/workout?id={run['id']}")
+        blob = json.dumps(w)
+        for key in ("splits", "efforts", "zones"):
+            self.assertIn(key, blob, key)
+
+    def test_day_week_sleep_load(self):
+        s = self.get("/api/state")
+        last = s["summary"]["date_range"]["last"]
+        self.assertTrue(self.get(f"/api/day?date={last}")["hourly"])
+        w = self.get("/api/week")
+        self.assertTrue(w["metrics"])
+        self.assertTrue(w["workouts"])
+        self.assertTrue(self.get(f"/api/week?start={w['prev']}")["metrics"])
+        sl = self.get("/api/sleep?days=0")
+        self.assertTrue(sl["found"])
+        self.assertGreater(len(sl["stage_nights"]), 20)
+        self.assertTrue(any(n["segments"] for n in sl["stage_nights"]))
+        self.assertTrue(any(n["source"] == "Garmin" for n in sl["stage_nights"]))
+        long = [n["night"] for n in sl["nights"] if n["wake"] - n["bed"] > 16 * 60]
+        self.assertEqual(long, [], "a night that runs over 16 h has swallowed part of another")
+        if w.get("sleep"):
+            self.assertLess(w["sleep"]["wake"] - w["sleep"]["bed"], 16 * 60)
+        self.assertTrue(self.get("/api/load?days=180")["found"])
+        self.get("/api/efficiency")
+        self.get("/api/rhythm?name=steps&days=180")
+
+    # -- writes --------------------------------------------------------------
+    def test_writes_need_the_token(self):
+        for path in ("/api/sync", "/api/import", "/api/backup", "/api/upload", "/api/cancel", "/api/settings"):
+            code, _ = self.post(path, token=False)
+            self.assertEqual(code, 403, path)
+
+    def test_cross_origin_refused(self):
+        for origin in ("https://evil.example", "http://localhost.evil.com", "https://localhost:1"):
+            code, _ = self.post("/api/backup", headers={"Origin": origin})
+            self.assertEqual(code, 403, origin)
+
+    def test_unknown_host_refused(self):
+        # A DNS-rebinding page arrives with its own name in Host: no data for it.
+        for path in ("/", "/api/state", "/api/metric?name=steps"):
+            req = urllib.request.Request(self.base + path, headers={"Host": "evil.example"})
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(req, timeout=5)
+            self.assertEqual(e.exception.code, 403, path)
+            e.exception.close()
+
+    def test_phone_origin_allowed(self):
+        host = PHONE_ORIGIN.split("//")[1]
+        req = urllib.request.Request(self.base + "/api/state", headers={"Host": host})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertEqual(r.status, 200)
+        code, d = self.post("/api/backup", headers={"Origin": PHONE_ORIGIN, "Host": host})
+        self.assertEqual(code, 200, d)
+
+    def test_install_on_home_screen(self):
+        with urllib.request.urlopen(self.base + "/static/manifest.webmanifest", timeout=5) as r:
+            self.assertIn("manifest+json", r.headers["Content-Type"])
+            m = json.loads(r.read())
+        self.assertEqual(m["display"], "standalone")
+        for icon in m["icons"]:
+            with urllib.request.urlopen(self.base + "/static/" + icon["src"].split("/static/")[-1], timeout=5) as r:
+                self.assertEqual(r.status, 200, icon["src"])
+        page = urllib.request.urlopen(self.base + "/", timeout=5).read().decode()
+        self.assertIn('rel="manifest"', page)
+        self.assertIn("apple-touch-icon", page)
+
+    def test_auto_sync_settings(self):
+        st = self.get("/api/state")["auto_sync"]
+        self.assertEqual(st["status"], "no Garmin key")       # CI has no key: never syncs by itself
+        code, d = self.post("/api/settings", json.dumps({"auto_sync": True, "auto_sync_time": "05:45",
+                                                         "timezone": "Europe/London"}).encode())
+        self.assertEqual(code, 200, d)
+        self.assertEqual((d["auto_sync"]["time"], d["auto_sync"]["timezone"]), ("05:45", "Europe/London"))
+        code, _ = self.post("/api/settings", json.dumps({"auto_sync_time": "25:99"}).encode())
+        self.assertEqual(code, 400)
+        code, _ = self.post("/api/settings", json.dumps({"timezone": "Nowhere/Land"}).encode())
+        self.assertEqual(code, 400)
+
+    def test_backup_now(self):
+        code, d = self.post("/api/backup")
+        self.assertEqual(code, 200, d)
+        self.assertTrue(d["ok"])
+        self.assertGreaterEqual(d["backups"]["count"], 1)
+
+    def test_upload_rejects_non_exports(self):
+        code, d = self.post("/api/upload", body=b"definitely not a health export",
+                            headers={"Content-Type": "application/octet-stream"})
+        self.assertEqual(code, 400, d)
+
+    def test_upload_and_import(self):
+        xml = (b'<?xml version="1.0"?><HealthData><ExportDate value="2020-01-02 10:00:00 +0000"/>'
+               b'<Record type="HKQuantityTypeIdentifierStepCount" sourceName="w" unit="count" '
+               b'startDate="2020-01-01 09:00:00 +0000" endDate="2020-01-01 10:00:00 +0000" value="1234"/></HealthData>')
+        code, d = self.post("/api/upload", body=xml, headers={"Content-Type": "application/octet-stream"})
+        self.assertEqual(code, 200, d)
+        code, d = self.post("/api/import", body=json.dumps({"file": d["name"]}).encode())
+        self.assertEqual(code, 200, d)
+        self.assertIn("Backed up", d["message"])
+        for _ in range(150):
+            if not self.get("/api/state")["sync"]["running"]:
+                break
+            time.sleep(0.2)
+        snap = self.get("/api/state")["sync"]
+        self.assertEqual(snap.get("exit_code"), 0, snap)
+        steps = self.get("/api/metric?name=steps&days=0")
+        self.assertEqual(steps["first_date"], "2020-01-01")
+
+
+if __name__ == "__main__":
+    unittest.main()

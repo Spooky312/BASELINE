@@ -1,0 +1,12 @@
+# Lint for real bugs, not style. Run: ruff check .
+target-version = "py312"
+line-length = 140
+extend-exclude = ["research", "data", ".venv"]
+
+[lint]
+select = ["E9", "F", "B"]
+ignore = [
+  "B007",  # unused loop variable — often clearer to name it
+  "B905",  # zip() without strict= — lengths are equal by construction here
+  "B023",  # closures in loops are called within the same iteration (throttle.call, frame readers)
+]

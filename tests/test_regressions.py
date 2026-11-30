@@ -1,0 +1,150 @@
+"""One test per bug that was fixed and must not come back. Each says
+what went wrong. The rest of the fixes are guarded in selftest.py (maths,
+storage, sync, backups), test_api.py (who may read and write) and test_maps.py
+(Stadia's 401 tiles on the phone).
+
+    FIXTURE_DIR=/tmp/fx python -m unittest tests/test_regressions.py -v
+"""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import sys
+import unittest
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from support import ROOT, LiveServer, fixture_dir  # noqa: E402
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:  # pragma: no cover
+    sync_playwright = None
+
+PNG = (ROOT / "web" / "icon-180.png").read_bytes()
+
+
+class StaticFilesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        fx = fixture_dir()
+        if not fx:
+            raise unittest.SkipTest("needs FIXTURE_DIR")
+        cls.srv = LiveServer(fx)
+        cls.addClassCleanup(cls.srv.stop)
+
+    def test_only_web_files_are_served(self):
+        """Not a past bug, but the worst one to introduce: .env holds the Garmin key."""
+        for path in ("/.env", "/server.py", "/static/../server.py", "/static/../.env", "/static/..%2fserver.py",
+                     "/static/../README.md", "/static//etc/passwd", "/garmin.db", "/data/garmin.db"):
+            # http.client sends the path as written; urllib and browsers tidy it first.
+            conn = http.client.HTTPConnection("127.0.0.1", self.srv.port, timeout=5)
+            try:
+                conn.request("GET", path)
+                r = conn.getresponse()
+                r.read()
+                self.assertEqual(r.status, 404, path)
+            finally:
+                conn.close()
+
+
+class PageTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        fx = fixture_dir()
+        if not fx or sync_playwright is None:
+            raise unittest.SkipTest("needs FIXTURE_DIR and playwright")
+        cls.srv = LiveServer(fx)
+        cls.addClassCleanup(cls.srv.stop)
+        acts = json.loads(urllib.request.urlopen(cls.srv.base + "/api/activities?type=all&days=0").read())
+        items = acts.get("activities") or acts.get("items") or []
+        cls.workout = next(a["id"] for a in items if a.get("type") == "running")
+        pw = sync_playwright().start()
+        cls.addClassCleanup(pw.stop)
+        cls.browser = pw.chromium.launch(channel=os.environ.get("BROWSER_CHANNEL") or None)
+        cls.addClassCleanup(cls.browser.close)
+
+    def page(self, width: int, height: int):
+        ctx = self.browser.new_context(viewport={"width": width, "height": height}, reduced_motion="reduce")
+        self.addCleanup(ctx.close)
+        page = ctx.new_page()
+        for host in ("tiles.stadiamaps.com", "tile.openstreetmap.org"):
+            page.route(f"https://{host}/**", lambda r: r.fulfill(status=200, content_type="image/png", body=PNG))
+        return page
+
+    def test_sync_icon_spins_in_place(self):
+        """The icon's wrapper was 0x0, so the icon circled a corner."""
+        page = self.page(1280, 800)
+
+        def syncing(route):
+            r = route.fetch()
+            d = r.json()
+            d["sync"]["running"] = True
+            route.fulfill(response=r, json=d)
+
+        page.route("**/api/state*", syncing)
+        page.goto(self.srv.base + "/")
+        page.wait_for_selector(".fab .spin svg")
+        # Measured with the animation off: a turned box has a bigger outline.
+        page.add_style_tag(content=".fab .spin { animation: none !important }")
+        box = page.evaluate("""() => {
+            const mid = e => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.width]; };
+            return { spin: mid(document.querySelector('.fab .spin')), icon: mid(document.querySelector('.fab .spin svg')) }; }""")
+        self.assertGreater(box["spin"][2], 10, "the spinning wrapper has no size")
+        for axis in (0, 1):
+            self.assertAlmostEqual(box["spin"][axis], box["icon"][axis], delta=1, msg="the icon is off the wrapper's centre")
+
+    def test_hovering_a_chart_never_rezooms_the_map(self):
+        """Every hover re-zoomed the map and dropped the chosen kilometre."""
+        page = self.page(1280, 1000)
+        page.goto(self.srv.base + "/")
+        page.wait_for_selector(".page")
+        page.evaluate("""() => { const make = L.map; window.zooms = 0;
+            L.map = (...a) => { const m = make(...a), fly = m.flyToBounds;
+                                m.flyToBounds = function (...b) { window.zooms++; return fly.apply(this, b); };
+                                return m; }; }""")
+        page.evaluate("id => { location.hash = '#/workout/' + id; }", self.workout)
+        page.get_by_role("button", name="Kilometre 2: show on map").click()
+        page.get_by_role("button", name="Show whole route").wait_for()
+        self.assertGreater(page.evaluate("window.zooms"), 0, "choosing a kilometre should zoom to it")
+        page.get_by_role("tab", name="Analysis", exact=True).click()
+        chart = page.locator("svg.hit, svg.chart").first
+        chart.scroll_into_view_if_needed()
+        page.wait_for_timeout(300)
+        page.evaluate("window.zooms = 0; window.dots = 0")
+        # Count the marker's moves, so a hover that missed the chart can't pass.
+        page.evaluate("""() => { const set = L.CircleMarker.prototype.setLatLng;
+            L.CircleMarker.prototype.setLatLng = function (p) { window.dots++; return set.call(this, p); }; }""")
+        b = chart.bounding_box()
+        for f in (0.3, 0.45, 0.6, 0.75):
+            page.mouse.move(b["x"] + b["width"] * f, b["y"] + b["height"] / 2)
+            page.wait_for_timeout(80)
+        page.mouse.move(2, 2)
+        page.wait_for_timeout(200)
+        self.assertGreater(page.evaluate("window.dots"), 0, "hovering didn't move the marker")
+        self.assertEqual(page.evaluate("window.zooms"), 0, "hovering re-zoomed the map")
+        self.assertTrue(page.get_by_role("button", name="Show whole route").count(), "the chosen kilometre was dropped")
+
+    def test_charts_fit_their_card(self):
+        """Charts drawn after their data loaded kept a default 800 px width."""
+        for width in (390, 1280):
+            page = self.page(width, 900)
+            for route in ("metric/steps", "metric/hrv", "trends"):
+                with self.subTest(width=width, route=route):
+                    page.goto(f"{self.srv.base}/#/{route}")
+                    page.wait_for_selector("svg.chart")
+                    page.wait_for_load_state("networkidle")
+                    page.wait_for_timeout(500)
+                    sizes = page.eval_on_selector_all("svg.chart", """els => els
+                        // Sparklines (preserveAspectRatio="none") stretch on purpose.
+                        .filter(e => e.getAttribute('preserveAspectRatio') !== 'none' && e.getBoundingClientRect().width)
+                        .map(e => [e.viewBox.baseVal.width, e.getBoundingClientRect().width])""")
+                    self.assertTrue(sizes, "no charts on the page")
+                    off = [s for s in sizes if abs(s[0] - s[1]) > 2]
+                    self.assertEqual(off, [], "charts drawn at [drawn, shown] widths that differ")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,2529 @@
+#!/usr/bin/env python3
+"""Local web UI for pulling Garmin data.
+
+Starts a small server on 127.0.0.1 and opens a page with a Sync button.
+Pressing it runs pull.py as a subprocess and streams its progress to the page.
+
+    ./.venv/bin/python server.py
+
+Nothing is exposed to the network: the socket is bound to loopback only, and
+mutating requests require a token generated fresh at each startup, so another
+page in your browser can't trigger a sync.
+"""
+
+from __future__ import annotations
+
+import json
+import statistics
+import math
+import re
+import os
+import secrets
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import webbrowser
+from collections import Counter, defaultdict
+from datetime import date, datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+PROJECT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(PROJECT_DIR))
+import routes as routes_mod  # noqa: E402
+import backup as backup_mod  # noqa: E402
+import autosync  # noqa: E402
+WEB_DIR = PROJECT_DIR / "web"
+DB_PATH = Path(os.environ.get("GARMIN_DB") or PROJECT_DIR / "garmin.db")
+KEY_FILE = Path(
+    os.environ.get("GARMIN_KEY_FILE",
+                   Path.home() / ".config/garmin/connect-personal-api-key")
+)
+VENV_PYTHON = PROJECT_DIR / ".venv/bin/python"
+PYTHON = str(VENV_PYTHON) if VENV_PYTHON.exists() else sys.executable
+
+TOKEN = secrets.token_urlsafe(24)
+
+# Who may talk to the app. By default only this computer: requests must name
+# localhost (or 127.0.0.1 / ::1) as their host, which also stops "DNS
+# rebinding" pages from reading your data. ALLOWED_ORIGINS adds full origins,
+# e.g. https://mac.tailnet-name.ts.net for phone access over Tailscale; their
+# hosts are allowed too. ALLOWED_HOSTS adds bare host names.
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+ALLOWED_ORIGINS = {o.strip().rstrip("/").lower() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()}
+ALLOWED_HOSTS = LOCAL_HOSTS | {urlparse(o).hostname or "" for o in ALLOWED_ORIGINS} | {
+    h.strip().lower() for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h.strip()}
+
+
+def host_allowed(header: str | None) -> bool:
+    if not header:
+        return True                       # HTTP/1.0 clients; a browser always sends one
+    try:
+        host = urlparse("//" + header.strip().lower()).hostname or ""
+    except ValueError:                    # malformed, e.g. "[::1"
+        return False
+    return host in ALLOWED_HOSTS
+
+
+def origin_allowed(origin: str | None) -> bool:
+    if not origin:
+        return True                       # same-origin form posts and scripts may omit it
+    o = origin.strip().rstrip("/").lower()
+    if o in ALLOWED_ORIGINS:
+        return True
+    try:
+        u = urlparse(o)
+        return u.scheme == "http" and (u.hostname or "") in LOCAL_HOSTS
+    except ValueError:
+        return False
+
+
+MAX_LOG_LINES = 2000
+MAX_DAYS = 36500                  # 100 years: more than any history, and still a valid date
+
+# Dashboard-side protection for the Garmin API. The puller paces every
+# request itself (pull.RateLimiter); this stops the Sync button being pressed
+# again while the last sync is barely cold, and makes routine syncs fetch only
+# what's new instead of re-fetching a month each time.
+SYNC_COOLDOWN = int(os.environ.get("SYNC_COOLDOWN_SECONDS", "60"))
+RATE_PER_MINUTE = float(os.environ.get("GARMIN_RATE_PER_MINUTE", "90"))
+RATE_PER_HOUR = int(os.environ.get("GARMIN_RATE_PER_HOUR", "1500"))
+# Extra days to re-check before where the last sync left off. 0 = only the
+# day of the last sync (it was still in progress then) and everything after.
+SYNC_OVERLAP_DAYS = max(0, int(os.environ.get("SYNC_OVERLAP_DAYS", "0")))
+SYNC_MAX_AUTO_DAYS = 30
+_last_sync = {"started": 0.0}
+
+
+# --------------------------------------------------------------------------
+# sync job
+# --------------------------------------------------------------------------
+
+class SyncJob:
+    """Runs pull.py in a worker thread and buffers its output."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._lines: list[str] = []
+        self._dropped = 0            # older lines no longer kept
+        self._process: subprocess.Popen | None = None
+        self.running = False
+        self.started_at: str | None = None
+        self.finished_at: str | None = None
+        self.exit_code: int | None = None
+        self.command: list[str] = []
+        self.trigger = "manual"
+        self._on_finish = None
+
+    def snapshot(self, since: int = 0) -> dict:
+        with self._lock:
+            return {
+                "running": self.running,
+                "started_at": self.started_at,
+                "finished_at": self.finished_at,
+                "exit_code": self.exit_code,
+                "command": self.command,
+                "trigger": self.trigger,
+                # Counts every line written, not just those kept, so a page
+                # asking for what's new still gets it once old lines go.
+                "total_lines": self._dropped + len(self._lines),
+                "lines": self._lines[max(0, since - self._dropped):],
+            }
+
+    def start(self, args: list[str], trigger: str = "manual", on_finish=None) -> tuple[bool, str]:
+        with self._lock:
+            if self.running:
+                return False, "A sync is already running."
+            self.trigger, self._on_finish = trigger, on_finish
+            self._lines, self._dropped = [], 0
+            self.running = True
+            self.started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            self.finished_at = None
+            self.exit_code = None
+            self.command = [PYTHON, "-u", *args]
+
+        threading.Thread(target=self._run, daemon=True).start()
+        return True, "started"
+
+    def cancel(self) -> bool:
+        with self._lock:
+            process = self._process
+        if process and process.poll() is None:
+            process.terminate()
+            return True
+        return False
+
+    def _append(self, text: str) -> None:
+        with self._lock:
+            self._lines.append(text)
+            extra = len(self._lines) - MAX_LOG_LINES
+            if extra > 0:
+                del self._lines[:extra]
+                self._dropped += extra
+
+    def _run(self) -> None:
+        self._append(f"$ {' '.join(self.command[1:])}")
+        try:
+            # A key variable that exists but is blank is an error for the SDK
+            # rather than a fallback, so drop it and let the key file be found.
+            env = dict(os.environ)
+            if not (env.get("GARMIN_PERSONAL_API_KEY") or "").strip():
+                env.pop("GARMIN_PERSONAL_API_KEY", None)
+
+            process = subprocess.Popen(
+                self.command,
+                cwd=PROJECT_DIR,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                env=env,
+            )
+            with self._lock:
+                self._process = process
+
+            assert process.stdout is not None
+            for line in process.stdout:
+                self._append(line.rstrip("\n"))
+            code = process.wait()
+        except Exception as exc:  # noqa: BLE001 - surfaced to the page
+            self._append(f"FATAL {exc!r}")
+            code = -1
+
+        with self._lock:
+            self._process = None
+            self.running = False
+            self.exit_code = code
+            self.finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            done = self._on_finish
+        self._append(f"--- finished, exit code {code} ---")
+        if done:
+            try:
+                done(code)
+            except Exception as exc:  # noqa: BLE001
+                self._append(f"(could not record the result: {exc!r})")
+
+
+JOB = SyncJob()
+
+
+# --------------------------------------------------------------------------
+# summary from the database
+# --------------------------------------------------------------------------
+
+# Each metric lists every field, from either source, that measures it, in
+# priority order. A day's value is reconciled across all of them:
+#   "max"    — counters (steps, distance, energy). A partial day from one
+#              device is always an undercount, so the larger reading wins.
+#   "garmin" — point-in-time readings. Garmin's device is canonical; Apple
+#              fills the days Garmin doesn't have. Values <= 0 are treated as
+#              "not measured", which is how Garmin reports a missing reading.
+#   "raw"    — a single field browsed as-is, zeros included.
+SERIES = {
+    "steps": {"fields": ["totalSteps", "movement.steps.value"], "combine": "max",
+              "unit": "steps", "label": "Steps", "group": "Activity", "goal": 10000},
+    "distance": {"fields": ["distanceMeters", "movement.steps.distanceInMeters", "totalDistance"],
+                 "combine": "max", "unit": "m", "label": "Walking + Running Distance",
+                 "group": "Activity"},
+    "active_energy": {"fields": ["activeCalories", "calories.burnedActive", "activeKilocalories"],
+                      "combine": "max", "unit": "kcal", "label": "Active Energy",
+                      "group": "Activity", "goal": 500},
+    "total_energy": {"fields": ["totalKilocalories", "calories.burnedTotal"], "combine": "max",
+                     "unit": "kcal", "label": "Total Energy", "group": "Activity"},
+    "exercise_minutes": {"fields": ["exerciseMinutes", "intensityMinutes.total"], "combine": "max",
+                         "unit": "min", "label": "Active Minutes", "group": "Activity", "goal": 30},
+    "floors": {"fields": ["floorsClimbed", "movement.floorsAscended.value"], "combine": "max",
+               "unit": "floors", "label": "Floors Climbed", "group": "Activity"},
+    "sleep_seconds": {"fields": ["dailySleepDTO.sleepTimeSeconds", "sleepTimeSeconds"],
+                      "combine": "garmin", "unit": "s", "label": "Sleep", "group": "Sleep",
+                      "goal": 8 * 3600},
+    "hrv": {"fields": ["hrvSummary.lastNightAvg", "lastNightAvg"], "combine": "garmin",
+            "unit": "ms", "label": "Heart Rate Variability", "group": "Heart"},
+    "resting_hr": {"fields": ["restingHeartRate", "heartRate.restingValue"], "combine": "garmin",
+                   "unit": "bpm", "label": "Resting Heart Rate", "group": "Heart",
+                   "lower_better": True},
+    "walking_hr": {"fields": ["walkingHeartRate"], "combine": "garmin", "unit": "bpm",
+                   "label": "Walking Heart Rate", "group": "Heart", "lower_better": True},
+    # Apple's respiratory rate is measured during sleep, so Garmin's sleep
+    # average is the like-for-like reading (its waking rate runs lower).
+    "respiration": {"fields": ["averageRespirationValue", "respiratoryRate"], "combine": "garmin", "unit": "br/min",
+                    "label": "Respiratory Rate", "group": "Heart"},
+    "spo2": {"fields": ["avgSleepSpO2", "averageSpO2", "spo2"], "combine": "garmin", "unit": "%", "label": "Blood Oxygen",
+             "group": "Heart"},
+    "vo2max": {"fields": ["generic.vo2MaxPreciseValue", "vo2Max"], "combine": "garmin", "unit": "ml/kg/min",
+               "label": "Cardio Fitness", "group": "Heart"},
+    "body_battery": {"fields": ["bodyBattery.latestValue", "bodyBatteryMostRecentValue"],
+                     "combine": "garmin", "unit": "of 100", "label": "Body Battery",
+                     "group": "Recovery", "goal": 100},
+    "stress": {"fields": ["stress.avgLevel", "averageStressLevel"], "combine": "garmin",
+               "unit": "", "label": "Stress", "group": "Recovery", "lower_better": True},
+    "weight": {"fields": ["weightKg"], "combine": "garmin", "unit": "kg", "label": "Weight",
+               "group": "Body"},
+}
+
+# Field names that are bookkeeping rather than measurements.
+NOISE = re.compile(r"(PK|Pk|Id|Uuid|uuid|Version|version|Timestamp|timestamp|deviceId|"
+                   r"\[\d+\]|userProfile|algorithm|Goal|goal|stale|includes|retro|"
+                   r"Capable|Confirm|Type|Source|source|Offset|calendarDate)")
+
+
+def _combined(conn, spec) -> list[tuple[str, float, str, str]]:
+    """[(date, value, 'garmin'|'apple', field)] reconciled across every field."""
+    fields = spec["fields"]
+    prio = {f: i for i, f in enumerate(fields)}
+    marks = ",".join("?" * len(fields))
+    rows = conn.execute(
+        f"SELECT date_key, field, metric, value_num FROM daily_metrics"
+        f" WHERE field IN ({marks}) AND value_num IS NOT NULL AND length(date_key) = 10",
+        fields).fetchall()
+    combine = spec.get("combine", "garmin")
+    by_day: dict[str, list] = {}
+    for d, f, m, v in rows:
+        if combine == "garmin" and v <= 0:
+            continue
+        by_day.setdefault(d, []).append((prio[f], m != "apple_health", f, v))
+    out = []
+    for d in sorted(by_day):
+        cands = by_day[d]
+        if combine == "max":
+            best = max(cands, key=lambda c: c[3])
+        else:
+            pool = [c for c in cands if c[1]] or cands     # Garmin first
+            best = min(pool, key=lambda c: c[0])
+        out.append((d, best[3], "garmin" if best[1] else "apple", best[2]))
+    return out
+
+
+def same_source(rows, spec, counters: bool = False) -> list:
+    """For readings (HRV, resting HR, VO2 max…), only the rows from the source
+    of the newest one. Devices measure these differently — Apple's HRV is SDNN,
+    Garmin's overnight RMSSD, typically about double — so a usual range or a
+    trend mixing them would show the change of device, not a change in you.
+    Counters (steps, energy) are close enough across devices to keep whole for
+    a usual range; `counters=True` splits them too, for comparisons across
+    months where a switch of device would read as a trend (floors, for example:
+    phones and watches count them very differently)."""
+    if not rows or (spec.get("combine") == "max" and not counters):
+        return rows
+    src = rows[-1][2]
+    return [r for r in rows if r[2] == src]
+
+
+def _spec_for(name: str | None, field: str | None, conn) -> dict | None:
+    if name and name in SERIES:
+        return dict(SERIES[name], key=name)
+    if field:
+        row = conn.execute("SELECT label, unit FROM field_info WHERE field = ?",
+                           (field,)).fetchone() if _has_table(conn, "field_info") else None
+        unit = (row[1] if row else "") or ""
+        return {"fields": [field], "combine": "raw", "unit": "bpm" if unit == "count/min" else unit,
+                "label": (row[0] if row and row[0] else field), "key": "field:" + field}
+    return None
+
+
+def _has_table(conn, name: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                        (name,)).fetchone() is not None
+
+
+def baseline(rows, before: str, days: int = 30, min_days: int = 7) -> dict | None:
+    """Your usual range: mean ± 1 SD of the `days` before a given date.
+
+    This is the honest version of a 'readiness' score — instead of inventing a
+    number, each reading is placed against your own recent normal.
+    """
+    lo = (date.fromisoformat(before) - timedelta(days=days)).isoformat()
+    vals = [v for d, v, *_ in rows if lo <= d < before]
+    if len(vals) < min_days:
+        return None
+    mean = sum(vals) / len(vals)
+    sd = (sum((v - mean) ** 2 for v in vals) / (len(vals) - 1)) ** 0.5 if len(vals) > 1 else 0.0
+    return {"mean": round(mean, 3), "sd": round(sd, 3), "low": round(mean - sd, 3),
+            "high": round(mean + sd, 3), "days": len(vals), "window": days}
+
+
+def place(value, base, lower_better: bool) -> dict | None:
+    """Where a reading sits against a baseline, and whether that's good."""
+    if value is None or not base:
+        return None
+    if base["sd"] == 0:
+        status = "usual"
+    elif value > base["high"]:
+        status = "higher"
+    elif value < base["low"]:
+        status = "lower"
+    else:
+        status = "usual"
+    z = (value - base["mean"]) / base["sd"] if base["sd"] else 0.0
+    favourable = None if status == "usual" else ((status == "lower") == bool(lower_better))
+    return {"status": status, "z": round(z, 2), "favourable": favourable}
+
+
+def pick_series(conn, spec, limit: int = 60) -> dict:
+    """Recent daily values for a metric plus what the overview cards need."""
+    rows = _combined(conn, spec)
+    base = {"label": spec.get("label"), "unit": spec.get("unit", ""),
+            "group": spec.get("group"), "goal": spec.get("goal"),
+            "lower_better": bool(spec.get("lower_better")), "combine": spec.get("combine")}
+    if not rows:
+        return {**base, "points": [], "latest": None, "latest_date": None,
+                "stale_days": None, "count": 0, "total_days": 0}
+
+    today = date.today()
+    recent = rows[-limit:]
+    points = [{"date": d, "value": round(v, 3), "src": s} for d, v, s, _ in recent]
+    values = [p["value"] for p in points]
+
+    def window(lo_days: int, hi_days: int):
+        lo = (today - timedelta(days=lo_days)).isoformat()
+        hi = (today - timedelta(days=hi_days)).isoformat()
+        vals = [v for d, v, *_ in rows if lo <= d <= hi]
+        return sum(vals) / len(vals) if vals else None
+
+    this_week, last_week = window(6, 0), window(13, 7)
+    used = Counter(f for *_, f in rows)
+    latest_date = rows[-1][0]
+    usual = baseline(same_source(rows, spec), latest_date)
+    return {
+        **base,
+        "points": points,
+        "latest": round(rows[-1][1], 3),
+        "latest_date": latest_date,
+        "latest_source": rows[-1][2],
+        "today": round(rows[-1][1], 3) if latest_date == today.isoformat() else None,
+        "stale_days": (today - date.fromisoformat(latest_date)).days,
+        "average": round(sum(values) / len(values), 2),
+        "min": min(values), "max": max(values),
+        "count": len(values),
+        "total_days": len(rows),
+        "first_date": rows[0][0],
+        "week_avg": round(this_week, 2) if this_week is not None else None,
+        "prev_week_avg": round(last_week, 2) if last_week is not None else None,
+        "field": used.most_common(1)[0][0],
+        "fields_used": [f for f, _ in used.most_common()],
+        "sources": sorted({s for _, _, s, _ in rows}),
+        "baseline": usual,
+        "position": place(rows[-1][1], usual, spec.get("lower_better")),
+    }
+
+
+def highlights(conn, limit: int = 6) -> list[dict]:
+    """Trend highlights: the last 30 days against the 90 before them.
+
+    Apple's Trends are liked but often absent until 180 days of data exist; these
+    always appear once there's enough to compare, and say exactly what they
+    compare.
+    """
+    today = date.today()
+    recent_lo = (today - timedelta(days=29)).isoformat()
+    prior_lo = (today - timedelta(days=119)).isoformat()
+    out = []
+    for name, spec in SERIES.items():
+        rows = same_source(_combined(conn, spec), spec, counters=True)
+        recent = [v for d, v, *_ in rows if d >= recent_lo]
+        prior = [v for d, v, *_ in rows if prior_lo <= d < recent_lo]
+        if len(recent) < 10 or len(prior) < 30:
+            continue
+        a, b = sum(recent) / len(recent), sum(prior) / len(prior)
+        if not b:
+            continue
+        pct = (a - b) / abs(b) * 100
+        if abs(pct) < 5:
+            continue
+        up = pct > 0
+        out.append({"metric": name, "label": spec["label"], "unit": spec.get("unit", ""),
+                    "recent": round(a, 2), "prior": round(b, 2), "pct": round(pct, 1),
+                    "recent_days": len(recent), "prior_days": len(prior),
+                    "favourable": up != bool(spec.get("lower_better"))})
+    out.sort(key=lambda h: -abs(h["pct"]))
+    return out[:limit]
+
+
+def metric_detail(conn, name: str | None, days: int | None, field: str | None = None) -> dict:
+    """Everything the detail page shows for one metric or one raw field."""
+    spec = _spec_for(name, field, conn)
+    if not spec:
+        return {"error": f"unknown metric: {name or field}"}
+    rows = _combined(conn, spec)
+    head = {"name": spec["key"], "label": spec.get("label"), "unit": spec.get("unit", ""),
+            "goal": spec.get("goal"), "combine": spec.get("combine"),
+            "lower_better": bool(spec.get("lower_better")), "fields": spec["fields"]}
+    if not rows:
+        return {**head, "found": False}
+
+    today = date.today()
+    points = [{"date": d, "value": round(v, 3), "src": s} for d, v, s, _ in rows]
+    if days:
+        cutoff = (today - timedelta(days=days - 1)).isoformat()
+        points = [p for p in points if p["date"] >= cutoff]
+    out = {**head, "found": True, "points": points,
+           "latest": points[-1]["value"] if points else rows[-1][1],
+           "latest_date": rows[-1][0],
+           "stale_days": (today - date.fromisoformat(rows[-1][0])).days,
+           "total_days": len(rows), "first_date": rows[0][0], "window_days": days,
+           "by_source": [], "fields_used": [],
+           "baseline": baseline(same_source(rows, spec), rows[-1][0])}
+
+    out.update(metric_insights(spec["key"], rows, points))
+    used = Counter((f, s) for _, _, s, f in rows)
+    out["fields_used"] = [{"field": f, "source": "Garmin" if s == "garmin" else "Apple Health",
+                           "days": n} for (f, s), n in used.most_common()]
+    per_src = Counter(s for _, _, s, _ in rows)
+    for s, n in per_src.most_common():
+        ds = [d for d, _, src, _ in rows if src == s]
+        out["by_source"].append({"source": "Garmin" if s == "garmin" else "Apple Health",
+                                 "days": n, "first": ds[0], "last": ds[-1]})
+
+    if spec.get("combine") == "raw":
+        f = spec["fields"][0]
+        lows = dict(conn.execute("SELECT date_key, value_num FROM daily_metrics"
+                                 " WHERE field = ? AND length(date_key)=10", (f + ".min",)))
+        highs = dict(conn.execute("SELECT date_key, value_num FROM daily_metrics"
+                                  " WHERE field = ? AND length(date_key)=10", (f + ".max",)))
+        if lows and highs:
+            for p in points:
+                if p["date"] in lows and p["date"] in highs:
+                    p["lo"], p["hi"] = round(lows[p["date"]], 2), round(highs[p["date"]], 2)
+            out["has_band"] = True
+
+    values = [p["value"] for p in points]
+    if not values:
+        return out
+    ordered = sorted(values)
+    n = len(ordered)
+
+    def pct(q):
+        if n == 1:
+            return ordered[0]
+        pos = q * (n - 1)
+        lo, hi = int(pos), min(int(pos) + 1, n - 1)
+        return ordered[lo] + (ordered[hi] - ordered[lo]) * (pos - lo)
+
+    out["stats"] = {"count": n, "mean": round(sum(values) / n, 2), "median": round(pct(.5), 2),
+                    "p25": round(pct(.25), 2), "p75": round(pct(.75), 2),
+                    "min": ordered[0], "max": ordered[-1]}
+    out["best"] = max(points, key=lambda p: p["value"])
+    out["worst"] = min(points, key=lambda p: p["value"])
+
+    window, rolling = [], []
+    for p in points:
+        window.append(p["value"])
+        if len(window) > 30:
+            window.pop(0)
+        rolling.append({"date": p["date"], "value": round(sum(window) / len(window), 2)})
+    out["rolling"] = rolling
+
+    months: dict[str, list[float]] = {}
+    for p in points:
+        months.setdefault(p["date"][:7], []).append(p["value"])
+    out["monthly"] = [{"month": m, "mean": round(sum(v) / len(v), 2), "days": len(v),
+                       "total": round(sum(v), 2)} for m, v in sorted(months.items())]
+
+    weekdays = [[] for _ in range(7)]
+    for p in points:
+        weekdays[date.fromisoformat(p["date"]).weekday()].append(p["value"])
+    out["weekday"] = [{"day": "MTWTFSS"[i], "mean": round(sum(v) / len(v), 2) if v else None,
+                       "days": len(v)} for i, v in enumerate(weekdays)]
+
+    lo, hi = ordered[0], ordered[-1]
+    buckets = 12
+    width = (hi - lo) / buckets if hi > lo else 1
+    counts = [0] * buckets
+    for v in values:
+        counts[buckets - 1 if width == 0 else min(buckets - 1, int((v - lo) / width))] += 1
+    out["histogram"] = [{"from": round(lo + i * width, 2), "to": round(lo + (i + 1) * width, 2),
+                         "count": c} for i, c in enumerate(counts)]
+    span = (today - date.fromisoformat(points[0]["date"])).days + 1
+    out["coverage"] = {"days_with_data": n, "calendar_days": span,
+                       "percent": round(100 * n / span, 1) if span else 0}
+    return out
+
+
+def catalog(conn) -> dict:
+    """Every measurement in the database, grouped, for the All Data browser."""
+    info = {}
+    if _has_table(conn, "field_info"):
+        info = {r[0]: (r[1], r[2], r[3]) for r in conn.execute(
+            "SELECT field, label, unit, kind FROM field_info")}
+    rows = conn.execute(
+        "SELECT field, CASE WHEN metric='apple_health' THEN 'Apple Health' ELSE 'Garmin' END,"
+        " COUNT(DISTINCT date_key), MIN(date_key), MAX(date_key)"
+        " FROM daily_metrics WHERE value_num IS NOT NULL AND value_num <> 0"
+        " AND length(date_key) = 10 GROUP BY field, 2").fetchall()
+
+    def group_of(field: str) -> str:
+        f = field.lower()
+        for name, keys in (("Sleep", ("sleep",)),
+                           ("Heart", ("heart", "hrv", "pulse", "spo2", "respir", "vo2",
+                                      "cardio", "oxygen", "electro")),
+                           ("Recovery & Stress", ("stress", "battery", "fitnessage", "fitness age")),
+                           ("Nutrition", ("dietary", "food", "nutrition", "water", "hydration",
+                                          "caffeine")),
+                           ("Body", ("weight", "mass", "fat", "height", "bmi", "bodymass",
+                                     "waist", "temperature")),
+                           ("Mobility", ("walking", "steadiness", "asymmetry", "steplength",
+                                         "doublesupport", "stair", "sixminute", "running")),
+                           ("Hearing", ("audio", "hearing", "noise")),
+                           ("Mindfulness", ("mindful",)),
+                           ("Activity", ("step", "distance", "floor", "energy", "calor",
+                                         "exercise", "intensity", "stand", "move", "ring",
+                                         "kilocal", "flights", "activ"))):
+            if any(k in f for k in keys):
+                return name
+        return "Other"
+
+    groups: dict[str, list] = {}
+    for field, src, days, first, last in rows:
+        # Garmin's intraday arrays arrive flattened ("heartRateValues[9][1]");
+        # they are shown as timelines on the day view, not as fields.
+        if NOISE.search(field) or field.endswith((".min", ".max")) or "[" in field:
+            continue
+        label, unit, kind = info.get(field, (None, None, None))
+        if not label:
+            label = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", field.split(".")[-1]).strip().capitalize()
+            parent = field.rsplit(".", 1)[0] if "." in field else ""
+            if parent and not field.startswith("hk."):
+                label = f"{re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', parent).capitalize()}: {label.lower()}"
+        groups.setdefault(group_of(field), []).append({
+            "field": field, "label": label, "unit": unit or "", "source": src,
+            "days": days, "first": first, "last": last})
+    order = ["Activity", "Heart", "Sleep", "Recovery & Stress", "Body", "Mobility",
+             "Nutrition", "Hearing", "Mindfulness", "Other"]
+    out = [{"group": g, "fields": sorted(groups[g], key=lambda x: (-x["days"], x["label"]))}
+           for g in order if g in groups]
+    return {"groups": out, "total": sum(len(g["fields"]) for g in out)}
+
+
+# ---------------------------------------------------------------- workouts
+
+def _route(conn, activity_id: int, full: bool):
+    if not _has_table(conn, "routes"):
+        return None
+    cols = ("activity_id, source, file, n_points, distance_m, elapsed_s, moving_s,"
+            " gain_m, loss_m, has_hr, bounds, thumb")
+    if full:
+        cols += ", track, series, splits, efforts, hr_hist, gap_pace, sensors"
+    row = conn.execute(f"SELECT {cols} FROM routes WHERE activity_id = ? AND n_points > 0",
+                       (activity_id,)).fetchone()
+    if not row:
+        return None
+    keys = [c.strip() for c in cols.split(",")]
+    r = dict(zip(keys, row))
+    for k in ("bounds", "thumb", "track", "series", "splits", "efforts", "hr_hist", "sensors"):
+        if k in r and r[k]:
+            r[k] = json.loads(r[k])
+    return r
+
+
+def _route_with_fallback(conn, activity_id: int, full: bool):
+    """A workout's own track, or one recorded by its duplicate copy."""
+    r = _route(conn, activity_id, full)
+    if r:
+        return r, False
+    for (other,) in conn.execute(
+            "SELECT activity_id FROM activities WHERE duplicate_of = ?"
+            " UNION SELECT duplicate_of FROM activities WHERE activity_id = ?"
+            " AND duplicate_of IS NOT NULL", (activity_id, activity_id)):
+        r = _route(conn, other, full)
+        if r:
+            return r, True
+    return None, False
+
+
+def route_quality(route: dict | None, seconds: float | None, metres: float | None) -> dict | None:
+    """Whether a GPS track honestly represents the workout."""
+    if not route:
+        return None
+    (la1, lo1), (la2, lo2) = route["bounds"]
+    footprint = routes_mod._haversine((la1, lo1), (la2, lo2))
+    coverage = (route["elapsed_s"] / seconds) if seconds and route.get("elapsed_s") else None
+    if footprint < 250 and max(metres or 0, route["distance_m"] or 0) > 1000:
+        kind, note = "stationary", ("GPS barely moved — likely a treadmill or indoor track,"
+                                    " so there's no meaningful route to draw.")
+    elif coverage is not None and coverage < 0.8:
+        kind, note = "partial", (f"GPS covers {coverage:.0%} of this workout. The distance shown"
+                                 " is your watch's, which counts the whole session.")
+    else:
+        kind, note = "ok", None
+    return {"kind": kind, "note": note, "footprint_m": round(footprint),
+            "coverage": round(coverage, 2) if coverage is not None else None}
+
+
+def _workout_row(r) -> dict:
+    keys = ["id", "name", "type", "start", "distance_m", "duration_s", "moving_s", "calories",
+            "avg_hr", "max_hr", "elev_gain", "elev_loss", "avg_speed", "source", "source_name",
+            "duplicate_of"]
+    return dict(zip(keys, r))
+
+
+WORKOUT_COLS = ("activity_id, name, type, start_time_local, distance_m, duration_s,"
+                " moving_duration_s, calories, avg_hr, max_hr, elevation_gain_m,"
+                " elevation_loss_m, avg_speed_mps, source, source_name, duplicate_of")
+
+
+def _with_thumb(conn, item: dict) -> dict:
+    route, _ = _route_with_fallback(conn, item["id"], full=False)
+    q = route_quality(route, item["duration_s"], item["distance_m"])
+    item["route"] = ({"thumb": route["thumb"], "quality": q["kind"],
+                      "distance_m": route["distance_m"]} if route else None)
+    return item
+
+
+def workout_detail(conn, activity_id: int) -> dict:
+    row = conn.execute(f"SELECT {WORKOUT_COLS}, payload FROM activities WHERE activity_id = ?",
+                       (activity_id,)).fetchone()
+    if not row:
+        return {"error": "no such workout"}
+    w = _workout_row(row[:-1])
+    payload = json.loads(row[-1] or "{}")
+    route, borrowed = _route_with_fallback(conn, activity_id, full=True)
+    w["route"] = route
+    w["route_borrowed"] = borrowed
+    w["route_quality"] = route_quality(route, w["duration_s"], w["distance_m"])
+    w["stats"] = payload.get("stats") or {}
+    w["meta"] = {k: v for k, v in (payload.get("meta") or {}).items()
+                 if not k.lower().startswith(("timezone", "device", "sync", "external"))}
+    w["indoor"] = payload.get("indoor")
+    w["temp_c"] = payload.get("temp_c")
+    # Start to finish, pauses included — the watch's own timestamps, not the GPS file's.
+    if payload.get("start_epoch") and payload.get("end_epoch"):
+        w["elapsed_s"] = payload["end_epoch"] - payload["start_epoch"]
+    w["copies"] = [{"source_name": r[0], "duration_s": r[1], "distance_m": r[2]}
+                   for r in conn.execute(
+                       "SELECT source_name, duration_s, distance_m FROM activities"
+                       " WHERE duplicate_of = ?", (activity_id,))]
+    detail = conn.execute("SELECT payload FROM raw_json WHERE metric='activity_detail'"
+                          " AND date_key = ?", (str(activity_id),)).fetchone()
+    if detail:
+        d = json.loads(detail[0])
+        w["garmin_summary"] = {k: v for k, v in (d.get("summaryDTO") or {}).items()
+                               if isinstance(v, (int, float)) and not NOISE.search(k)}
+    if w["distance_m"] and w["duration_s"] and w["type"] in ("running", "walking", "hiking",
+                                                              "trail_running"):
+        w["pace_s_per_km"] = round(w["duration_s"] / (w["distance_m"] / 1000), 1)
+    w["similar"] = similar_workouts(conn, w)
+    w["title"] = workout_title(w)
+    if route:
+        w["best_efforts"] = rank_efforts(conn, w, route)
+        w["zones"] = hr_zones(conn, route.get("hr_hist") or {})
+    if route and w["type"] in ("running", "trail_running"):
+        w["efficiency"] = run_efficiency(route.get("series"), w.get("avg_hr"), w.get("duration_s"))
+    w["collected"] = collected_streams(w, route)
+    w["record"] = workout_record(w, payload, route)
+    return w
+
+
+def workout_title(w: dict) -> str:
+    """A Garmin activity keeps its own name; otherwise time of day + sport,
+    the way most training apps name a session ("Evening Run")."""
+    if w.get("source") == "garmin" and w.get("name"):
+        return w["name"]
+    try:
+        hour = int((w.get("start") or "")[11:13])
+    except ValueError:
+        hour = 12
+    part = ("Night" if hour < 5 else "Morning" if hour < 12 else "Afternoon" if hour < 17
+            else "Evening" if hour < 21 else "Night")
+    sport = {"running": "Run", "trail_running": "Trail Run", "walking": "Walk", "hiking": "Hike",
+             "cycling": "Ride", "swimming": "Swim", "strength_training": "Strength Session"}.get(
+        w.get("type"), (w.get("type") or "Workout").replace("_", " ").title())
+    return f"{part} {sport}"
+
+
+def rank_efforts(conn, w: dict, route: dict) -> list[dict]:
+    """This session's best effort at each benchmark distance, ranked against
+    the same sport's efforts in every other session you've recorded."""
+    mine = route.get("efforts") or []
+    if not mine:
+        return []
+    others: dict[str, list] = defaultdict(list)
+    for aid, start, efforts in conn.execute(
+            "SELECT a.activity_id, a.start_time_local, r.efforts FROM activities a"
+            " JOIN routes r ON r.activity_id = a.activity_id"
+            " WHERE a.type = ? AND a.duplicate_of IS NULL AND a.activity_id <> ?"
+            " AND r.efforts IS NOT NULL AND r.n_points > 0", (w["type"], w["id"])):
+        for e in json.loads(efforts or "[]"):
+            others[e["name"]].append((e["seconds"], aid, start))
+    out = []
+    for e in mine:
+        field = sorted(others.get(e["name"], []))
+        rank = 1 + sum(1 for sec, _, _ in field if sec < e["seconds"])
+        best = field[0] if field else None
+        out.append({**e, "pace": round(e["seconds"] / (e["metres"] / 1000), 1),
+                    "rank": rank, "of": len(field) + 1,
+                    "record": None if not best or rank == 1 else
+                    {"seconds": best[0], "id": best[1], "start": best[2]}})
+    return out
+
+
+def zone_floors(conn) -> tuple:
+    """Heart-rate zone floors (zones 1-5), the max HR they top out at, and where
+    they came from: your Garmin Connect zones when set, otherwise 50/60/70/80/90 %
+    of the highest heart rate you've recorded."""
+    row = conn.execute("SELECT payload FROM raw_json WHERE metric = 'heart_rate_zones'"
+                       " ORDER BY fetched_at DESC LIMIT 1").fetchone()
+    if row:
+        try:
+            zs = json.loads(row[0])
+            z = next((x for x in zs if x.get("sport") == "RUNNING"), None) or \
+                next((x for x in zs if x.get("sport") == "DEFAULT"), None)
+            if z and z.get("zone1Floor"):
+                return ([z[f"zone{i}Floor"] for i in range(1, 6)], z.get("maxHeartRateUsed"),
+                        "Your Garmin Connect heart-rate zones")
+        except (ValueError, TypeError, KeyError):
+            pass
+    max_hr = conn.execute("SELECT MAX(max_hr) FROM activities WHERE duplicate_of IS NULL").fetchone()[0]
+    if not max_hr:
+        return None, None, None
+    return ([round(max_hr * f) for f in (0.5, 0.6, 0.7, 0.8, 0.9)], max_hr,
+            f"50–90 % of your highest recorded heart rate ({round(max_hr)} bpm)")
+
+
+def zone_of(bpm: float, floors: list) -> int:
+    """0 below zone 1, otherwise 1-5."""
+    return sum(1 for f in floors if bpm >= f)
+
+
+def session_effort(hist: dict | None, avg_hr: float | None, seconds: float | None,
+                   floors: list | None) -> tuple:
+    """Edwards' training load (TRIMP): minutes in each heart-rate zone times the
+    zone number, so an hour easy scores 60-120 and an hour hard 240-300.
+
+    Uses every heart-rate sample on the route when there is one; otherwise the
+    session's average heart rate for its whole duration (an estimate, flagged).
+    Returns (points, "samples" | "average" | None)."""
+    if not floors:
+        return None, None
+    if hist:
+        return round(sum(t / 60.0 * zone_of(float(b), floors) for b, t in hist.items()), 1), "samples"
+    if avg_hr and seconds:
+        return round(seconds / 60.0 * zone_of(avg_hr, floors), 1), "average"
+    return None, None
+
+
+def hr_zones(conn, hist: dict) -> dict | None:
+    """Time in each heart-rate zone for one session."""
+    if not hist:
+        return None
+    floors, max_hr, source = zone_floors(conn)
+    if not floors:
+        return None
+    secs = [0.0] * 6     # [below zone 1, z1..z5]
+    for bpm, t in hist.items():
+        secs[zone_of(float(bpm), floors)] += t
+    total = sum(secs) or 1
+    names = ["Below zone 1", "Zone 1 · Warm up", "Zone 2 · Easy", "Zone 3 · Aerobic",
+             "Zone 4 · Threshold", "Zone 5 · Maximum"]
+    bounds = [(None, floors[0])] + [(floors[i], floors[i + 1] if i < 4 else max_hr) for i in range(5)]
+    return {"source": source, "total_s": round(total), "zones": [
+        {"zone": i, "name": names[i], "from": bounds[i][0], "to": bounds[i][1],
+         "seconds": round(secs[i]), "pct": round(secs[i] / total * 100, 1)}
+        for i in range(6) if i > 0 or secs[0] > 0]}
+
+
+STREAMS = [("gps", "GPS position", None), ("speed", "Speed / pace", None), ("ele", "Elevation", "m"),
+           ("hr", "Heart rate", "bpm"), ("cadence", "Cadence", "spm"), ("power", "Running power", "W"),
+           ("stride", "Stride length", "m"), ("gct", "Ground contact time", "ms"),
+           ("vosc", "Vertical oscillation", "cm")]
+
+
+def collected_streams(w: dict, route: dict | None) -> list[dict]:
+    """Which sensor streams this workout recorded — and which it didn't — so
+    an empty chart is never mistaken for a zero."""
+    out = []
+    series = (route or {}).get("series") or []
+    n = len(series) or 1
+    sensors = (route or {}).get("sensors") or {}
+    for key, label, unit in STREAMS:
+        if not route:
+            if key == "hr" and w.get("avg_hr"):
+                out.append({"key": key, "label": label, "recorded": True, "unit": unit, "avg": w["avg_hr"],
+                            "min": (w.get("stats") or {}).get("HeartRate", {}).get("minimum") and
+                                   float(w["stats"]["HeartRate"]["minimum"]),
+                            "max": w.get("max_hr"),
+                            "note": "average, low and high only — no GPS track to line samples up against"})
+            else:
+                out.append({"key": key, "label": label, "recorded": False,
+                            "note": "No GPS route for this workout" if key in ("gps", "speed", "ele")
+                            else "Not recorded for this workout"})
+            continue
+        if key == "gps":
+            interval = (route.get("elapsed_s") or 0) / max(1, (route.get("n_points") or 1) - 1)
+            out.append({"key": key, "label": label, "recorded": True, "samples": route.get("n_points"),
+                        "note": f"a point every {interval:.1f} s" if interval else None})
+            continue
+        if key in sensors:
+            sx = sensors[key]
+            out.append({"key": key, "label": label, "recorded": True, "samples": sx["samples"],
+                        "coverage": sx["coverage"], "avg": sx["avg"], "min": sx["min"], "max": sx["max"],
+                        "unit": unit})
+            continue
+        field = {"speed": "pace"}.get(key, key)
+        have = sum(1 for p in series if p.get(field) is not None)
+        out.append({"key": key, "label": label, "recorded": have > 0,
+                    "coverage": round(have / n * 100) if have else 0, "unit": unit,
+                    "note": None if have else "Not recorded by this device"})
+    return out
+
+
+def _meta_value(key: str, raw):
+    """Apple metadata arrives as "<number> <unit>"; show it in everyday units
+    and keep the original alongside."""
+    text = str(raw)
+    try:
+        num, _, unit = text.partition(" ")
+        v = float(num)
+    except ValueError:
+        return text, None
+    if unit == "degF":
+        return f"{(v - 32) * 5 / 9:.1f} °C", text
+    if unit == "cm":
+        return f"{v / 100:.1f} m", text
+    if unit == "%" and v > 100:            # Apple stores humidity ×100
+        return f"{v / 100:.0f} %", text
+    if unit in ("", None):
+        return text, None
+    return f"{v:g} {unit}", None
+
+
+def workout_record(w: dict, payload: dict, route: dict | None) -> list[dict]:
+    """Every value stored for this workout, grouped, labelled and unit-normalised,
+    with the original where it was converted."""
+    rows = []
+    def add(group, label, value, raw=None):
+        if value is None or value == "":
+            return
+        rows.append({"group": group, "label": label, "value": value, "raw": raw})
+    add("Workout", "Sport", (w.get("type") or "").replace("_", " "))
+    add("Workout", "Start", w.get("start"))
+    add("Workout", "End", payload.get("end"))
+    add("Workout", "Duration", f"{w['duration_s']:.0f} s" if w.get("duration_s") else None)
+    add("Workout", "Distance", f"{w['distance_m']:.1f} m" if w.get("distance_m") else None)
+    add("Workout", "Active energy", f"{w['calories']:.0f} kcal" if w.get("calories") else None)
+    add("Workout", "Average heart rate", f"{w['avg_hr']:.0f} bpm" if w.get("avg_hr") else None)
+    add("Workout", "Maximum heart rate", f"{w['max_hr']:.0f} bpm" if w.get("max_hr") else None)
+    add("Workout", "Elevation gain", f"{w['elev_gain']:.1f} m" if w.get("elev_gain") else None)
+    add("Workout", "Indoor", {True: "yes", False: "no"}.get(payload.get("indoor")))
+    add("Workout", "Recorded by", w.get("source_name"))
+    add("Workout", "Source", "Apple Health" if w.get("source") == "apple_health" else "Garmin Connect")
+    for name, st in sorted((payload.get("stats") or {}).items()):
+        label = re.sub(r"([a-z])([A-Z])", r"\1 \2", name)
+        unit = "bpm" if st.get("unit") == "count/min" else st.get("unit") or ""
+        for k in ("sum", "average", "minimum", "maximum"):
+            if st.get(k) is not None:
+                add("Statistics", f"{label} ({'total' if k == 'sum' else k})", f"{float(st[k]):g} {unit}".strip())
+    for name, raw in sorted((payload.get("meta") or {}).items()):
+        if name.lower().startswith(("device", "sync", "external")):
+            continue
+        value, original = _meta_value(name, raw)
+        add("Metadata", re.sub(r"([a-z])([A-Z])", r"\1 \2", name).replace("H K", "HK"), value, original)
+    for k, v in sorted((w.get("garmin_summary") or {}).items()):
+        add("Garmin summary", re.sub(r"([a-z])([A-Z])", r"\1 \2", k).capitalize(), f"{v:g}")
+    if route:
+        add("GPS route", "Track file", route.get("file"))
+        add("GPS route", "Points", f"{route.get('n_points'):,}")
+        add("GPS route", "GPS distance", f"{route.get('distance_m'):.1f} m")
+        add("GPS route", "Elapsed time", f"{route['elapsed_s']:.0f} s" if route.get("elapsed_s") else None)
+        add("GPS route", "Moving time", f"{route['moving_s']:.0f} s" if route.get("moving_s") else None)
+        add("GPS route", "Climb", f"{route.get('gain_m'):.1f} m")
+        add("GPS route", "Descent", f"{route.get('loss_m'):.1f} m")
+        add("GPS route", "Grade-adjusted pace", f"{route['gap_pace']:.0f} s/km" if route.get("gap_pace") else None)
+        for key, sx in (route.get("sensors") or {}).items():
+            add("GPS route", f"{sx['label']} (avg / min / max)", f"{sx['avg']:g} / {sx['min']:g} / {sx['max']:g} {sx['unit']}")
+    return rows
+
+
+def similar_workouts(conn, w: dict, limit: int = 12) -> dict | None:
+    """Same sport and a comparable distance (±25%), most recent first — the
+    yardstick for "was that a good one for me?"."""
+    if not w.get("distance_m") or not w.get("duration_s") or w["distance_m"] < 300:
+        return None
+    lo, hi = w["distance_m"] * 0.75, w["distance_m"] * 1.25
+    rows = conn.execute(
+        "SELECT activity_id, start_time_local, distance_m, duration_s, avg_hr FROM activities"
+        " WHERE type = ? AND duplicate_of IS NULL AND activity_id <> ? AND distance_m BETWEEN ? AND ?"
+        " AND duration_s > 0 ORDER BY start_time_local DESC LIMIT ?",
+        (w["type"], w["id"], lo, hi, limit)).fetchall()
+    if not rows:
+        return {"count": 0, "items": []}
+    me = w["duration_s"] / (w["distance_m"] / 1000)
+    items = [{"id": r[0], "start": r[1], "distance_m": r[2], "duration_s": r[3],
+              "pace": round(r[3] / (r[2] / 1000), 1), "avg_hr": r[4]} for r in rows]
+    paces = [i["pace"] for i in items]
+    return {"count": len(items), "items": items, "pace": round(me, 1),
+            "avg_pace": round(sum(paces) / len(paces), 1),
+            "faster_than": sum(1 for p in paces if me < p),
+            "range_km": [round(lo / 1000, 1), round(hi / 1000, 1)]}
+
+
+def activity_detail(conn, kind: str | None, days: int | None,
+                    include_dupes: bool = False, start: str | None = None,
+                    end: str | None = None) -> dict:
+    """Full activity log, optionally filtered by sport and recency."""
+    where, args = ["start_time_local IS NOT NULL"], []
+    if not include_dupes:
+        where.append("duplicate_of IS NULL")
+    if kind and kind != "all":
+        where.append("type = ?")
+        args.append(kind)
+    if days:
+        where.append("substr(start_time_local,1,10) >= ?")
+        args.append((date.today() - timedelta(days=days - 1)).isoformat())
+    for value, op in ((start, ">="), (end, "<=")):
+        if value and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            where.append(f"substr(start_time_local,1,10) {op} ?")
+            args.append(value)
+    clause = " AND ".join(where)
+    items = [_with_thumb(conn, _workout_row(r)) for r in conn.execute(
+        f"SELECT {WORKOUT_COLS} FROM activities WHERE {clause}"
+        f" ORDER BY start_time_local DESC LIMIT 500", args)]
+    totals = conn.execute(
+        f"SELECT COUNT(*), SUM(duration_s), SUM(distance_m), SUM(calories),"
+        f" AVG(duration_s), MAX(duration_s), MAX(distance_m)"
+        f" FROM activities WHERE {clause}", args).fetchone()
+    return {
+        "items": items,
+        "filter": {"type": kind or "all", "days": days},
+        "totals": {"sessions": totals[0] or 0, "seconds": totals[1] or 0,
+                   "meters": totals[2] or 0, "calories": totals[3] or 0,
+                   "avg_seconds": totals[4] or 0, "longest_seconds": totals[5] or 0,
+                   "furthest_meters": totals[6] or 0,
+                   "mapped": sum(1 for i in items if i["route"])},
+        "duplicates_hidden": conn.execute(
+            "SELECT COUNT(*) FROM activities WHERE duplicate_of IS NOT NULL").fetchone()[0],
+        "showing_duplicates": include_dupes,
+        "types": [{"type": r[0] or "other", "n": r[1]} for r in conn.execute(
+            "SELECT type, COUNT(*) FROM activities WHERE duplicate_of IS NULL"
+            " GROUP BY type ORDER BY 2 DESC")],
+        "by_source": [{"name": r[0] or "unknown", "n": r[1]} for r in conn.execute(
+            "SELECT source_name, COUNT(*) FROM activities GROUP BY source_name"
+            " ORDER BY 2 DESC LIMIT 12")],
+    }
+
+
+def last_garmin_sync() -> datetime | None:
+    """When Garmin last answered a sync successfully."""
+    if not DB_PATH.exists():
+        return None
+    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+    try:
+        row = conn.execute(
+            "SELECT MAX(run_at) FROM fetch_log WHERE metric NOT IN ('apple_health')"
+            " AND metric NOT LIKE 'activity%' AND status IN ('ok', 'empty')").fetchone()
+    except sqlite3.Error:
+        row = None
+    finally:
+        conn.close()
+    if not row or not row[0]:
+        return None
+    t = datetime.fromisoformat(row[0])
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def has_garmin_key() -> bool:
+    return (KEY_FILE.is_file() and KEY_FILE.stat().st_size > 0) or bool(
+        (os.environ.get("GARMIN_PERSONAL_API_KEY") or "").strip())
+
+
+def resume_window(log: list[tuple[str, str]], today: date, overlap: int = 0,
+                  max_days: int = SYNC_MAX_AUTO_DAYS) -> tuple[date, str]:
+    """Where a routine sync should start: the newest day each Garmin data set
+    was fetched successfully, taking the one furthest behind. That day is
+    fetched again because it was still in progress when it synced; days
+    before it are already final. A data set that has never synced, or a
+    long gap, falls back to the last max_days."""
+    newest: dict[str, date] = {}
+    for metric, key in log:
+        try:
+            d = date.fromisoformat(key.split("..")[-1])
+        except ValueError:
+            continue                                 # 'static', 'import'
+        if metric not in newest or d > newest[metric]:
+            newest[metric] = d
+    floor = today - timedelta(days=max_days - 1)
+    if not newest:
+        return floor, "first sync"
+    behind = min(newest, key=newest.get)
+    start = min(newest[behind], today) - timedelta(days=overlap)
+    if start < floor:
+        return floor, f"catching up the last {max_days} days"
+    return start, "from where the last sync left off"
+
+
+def local_today() -> date:
+    """Today in your time zone (the container's clock runs on UTC)."""
+    try:
+        return datetime.now(autosync.zone(autosync.load(DB_PATH).get("timezone"))).date()
+    except ValueError:
+        return date.today()
+
+
+def sync_window() -> tuple[date, date, str]:
+    today = local_today()
+    log: list[tuple[str, str]] = []
+    if DB_PATH.exists():
+        conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+        try:
+            # Only data sets still being fetched (tried in the last 30 days) count,
+            # so one that was dropped can't hold every sync back.
+            recent = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(timespec="seconds")
+            log = conn.execute("SELECT DISTINCT metric, date_key FROM fetch_log WHERE status IN ('ok', 'empty')"
+                               " AND metric <> 'apple_health' AND date_key GLOB '[0-9]*'"
+                               " AND metric IN (SELECT metric FROM fetch_log WHERE run_at >= ?)", (recent,)).fetchall()
+        except sqlite3.Error:
+            log = []
+        finally:
+            conn.close()
+    start, why = resume_window(log, today, SYNC_OVERLAP_DAYS)
+    return start, today, why
+
+
+def rate_status() -> dict:
+    out = {"per_minute": RATE_PER_MINUTE, "per_hour": RATE_PER_HOUR, "used_this_hour": 0,
+           "slowed_until": None, "cooldown": SYNC_COOLDOWN,
+           "cooldown_remaining": max(0, round(_last_sync["started"] + SYNC_COOLDOWN - time.time()))}
+    if not DB_PATH.exists():
+        return out
+    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+    try:
+        row = conn.execute("SELECT hour_start, hour_count, slow_until FROM rate_limit"
+                           " WHERE name = 'garmin'").fetchone()
+    except sqlite3.Error:
+        row = None
+    finally:
+        conn.close()
+    if row:
+        now = time.time()
+        out["used_this_hour"] = row[1] if now - row[0] < 3600 else 0
+        if row[2] and row[2] > now:
+            out["slowed_until"] = datetime.fromtimestamp(row[2], timezone.utc).isoformat(timespec="seconds")
+    return out
+
+
+def start_sync(body: dict, trigger: str = "manual", on_finish=None) -> tuple[bool, str, list[str], str | None]:
+    args: list[str] = []
+    note = None
+    if body.get("start") and body.get("end"):
+        args += ["--start", str(body["start"]), "--end", str(body["end"])]
+    elif body.get("days", "auto") == "auto":
+        start, end, why = sync_window()
+        args += ["--start", start.isoformat(), "--end", end.isoformat()]
+        span = (end - start).days + 1
+        note = f"{span} day{'s' if span != 1 else ''} ({why})"
+    else:
+        try:
+            days = max(1, min(int(body.get("days", 30)), 3650))
+        except (TypeError, ValueError):
+            days = 30
+        args += ["--days", str(days)]
+    if not body.get("include_activities", True):
+        args.append("--no-activities")
+    if body.get("csv", True):
+        args += ["--csv-dir", os.environ.get("GARMIN_CSV_DIR", "csv")]
+    if body.get("metrics"):
+        args += ["--metrics", str(body["metrics"])]
+    saved = None if JOB.running else auto_backup("sync", min_age_hours=20)
+    ok, message = JOB.start(["pull.py", "--db", str(DB_PATH), *args], trigger=trigger, on_finish=on_finish)
+    if ok and saved:
+        message = f"{saved} {message}"
+    if ok:
+        _last_sync["started"] = time.time()
+    return ok, message, args, note
+
+
+# ---- automatic daily sync -------------------------------------------------
+def _local_day(now: datetime, settings: dict) -> str:
+    return now.astimezone(autosync.zone(settings.get("timezone"))).date().isoformat()
+
+
+def _auto_finished(code: int) -> None:
+    now = datetime.now(timezone.utc)
+    s = autosync.load(DB_PATH)
+    day = _local_day(now, s)
+    fails = s.get("auto_failures") if isinstance(s.get("auto_failures"), dict) else {}
+    n = (fails.get("n", 0) if fails.get("day") == day else 0) + (code != 0)
+    autosync.save(DB_PATH, {"auto_last_finished": now.isoformat(timespec="seconds"),
+                            "auto_last_result": {"ok": code == 0, "exit_code": code},
+                            "auto_failures": {"day": day, "n": n}})
+
+
+def _auto_inputs(now: datetime) -> tuple[dict, dict]:
+    s = autosync.load(DB_PATH)
+    attempt = s.get("auto_last_attempt")
+    fails = s.get("auto_failures") if isinstance(s.get("auto_failures"), dict) else {}
+    return s, {"has_key": has_garmin_key(), "running": JOB.running, "last_sync": last_garmin_sync(),
+               "last_attempt": datetime.fromisoformat(attempt) if attempt else None,
+               "failures_today": fails.get("n", 0) if fails.get("day") == _local_day(now, s) else 0}
+
+
+def auto_sync_tick(now: datetime | None = None) -> tuple[bool, str]:
+    now = now or datetime.now(timezone.utc)
+    s, inputs = _auto_inputs(now)
+    go, why = autosync.decide(now, s, **inputs)
+    if go:
+        autosync.save(DB_PATH, {"auto_last_attempt": now.isoformat(timespec="seconds")})
+        ok, message, _, _ = start_sync({"days": "auto", "include_activities": True, "csv": True},
+                                       trigger="auto", on_finish=_auto_finished)
+        if not ok:
+            return False, message
+        print(f"  automatic sync started ({why})", flush=True)
+    return go, why
+
+
+def auto_sync_state() -> dict:
+    now = datetime.now(timezone.utc)
+    try:
+        s, inputs = _auto_inputs(now)
+        _, why = autosync.decide(now, s, **inputs)
+        nxt = autosync.next_run(now, s, inputs["last_sync"]) if s.get("auto_sync") and inputs["has_key"] else None
+    except ValueError as e:
+        return {"error": str(e)}
+    return {"enabled": bool(s.get("auto_sync")), "time": s.get("auto_sync_time"), "timezone": s.get("timezone"),
+            "status": why, "next": nxt.isoformat(timespec="minutes") if nxt else None,
+            "last_attempt": s.get("auto_last_attempt"), "last_finished": s.get("auto_last_finished"),
+            "last_result": s.get("auto_last_result")}
+
+
+def auto_sync_loop() -> None:
+    poll = float(os.environ.get("AUTO_SYNC_POLL_SECONDS", "60"))
+    while True:
+        time.sleep(poll)
+        try:
+            auto_sync_tick()
+        except Exception as exc:  # noqa: BLE001 - never kill the server over a schedule
+            print(f"  automatic sync check failed: {exc!r}", flush=True)
+
+
+MAX_UPLOAD = int(os.environ.get("BASELINE_MAX_UPLOAD", str(4 * 10**9)))
+
+
+def auto_backup(reason: str, min_age_hours: float = 0) -> str | None:
+    """Copy the database before a big write. Never blocks the write: a failed
+    copy is reported, not fatal."""
+    try:
+        made = backup_mod.make_backup(DB_PATH, reason=reason, min_age_hours=min_age_hours)
+        return f"Backed up first ({made.name})." if made else None
+    except Exception as e:  # noqa: BLE001
+        return f"Backup before {reason} failed: {e}"
+
+
+def backup_state() -> dict:
+    items = backup_mod.list_backups(DB_PATH)
+    return {"count": len(items), "latest": items[:5], "keep": backup_mod.KEEP,
+            "mb": round(sum(b["mb"] for b in items), 1), "folder": str(backup_mod.backup_dir(DB_PATH)),
+            "mirror": backup_mod.mirror_status(DB_PATH)}
+
+
+def find_exports() -> list[dict]:
+    """Apple Health exports sitting beside the database, ready to import."""
+    found = []
+    for folder in {DB_PATH.parent, PROJECT_DIR, PROJECT_DIR / "data"}:
+        if not folder.is_dir():
+            continue
+        for pattern in ("export*.zip", "export*.xml", "*apple*health*.zip"):
+            for f in sorted(folder.glob(pattern)):
+                if f.name.endswith("export_cda.xml") or not f.is_file():
+                    continue
+                if any(e["path"] == str(f) for e in found):
+                    continue
+                found.append({"name": f.name, "path": str(f),
+                              "mb": round(f.stat().st_size / 1e6, 1),
+                              "modified": datetime.fromtimestamp(f.stat().st_mtime, timezone.utc)
+                                          .isoformat(timespec="seconds")})
+    # Has each file already been imported? Compare with when Apple data last landed.
+    last = None
+    if DB_PATH.exists():
+        conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+        try:
+            last = conn.execute("SELECT MAX(fetched_at) FROM raw_json WHERE metric = 'apple_health'").fetchone()[0]
+        except sqlite3.Error:
+            last = None
+        finally:
+            conn.close()
+    for e in found:
+        e["imported"] = bool(last and last >= e["modified"])
+        e["last_import"] = last
+    return found
+
+
+# ---------------------------------------------------------------- overview
+
+def build_rings(conn) -> dict:
+    """Today's three daily goals and the last seven days of them.
+
+    Goals come from your own Apple Health goal settings where they exist, otherwise
+    from Garmin's step goal, otherwise sensible defaults — and the response
+    says which, so the page never implies a goal you didn't set.
+    """
+    def latest(field: str):
+        row = conn.execute(
+            "SELECT value_num FROM daily_metrics WHERE field = ? AND value_num > 0"
+            " AND length(date_key) = 10 ORDER BY date_key DESC LIMIT 1", (field,)).fetchone()
+        return row[0] if row else None
+
+    goals, goal_from = {}, {}
+    for key, field, default, origin in (
+            ("active_energy", "ring.moveGoal", 500, "from Apple Health"),
+            ("exercise_minutes", "ring.exerciseGoal", 30, "from Apple Health"),
+            ("steps", "movement.steps.goal", 10000, "from Garmin")):
+        got = latest(field)
+        goals[key] = got or default
+        goal_from[key] = origin if got else "default"
+
+    series = {k: {d: v for d, v, *_ in _combined(conn, SERIES[k])} for k in goals}
+    today = date.today()
+    week = []
+    for i in range(6, -1, -1):
+        d = (today - timedelta(days=i)).isoformat()
+        week.append({"date": d, **{k: series[k].get(d) for k in goals}})
+    return {"goals": goals, "goal_from": goal_from, "today": week[-1], "week": week}
+
+
+def build_training(conn) -> dict:
+    """Activity-derived aggregates: volume, consistency, mix, records."""
+    today = date.today()
+    since = (today - timedelta(days=370)).isoformat()
+    per_day = {
+        row[0]: {"sessions": row[1], "seconds": row[2] or 0, "meters": row[3] or 0}
+        for row in conn.execute(
+            "SELECT substr(start_time_local, 1, 10), COUNT(*), SUM(duration_s),"
+            " SUM(distance_m) FROM activities"
+            " WHERE duplicate_of IS NULL AND start_time_local IS NOT NULL"
+            " AND substr(start_time_local,1,10) >= ? GROUP BY 1", (since,))
+    }
+    streak, cursor = 0, today
+    if cursor.isoformat() not in per_day:
+        cursor -= timedelta(days=1)
+    while cursor.isoformat() in per_day:
+        streak += 1
+        cursor -= timedelta(days=1)
+
+    # Training load per day for the weekly chart's Effort view.
+    monday = today - timedelta(days=today.weekday())
+    floors, _, zone_source = zone_floors(conn)
+    load: dict = defaultdict(lambda: {"effort": 0.0, "with_hr": 0, "estimated": 0, "no_hr": 0})
+    has_routes = _has_table(conn, "routes")
+    for day, hist, avg_hr, secs in conn.execute(
+            "SELECT substr(a.start_time_local, 1, 10), "
+            + ("r.hr_hist" if has_routes else "NULL") +
+            ", a.avg_hr, a.duration_s FROM activities a"
+            + (" LEFT JOIN routes r ON r.activity_id = a.activity_id" if has_routes else "") +
+            " WHERE a.duplicate_of IS NULL AND substr(a.start_time_local,1,10) >= ?",
+            ((monday - timedelta(weeks=13)).isoformat(),)):
+        pts, how = session_effort(json.loads(hist) if hist else None, avg_hr, secs, floors)
+        d = load[day]
+        if pts is None:
+            d["no_hr"] += 1
+        else:
+            d["effort"] += pts
+            d["with_hr" if how == "samples" else "estimated"] += 1
+
+    weeks = []
+    for i in range(13, -1, -1):
+        start = monday - timedelta(weeks=i)
+        total = {"sessions": 0, "seconds": 0, "meters": 0, "effort": 0.0, "with_hr": 0, "estimated": 0, "no_hr": 0}
+        for offset in range(7):
+            key = (start + timedelta(days=offset)).isoformat()
+            for src in (per_day.get(key), load.get(key)):
+                for k, v in (src or {}).items():
+                    total[k] += v
+        total["effort"] = round(total["effort"])
+        weeks.append({"start": start.isoformat(),
+                      "end": (start + timedelta(days=6)).isoformat(),
+                      "label": start.strftime("%-d %b"), **total})
+
+    def window(days: int) -> dict:
+        start = (today - timedelta(days=days - 1)).isoformat()
+        row = conn.execute(
+            "SELECT COUNT(*), SUM(duration_s), SUM(distance_m), SUM(calories)"
+            " FROM activities WHERE duplicate_of IS NULL"
+            " AND substr(start_time_local,1,10) >= ?", (start,)).fetchone()
+        return {"sessions": row[0] or 0, "seconds": row[1] or 0,
+                "meters": row[2] or 0, "calories": row[3] or 0}
+
+    def mix(days: int | None) -> list:
+        clause, args = "duplicate_of IS NULL", []
+        if days:
+            clause += " AND substr(start_time_local,1,10) >= ?"
+            args.append((today - timedelta(days=days - 1)).isoformat())
+        return [{"type": r[0] or "other", "sessions": r[1], "seconds": r[2] or 0,
+                 "meters": r[3] or 0}
+                for r in conn.execute(
+                    f"SELECT type, COUNT(*), SUM(duration_s), SUM(distance_m)"
+                    f" FROM activities WHERE {clause} GROUP BY type ORDER BY 3 DESC LIMIT 8",
+                    args)]
+
+    prev_monday = monday - timedelta(weeks=1)
+    last_week = conn.execute(
+        "SELECT COUNT(*), SUM(duration_s), SUM(distance_m), SUM(calories) FROM activities"
+        " WHERE duplicate_of IS NULL AND substr(start_time_local,1,10) BETWEEN ? AND ?",
+        (prev_monday.isoformat(), (monday - timedelta(days=1)).isoformat())).fetchone()
+
+    return {
+        "per_day": per_day, "streak": streak, "weeks": weeks,
+        "effort_zones": zone_source,
+        "this_week": window(today.weekday() + 1),
+        "last_week": {"sessions": last_week[0] or 0, "seconds": last_week[1] or 0,
+                      "meters": last_week[2] or 0, "calories": last_week[3] or 0},
+        "last_7": window(7), "last_28": window(28),
+        "mix_90": mix(90), "mix_all": mix(None),
+    }
+
+
+# ----------------------------------------------------------------- inferences
+# Each one is a published method applied to your own data, explained where it
+# is shown. Descriptive, never diagnostic.
+
+REFERENCES = {
+    "steps": [{"from": 6000, "to": 10000, "label": "6–10k: where the mortality benefit levels off (Paluch 2022)"}],
+    "hk.WalkingSpeed": [{"value": 1.0, "label": "1.0 m/s"}, {"value": 0.6, "label": "0.6 m/s: risk rises quickly below (Studenski 2011)"}],
+    "hk.HeadphoneAudioExposure": [{"value": 80, "label": "80 dB: WHO safe-listening level (40 h/week)"}],
+    "hk.EnvironmentalAudioExposure": [{"value": 80, "label": "80 dB: WHO safe-listening level (40 h/week)"}],
+    "hk.HeartRateRecoveryOneMinute": [{"value": 12, "label": "12 bpm: 'abnormal' in clinical stress tests (Cole 1999)"}],
+}
+
+
+def _ewma(points: list[tuple[str, float]], per_day: float) -> list[dict]:
+    """Exponentially smoothed trend that handles gaps between readings:
+    after n days the old trend keeps (1 - per_day)^n of its weight."""
+    out, trend, prev = [], None, None
+    for d, v in points:
+        day = date.fromisoformat(d)
+        if trend is None:
+            trend = v
+        else:
+            keep = (1 - per_day) ** max(1, (day - prev).days)
+            trend = keep * trend + (1 - keep) * v
+        prev = day
+        out.append({"date": d, "value": round(trend, 3)})
+    return out
+
+
+def hrv_weekly(series: list[tuple[str, float]], min_n: int = 3) -> list[dict]:
+    """Monday-to-Sunday HRV: the average (geometric, from ln values) and the
+    coefficient of variation of ln HRV — Plews et al.'s weekly pair. Weeks
+    with fewer than min_n readings are left out."""
+    weeks: dict[str, list[float]] = defaultdict(list)
+    for d, v in series:
+        if v > 0:
+            day = date.fromisoformat(d)
+            weeks[(day - timedelta(days=day.weekday())).isoformat()].append(math.log(v))
+    out = []
+    for wk in sorted(weeks):
+        xs = weeks[wk]
+        if len(xs) < min_n:
+            continue
+        m = sum(xs) / len(xs)
+        out.append({"week": wk, "mean": round(math.exp(m), 1), "cv": round(statistics.pstdev(xs) / m * 100, 2), "n": len(xs)})
+    return out
+
+
+def metric_insights(key: str, rows: list, points: list) -> dict:
+    out: dict = {"facts": []}
+    shown = {p["date"] for p in points}
+    series = [(d, v) for d, v, _, _ in rows]
+    ref_key = key.removeprefix("field:")
+    if ref_key in REFERENCES:
+        out["refs"] = REFERENCES[ref_key]
+    if key == "steps" and points:
+        inside = sum(1 for p in points if p["value"] >= 6000)
+        out["facts"].append(f"{round(inside / len(points) * 100)} % of these days reached 6,000 steps;"
+                            f" {round(sum(1 for p in points if p['value'] >= 8000) / len(points) * 100)} % reached 8,000.")
+    if key == "hrv" and len(series) >= 10:
+        # Plews / AIS method: 7-day rolling mean of ln(HRV), judged against your
+        # normal range (60-day mean ± 1 SD of daily ln values); shown in ms.
+        # Windows stay within one device: Apple's HRV (SDNN) and Garmin's (RMSSD) differ.
+        lnv = [(date.fromisoformat(d), math.log(v), src) for d, v, src, _ in rows if v > 0]
+        trend, band = [], []
+        for i, (day, _, src) in enumerate(lnv):
+            week = [x for dd, x, ss in lnv[max(0, i - 14):i + 1] if (day - dd).days < 7 and ss == src]
+            base = [x for dd, x, ss in lnv[max(0, i - 90):i + 1] if (day - dd).days < 60 and ss == src]
+            if len(week) >= 3:
+                m = sum(week) / len(week)
+                cv = (statistics.pstdev(week) / m * 100) if m else None
+                trend.append({"date": day.isoformat(), "value": round(math.exp(m), 1), "cv": round(cv, 1) if cv else None, "n": len(week)})
+            if len(base) >= 14:
+                bm, bs = sum(base) / len(base), statistics.pstdev(base)
+                band.append({"date": day.isoformat(), "low": round(math.exp(bm - bs), 1), "high": round(math.exp(bm + bs), 1)})
+        out["trend"] = {"label": "7-day rolling average", "points": [t for t in trend if t["date"] in shown],
+                        "band": [b for b in band if b["date"] in shown], "band_label": "normal range (60 days)",
+                        "note": "Averaged on a log scale over 7 days (at least 3 readings), against your normal range — "
+                                "the method sports scientists use because single mornings are noisy (Plews; AIS guide)."}
+        out["weekly"] = hrv_weekly(series)
+        if trend:
+            last = trend[-1]
+            out["facts"].append(f"Latest 7-day average {last['value']} ms from {last['n']} readings"
+                                + (f"; day-to-day variation {last['cv']} %." if last.get('cv') is not None else "."))
+    if key == "resting_hr" and len(series) >= 20:
+        # Flag days well above your own recent baseline (Mishra et al. 2020 used
+        # extreme RHR elevations as an early-warning signal).
+        flags = []
+        srcs = [r[2] for r in rows]
+        for i, (d, v) in enumerate(series):
+            day = date.fromisoformat(d)
+            prior = [x for j, (dd, x) in enumerate(series[max(0, i - 60):i], start=max(0, i - 60))
+                     if 0 < (day - date.fromisoformat(dd)).days <= 42 and srcs[j] == srcs[i]]
+            if len(prior) >= 14:
+                m, sd = sum(prior) / len(prior), statistics.pstdev(prior)
+                if sd and v > m + 2 * sd:
+                    flags.append({"date": d, "value": v, "baseline": round(m, 1), "above": round(v - m, 1)})
+        out["flags"] = [f for f in flags if f["date"] in shown]
+        out["flags_note"] = ("Days more than 2 SD above your previous six weeks. Illness, alcohol, heat, poor sleep, "
+                             "travel or a hard session the day before can all do this; it's a nudge to notice, not a diagnosis.")
+    if key == "weight" and len(series) >= 3:
+        tr = _ewma(series, 0.1)
+        out["trend"] = {"label": "trend", "points": [t for t in tr if t["date"] in shown], "band": [],
+                        "note": "Exponentially smoothed (10 % per day, as in The Hacker's Diet) so day-to-day water "
+                                "swings don't hide the real direction."}
+        recent = [t for t in tr if (date.fromisoformat(tr[-1]["date"]) - date.fromisoformat(t["date"])).days <= 28]
+        if len(recent) >= 2:
+            span = (date.fromisoformat(recent[-1]["date"]) - date.fromisoformat(recent[0]["date"])).days or 1
+            rate = (recent[-1]["value"] - recent[0]["value"]) / span * 7
+            out["facts"].append(f"Trend {rate:+.2f} kg per week over the last {span} days — roughly "
+                                f"{rate * 7700 / 7:+.0f} kcal a day of energy balance (≈ 7,700 kcal per kg).")
+    if key == "field:hk.HeartRateRecoveryOneMinute" and len(series) >= 3:
+        # Readings come after workouts, so they're irregular: average the last
+        # five readings rather than a calendar window.
+        tr = [{"date": d, "value": round(sum(v for _, v in series[max(0, i - 4):i + 1]) / len(series[max(0, i - 4):i + 1]), 1)}
+              for i, (d, _) in enumerate(series)]
+        out["trend"] = {"label": "average of last 5 readings", "points": [t for t in tr if t["date"] in shown], "band": [],
+                        "note": "Readings only come after workouts, so this averages the last five instead of a set number of days."}
+        last = date.fromisoformat(series[-1][0])
+        recent = [v for d, v in series if (last - date.fromisoformat(d)).days < 30]
+        prior = [v for d, v in series if 30 <= (last - date.fromisoformat(d)).days < 120]
+        low = sum(1 for _, v in series if v < 12)
+        fact = f"Your heart rate drops about {sum(recent) / len(recent):.0f} bpm in the first minute after exercise ({len(recent)} readings in the last 30 days"
+        fact += f"; {sum(prior) / len(prior):.0f} bpm in the 90 days before)." if len(prior) >= 3 else ")."
+        out["facts"].append(fact)
+        out["facts"].append(("None of your readings" if not low else f"{low} of {len(series)} readings") +
+                            " fell below 12 bpm, the cut-off for 'abnormal' in clinical exercise tests (Cole 1999). Those tests stop at"
+                            " peak effort; the watch measures after ordinary workouts, so treat the comparison loosely. Faster recovery"
+                            " usually tracks better fitness.")
+    if key == "vo2max" and series:
+        v = series[-1][1]
+        out["facts"].append(f"{v:.1f} ml/kg/min is {v / 3.5:.1f} METs. In large cohort studies each extra MET of fitness "
+                            "went with roughly 11–17 % lower all-cause mortality (Lang 2024 overview).")
+    return out
+
+
+def training_load(conn, days: int = 180) -> dict:
+    """Fitness (42-day), fatigue (7-day) and form (fitness − fatigue) from daily
+    effort — Banister's impulse-response model as most training apps use it."""
+    floors, _, zone_source = zone_floors(conn)
+    if not floors:
+        return {"found": False}
+    has_routes = _has_table(conn, "routes")
+    daily: dict[str, float] = defaultdict(float)
+    for day, hist, avg_hr, secs in conn.execute(
+            "SELECT substr(a.start_time_local, 1, 10), " + ("r.hr_hist" if has_routes else "NULL") +
+            ", a.avg_hr, a.duration_s FROM activities a"
+            + (" LEFT JOIN routes r ON r.activity_id = a.activity_id" if has_routes else "") +
+            " WHERE a.duplicate_of IS NULL AND a.start_time_local IS NOT NULL"):
+        pts, _ = session_effort(json.loads(hist) if hist else None, avg_hr, secs, floors)
+        if pts:
+            daily[day] += pts
+    if not daily:
+        return {"found": False}
+    start, end = date.fromisoformat(min(daily)), date.today()
+    ctl = atl = 0.0
+    series = []
+    d = start
+    while d <= end:
+        load = daily.get(d.isoformat(), 0.0)
+        ctl += (load - ctl) / 42
+        atl += (load - atl) / 7
+        series.append({"date": d.isoformat(), "load": round(load), "fitness": round(ctl, 1),
+                       "fatigue": round(atl, 1), "form": round(ctl - atl, 1)})
+        d += timedelta(days=1)
+    return {"found": True, "series": series[-days:], "zones": zone_source,
+            "note": "Each day's effort is minutes in each heart-rate zone × the zone number. Fitness is its "
+                    "42-day exponentially weighted average, fatigue the 7-day one, and form is fitness minus "
+                    "fatigue (Banister's impulse-response model). It tracks only sessions with heart rate."}
+
+
+def run_efficiency(series: list, avg_hr: float | None, seconds: float | None) -> dict | None:
+    """Efficiency factor (metres per minute per heartbeat) and aerobic decoupling
+    — how much it drops from the first half to the second (TrainingPeaks / Friel)."""
+    pts = [p for p in series or [] if p.get("t") is not None and p.get("hr") and p.get("pace")]
+    if len(pts) < 20 or not seconds or seconds < 1200:
+        return None
+    half = pts[-1]["t"] / 2
+    def ef(sub):
+        speed = sum(1000 / p["pace"] * 60 for p in sub) / len(sub)      # m/min
+        hr = sum(p["hr"] for p in sub) / len(sub)
+        return speed / hr
+    a, b = [p for p in pts if p["t"] < half], [p for p in pts if p["t"] >= half]
+    if len(a) < 5 or len(b) < 5:
+        return None
+    ea, eb, whole = ef(a), ef(b), ef(pts)
+    return {"ef": round(whole, 3), "decoupling": round((ea - eb) / ea * 100, 1)}
+
+
+def efficiency_trend(conn) -> list[dict]:
+    out = []
+    if not _has_table(conn, "routes"):
+        return out
+    for aid, start, typ, secs, avg_hr, series in conn.execute(
+            "SELECT a.activity_id, a.start_time_local, a.type, a.duration_s, a.avg_hr, r.series FROM activities a"
+            " JOIN routes r ON r.activity_id = a.activity_id WHERE a.duplicate_of IS NULL AND r.n_points > 0"
+            " AND a.type IN ('running', 'trail_running') ORDER BY a.start_time_local"):
+        e = run_efficiency(json.loads(series or "[]"), avg_hr, secs)
+        if e:
+            out.append({"id": aid, "start": start, **e})
+    return out
+
+
+def correlate(conn, a: str, b: str, lag: int) -> dict:
+    """Pairs two daily series (b shifted by `lag` days) and reports Spearman's
+    rank correlation — an association, not a cause."""
+    if a not in SERIES or b not in SERIES:
+        return {"error": "unknown metric"}
+    sa = {d: v for d, v, _, _ in _combined(conn, SERIES[a])}
+    sb = {d: v for d, v, _, _ in _combined(conn, SERIES[b])}
+    pairs = []
+    for d, v in sa.items():
+        other = (date.fromisoformat(d) + timedelta(days=lag)).isoformat()
+        if other in sb:
+            pairs.append({"date": d, "a": v, "b": sb[other]})
+    def ranks(xs):
+        order = sorted(range(len(xs)), key=xs.__getitem__)
+        r = [0.0] * len(xs)
+        i = 0
+        while i < len(order):
+            j = i
+            while j + 1 < len(order) and xs[order[j + 1]] == xs[order[i]]:
+                j += 1
+            for k in range(i, j + 1):
+                r[order[k]] = (i + j) / 2
+            i = j + 1
+        return r
+    rho = None
+    if len(pairs) >= 10:
+        ra, rb = ranks([p["a"] for p in pairs]), ranks([p["b"] for p in pairs])
+        ma, mb = sum(ra) / len(ra), sum(rb) / len(rb)
+        num = sum((x - ma) * (y - mb) for x, y in zip(ra, rb))
+        den = math.sqrt(sum((x - ma) ** 2 for x in ra) * sum((y - mb) ** 2 for y in rb))
+        rho = round(num / den, 3) if den else None
+    strength = None if rho is None else ("no clear" if abs(rho) < .1 else "a weak" if abs(rho) < .3
+                                         else "a moderate" if abs(rho) < .5 else "a strong")
+    return {"a": a, "b": b, "lag": lag, "n": len(pairs), "rho": rho, "strength": strength,
+            "a_label": SERIES[a]["label"], "b_label": SERIES[b]["label"],
+            "a_unit": SERIES[a]["unit"], "b_unit": SERIES[b]["unit"], "pairs": pairs[-730:]}
+
+
+# ----------------------------------------------------------------- group pages
+
+GROUPS = {
+    "mobility": {"title": "Mobility", "intro": "How you walk, measured by your iPhone and Watch as you move about. Slow changes over months matter more than any single day.",
+                 "fields": [
+        ("hk.WalkingSpeed", "Walking speed", "m/s", "higher", "In a study of 34,485 adults over 65, each extra 0.1 m/s went with about 12 % lower mortality (Studenski 2011).",
+         [{"value": 1.0, "label": "1.0 m/s"}, {"value": 0.6, "label": "0.6 m/s"}]),
+        ("hk.WalkingStepLength", "Step length", "cm", "higher", "Shorter steps over time can be an early sign of reduced mobility.", []),
+        ("hk.WalkingDoubleSupportPercentage", "Double support", "%", "lower", "Share of each stride with both feet on the ground; rising values go with less stability and more fear of falling (Apple).", []),
+        ("hk.WalkingAsymmetryPercentage", "Walking asymmetry", "%", "lower", "How unevenly your left and right steps are timed; often rises after a one-sided injury (Apple).", []),
+        ("hk.AppleWalkingSteadiness", "Walking steadiness", "%", "higher", "Apple's 12-month fall-risk estimate from speed, step length, double support and asymmetry.", []),
+        ("hk.StairAscentSpeed", "Stair speed up", "m/s", "higher", "Vertical speed climbing stairs — a strength and fitness signal.", []),
+        ("hk.StairDescentSpeed", "Stair speed down", "m/s", "higher", "Vertical speed going down stairs — a balance and confidence signal.", []),
+        ("hk.SixMinuteWalkTestDistance", "Six-minute walk", "m", "higher", "Apple's estimate of how far you could walk in six minutes on flat ground.", []),
+    ]},
+    "nutrition": {"title": "Nutrition", "intro": "What you logged eating. Only days with a log are counted, so averages describe logged days, not every day.",
+                  "fields": [
+        ("hk.DietaryEnergyConsumed", "Energy eaten", "kcal", None, "", []),
+        ("hk.DietaryProtein", "Protein", "g", None, "", []), ("hk.DietaryCarbohydrates", "Carbohydrates", "g", None, "", []),
+        ("hk.DietaryFatTotal", "Fat", "g", None, "", []), ("hk.DietaryFatSaturated", "Saturated fat", "g", None, "", []),
+        ("hk.DietaryFatMonounsaturated", "Monounsaturated fat", "g", None, "", []), ("hk.DietaryFatPolyunsaturated", "Polyunsaturated fat", "g", None, "", []),
+        ("hk.DietaryFiber", "Fibre", "g", None, "", []), ("hk.DietarySugar", "Sugar", "g", None, "", []),
+        ("hk.DietarySodium", "Sodium", "mg", None, "", []), ("hk.DietaryCholesterol", "Cholesterol", "mg", None, "", []),
+        ("hk.DietaryPotassium", "Potassium", "mg", None, "", []), ("hk.DietaryCalcium", "Calcium", "mg", None, "", []),
+        ("hk.DietaryIron", "Iron", "mg", None, "", []), ("hk.DietaryVitaminC", "Vitamin C", "mg", None, "", []),
+    ]},
+    "hearing": {"title": "Hearing", "intro": "Sound levels your iPhone and Watch measured. The WHO's safe-listening guide is 80 dB for 40 hours a week; every 3 dB louder halves the safe time.",
+                "fields": [
+        ("hk.HeadphoneAudioExposure", "Headphone level", "dB", "lower", "Average level while listening through headphones.", [{"value": 80, "label": "80 dB WHO"}]),
+        ("hk.HeadphoneAudioExposure.hours", "Headphone time", "h", None, "Hours of listening logged per day.", []),
+        ("hk.EnvironmentalAudioExposure", "Environment level", "dB", "lower", "Average sound around you, measured by the Watch.", [{"value": 80, "label": "80 dB"}]),
+        ("hk.EnvironmentalAudioExposure.hours", "Environment time", "h", None, "Hours the Watch measured surrounding sound.", []),
+        ("hk.AudioExposureEvent.count", "Loud alerts", "events", "lower", "Times the Watch warned about loud surroundings.", []),
+    ]},
+}
+
+
+def _field_series(conn, field: str) -> list[tuple[str, float]]:
+    return conn.execute("SELECT date_key, value_num FROM daily_metrics WHERE field = ? AND metric = 'apple_health'"
+                        " AND value_num IS NOT NULL AND length(date_key) = 10 ORDER BY date_key", (field,)).fetchall()
+
+
+def group_summary(conn) -> dict:
+    """Days with any data per group, so the Data tab can leave out empty ones."""
+    out = {}
+    for name, g in GROUPS.items():
+        fields = [f[0] for f in g["fields"]]
+        q = ",".join("?" * len(fields))
+        out[name] = conn.execute(f"SELECT COUNT(DISTINCT date_key) FROM daily_metrics WHERE metric = 'apple_health'"
+                                 f" AND value_num IS NOT NULL AND length(date_key) = 10 AND field IN ({q})", fields).fetchone()[0]
+    return {"groups": out}
+
+
+def group_detail(conn, name: str) -> dict:
+    g = GROUPS.get(name)
+    if not g:
+        return {"error": "unknown group"}
+    today = date.today()
+    cut30, cut120 = (today - timedelta(days=30)).isoformat(), (today - timedelta(days=120)).isoformat()
+    cards = []
+    for field, label, unit, better, note, refs in g["fields"]:
+        rows = _field_series(conn, field)
+        if not rows:
+            continue
+        months: dict[str, list] = defaultdict(list)
+        for d, v in rows:
+            months[d[:7]].append(v)
+        recent = [v for d, v in rows if d >= cut30]
+        prior = [v for d, v in rows if cut120 <= d < cut30]
+        change = None
+        if len(recent) >= 5 and len(prior) >= 10:
+            a, b = sum(recent) / len(recent), sum(prior) / len(prior)
+            change = {"recent": round(a, 2), "prior": round(b, 2), "pct": round((a - b) / b * 100, 1) if b else None,
+                      "favourable": None if not better or not b or a == b else ((a > b) == (better == "higher"))}
+        vals = [v for _, v in rows]
+        cards.append({"field": field, "label": label, "unit": unit, "better": better, "note": note, "refs": refs,
+                      "latest": rows[-1][1], "latest_date": rows[-1][0], "days": len(rows), "first": rows[0][0],
+                      "mean": round(sum(vals) / len(vals), 2), "min": min(vals), "max": max(vals), "change": change,
+                      "points": [{"date": d, "value": round(v, 3)} for d, v in rows if d >= (today - timedelta(days=365)).isoformat()],
+                      "monthly": [{"month": m, "value": round(sum(v) / len(v), 3), "days": len(v)} for m, v in sorted(months.items())]})
+    out = {"name": name, "title": g["title"], "intro": g["intro"], "cards": cards}
+    if name == "nutrition":
+        out.update(_nutrition_extras(conn))
+    if name == "hearing":
+        out.update(_hearing_extras(conn))
+    return out
+
+
+def _nutrition_extras(conn) -> dict:
+    """Macro split per logged day (protein 4, carbs 4, fat 9 kcal/g) and
+    energy eaten against energy burned on days that have both."""
+    by = {f: dict(_field_series(conn, f)) for f in ("hk.DietaryProtein", "hk.DietaryCarbohydrates", "hk.DietaryFatTotal", "hk.DietaryEnergyConsumed")}
+    days = sorted(set(by["hk.DietaryProtein"]) | set(by["hk.DietaryCarbohydrates"]) | set(by["hk.DietaryFatTotal"]))
+    macros = []
+    for d in days:
+        p, c, f = (by["hk.DietaryProtein"].get(d) or 0) * 4, (by["hk.DietaryCarbohydrates"].get(d) or 0) * 4, (by["hk.DietaryFatTotal"].get(d) or 0) * 9
+        tot = p + c + f
+        if tot > 0:
+            macros.append({"date": d, "protein": round(p), "carbs": round(c), "fat": round(f), "kcal": round(tot),
+                           "logged": by["hk.DietaryEnergyConsumed"].get(d)})
+    burned = {d: v for d, v, _, _ in _combined(conn, SERIES["total_energy"])}
+    balance = [{"date": d, "eaten": round(v), "burned": round(burned[d]), "diff": round(v - burned[d])}
+               for d, v in sorted(by["hk.DietaryEnergyConsumed"].items()) if d in burned and v > 0]
+    avg = (lambda k: round(sum(m[k] for m in macros) / sum(m["kcal"] for m in macros) * 100)) if macros else None
+    return {"macros": macros, "balance": balance,
+            "split": {"protein": avg("protein"), "carbs": avg("carbs"), "fat": avg("fat")} if macros else None}
+
+
+def _hearing_extras(conn) -> dict:
+    """Weekly share of the WHO allowance (80 dB for 40 h), Monday to Sunday."""
+    weeks: dict[str, dict] = defaultdict(lambda: {"headphone": 0.0, "environment": 0.0})
+    for key, field in (("headphone", "hk.HeadphoneAudioExposure.dose"), ("environment", "hk.EnvironmentalAudioExposure.dose")):
+        for d, v in _field_series(conn, field):
+            day = date.fromisoformat(d)
+            weeks[(day - timedelta(days=day.weekday())).isoformat()][key] += v
+    rows = [{"week": w, "headphone": round(v["headphone"], 1), "environment": round(v["environment"], 1)}
+            for w, v in sorted(weeks.items())]
+    last = rows[-52:]
+    head_last = max((r["week"] for r in rows if r["headphone"] > 0), default=None)
+    return {"dose_weeks": last, "weeks_over": sum(1 for r in last if r["headphone"] > 100),
+            "weeks_over_env": sum(1 for r in last if r["environment"] > 100), "headphone_last_week": head_last,
+            "dose_note": "Each sample's level and duration, converted to a share of the WHO weekly allowance "
+                         "(equal-energy rule, 3 dB halves the time). An estimate: phone and Watch levels aren't calibrated meters."}
+
+
+# ----------------------------------------------------------------- day / rhythm / sleep
+
+HOURLY = {"steps": "totalSteps", "distance": "distanceMeters", "active_energy": "activeCalories",
+          "exercise_minutes": "exerciseMinutes", "floors": "floorsClimbed", "heart_rate": "heartRate.avg"}
+
+
+def _garmin_offset(payload: dict) -> int:
+    """Local minus GMT, from a Garmin daily payload's paired timestamps."""
+    for a, b in (("startTimestampLocal", "startTimestampGMT"), ("calendarDateLocal", None)):
+        if b and payload.get(a) and payload.get(b):
+            try:
+                return int((datetime.fromisoformat(payload[a][:19]) -
+                            datetime.fromisoformat(payload[b][:19])).total_seconds())
+            except ValueError:
+                pass
+    return 0
+
+
+def day_detail(conn, day: str) -> dict:
+    """One day, hour by hour: movement, heart rate, workouts and sleep either side."""
+    out = {"date": day, "hourly": {}, "intraday": {}, "totals": {}}
+    if _has_table(conn, "hourly_metrics"):
+        for field, hour, value in conn.execute(
+                "SELECT field, hour, value FROM hourly_metrics WHERE date_key = ?", (day,)):
+            out["hourly"].setdefault(field, [None] * 24)[hour] = value
+    for key, spec in SERIES.items():
+        rows = {r[0]: r for r in _combined(conn, spec)}
+        if day in rows:
+            out["totals"][key] = {"value": rows[day][1], "source": rows[day][2],
+                                  "label": spec["label"], "unit": spec["unit"]}
+    out["workouts"] = activity_detail(conn, "all", None, False, day, day).get("items", [])
+    # Garmin intraday timelines (minutes after local midnight). Some endpoints
+    # store one day per row, others a multi-day list — find this day in either.
+    def garmin_day(metric):
+        for (payload,) in conn.execute(
+                "SELECT payload FROM raw_json WHERE metric = ? AND (date_key = ? OR"
+                " (date_key LIKE '%..%' AND substr(date_key, 1, 10) <= ? AND substr(date_key, -10) >= ?))"
+                " ORDER BY fetched_at DESC", (metric, day, day, day)):
+            try:
+                pl = json.loads(payload)
+            except ValueError:
+                continue
+            for item in (pl if isinstance(pl, list) else [pl]):
+                if isinstance(item, dict) and (item.get("calendarDate") or item.get("date")) == day:
+                    return item
+        return None
+    midnight = datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp()
+    for metric, key in (("heart_rate", "heartRateValues"), ("body_battery", "bodyBatteryValuesArray")):
+        item = garmin_day(metric)
+        arr = (item or {}).get(key) or []
+        off = _garmin_offset(item or {})
+        pts = [{"m": round((p[0] / 1000 + off - midnight) / 60), "v": p[1]}
+               for p in arr if isinstance(p, list) and len(p) > 1 and isinstance(p[1], (int, float)) and p[1] >= 0]
+        if len(pts) > 2:
+            out["intraday"][metric] = pts
+    st = garmin_day("stress")
+    vals = (st or {}).get("values") or {}
+    if any(vals.get(k) for k in ("restStressDuration", "lowStressDuration", "mediumStressDuration", "highStressDuration")):
+        out["stress_breakdown"] = {k.replace("StressDuration", ""): vals.get(k) or 0
+                                   for k in ("restStressDuration", "lowStressDuration",
+                                             "mediumStressDuration", "highStressDuration")}
+        out["stress_breakdown"]["overall"] = vals.get("overallStressLevel")
+    out["sleep"] = {"last_night": _nights(conn, day, day), "tonight": _nights(conn, _shift(day, 1), _shift(day, 1))}
+    near = conn.execute(
+        "SELECT (SELECT MAX(date_key) FROM daily_metrics WHERE date_key < ? AND length(date_key) = 10),"
+        " (SELECT MIN(date_key) FROM daily_metrics WHERE date_key > ? AND length(date_key) = 10)",
+        (day, day)).fetchone()
+    out["prev"], out["next"] = near
+    return out
+
+
+def _is_day(text: str) -> bool:
+    """A real date as YYYY-MM-DD, with a day either side of it."""
+    try:
+        _shift(text, -1), _shift(text, 1)
+    except (ValueError, OverflowError):
+        return False
+    return re.fullmatch(r"\d{4}-\d{2}-\d{2}", text, re.ASCII) is not None
+
+
+def _shift(day: str, n: int) -> str:
+    return (date.fromisoformat(day) + timedelta(days=n)).isoformat()
+
+
+def rhythm(conn, name: str, days: int | None) -> dict:
+    """Average by hour of day x weekday — when in the week and day this happens."""
+    field = HOURLY.get(name)
+    if not field or not _has_table(conn, "hourly_metrics"):
+        return {"found": False}
+    since = (date.today() - timedelta(days=days or 90)).isoformat()
+    rows = conn.execute("SELECT date_key, hour, value FROM hourly_metrics WHERE field = ? AND date_key >= ?",
+                        (field, since)).fetchall()
+    if not rows:
+        return {"found": False}
+    days_seen = {r[0] for r in rows}
+    cells = [[[] for _ in range(24)] for _ in range(7)]
+    for d, h, v in rows:
+        cells[date.fromisoformat(d).weekday()][h].append(v)
+    # Counters: average over every day that had data (an hour with nothing = 0).
+    # Heart rate: average of the hours that were measured.
+    counter = name != "heart_rate"
+    per_wd = [sum(1 for d in days_seen if date.fromisoformat(d).weekday() == w) or 1 for w in range(7)]
+    grid = [[(sum(c) / per_wd[w] if counter else (sum(c) / len(c) if c else None))
+             for c in cells[w]] for w in range(7)]
+    hours = [sum((grid[w][h] or 0) for w in range(7)) / 7 if counter else
+             (lambda xs: sum(xs) / len(xs) if xs else None)([grid[w][h] for w in range(7) if grid[w][h] is not None])
+             for h in range(24)]
+    return {"found": True, "field": name, "days": len(days_seen), "since": since,
+            "grid": [[round(v, 1) if v is not None else None for v in row] for row in grid],
+            "hours": [round(v, 1) if v is not None else None for v in hours], "counter": counter}
+
+
+def _nights(conn, start: str, end: str) -> list[dict]:
+    """Sleep nights between two dates (a night belongs to the morning it ends)."""
+    if not _has_table(conn, "sleep_intervals"):
+        return []
+    nights: dict[str, dict] = {}
+    for night, st, en, stage, off in conn.execute(
+            "SELECT night, start_epoch, end_epoch, stage, tz_offset FROM sleep_intervals"
+            " WHERE night BETWEEN ? AND ? ORDER BY start_epoch", (start, end)):
+        n = nights.setdefault(night, {"night": night, "segments": [], "offset": off or 0})
+        # minutes relative to 18:00 local the evening before the night's date
+        anchor = datetime.fromisoformat(night).replace(tzinfo=timezone.utc).timestamp() - 6 * 3600
+        n["segments"].append({"stage": stage, "from": round((st + (off or 0) - anchor) / 60, 1),
+                              "to": round((en + (off or 0) - anchor) / 60, 1)})
+    out = []
+    for n in nights.values():
+        segs = n["segments"]
+        asleep = [x for x in segs if x["stage"].startswith("Asleep")]
+        bed, wake = min(x["from"] for x in segs), max(x["to"] for x in segs)
+        mins_asleep = _covered(asleep) if asleep else None
+        out.append({"night": n["night"], "bed": bed, "wake": wake, "in_bed_min": round(_covered(segs)),
+                    "asleep_min": round(mins_asleep) if mins_asleep is not None else None,
+                    "stages": sorted({x["stage"] for x in segs}),
+                    "segments": segs, "source": "stages" if any(x["stage"] != "InBed" for x in segs) else "in bed"})
+    return sorted(out, key=lambda x: x["night"])
+
+
+def _covered(segs: list[dict]) -> float:
+    """Minutes covered by possibly overlapping segments."""
+    total, end = 0.0, None
+    for x in sorted(segs, key=lambda x: x["from"]):
+        a, b = x["from"], x["to"]
+        if end is not None and a < end:
+            a = end
+        if b > a:
+            total += b - a
+            end = b if end is None else max(end, b)
+    return total
+
+
+def sleep_regularity(nights: list[dict]) -> dict | None:
+    """Sleep Regularity Index (Phillips et al. 2017): the chance of being in the
+    same state (asleep or awake) at two moments 24 h apart, scaled -100..100.
+    Uses minute-by-minute state from each night's intervals; only pairs of
+    consecutive nights that both have data count."""
+    by_night = {n["night"]: n for n in nights}
+    agree = total = 0
+    pairs = 0
+    for n in nights:
+        nxt = by_night.get(_shift(n["night"], 1))
+        if not nxt:
+            continue
+        pairs += 1
+        a = [False] * 1440   # 18:00 -> 18:00, minute by minute
+        b = [False] * 1440
+        for arr, night in ((a, n), (b, nxt)):
+            for sgm in night["segments"]:
+                for m in range(max(0, int(sgm["from"])), min(1440, int(sgm["to"]))):
+                    arr[m] = True
+        for m in range(1440):
+            agree += a[m] == b[m]
+            total += 1
+    if pairs < 5:
+        return None
+    return {"sri": round(-100 + 200 * agree / total, 1), "pairs": pairs}
+
+
+GARMIN_STAGES = {"deep": "deepSleepSeconds", "light": "lightSleepSeconds", "rem": "remSleepSeconds", "awake": "awakeSleepSeconds"}
+APPLE_STAGES = {"deep": "AsleepDeep", "light": "AsleepCore", "rem": "AsleepREM", "awake": "Awake"}
+
+
+def stage_nights(conn) -> list[dict]:
+    """Minutes in each sleep stage per night. Garmin only sends per-night
+    totals; Apple Watch sends the timeline, so those nights also carry the
+    segments for a hypnogram. Where both exist, Garmin's totals win (it's
+    the current device) and Apple's timeline is dropped to avoid mixing."""
+    out: dict[str, dict] = {}
+    if _has_table(conn, "sleep_intervals"):
+        for n in _nights(conn, "0000-01-01", "9999-12-31"):
+            segs = [x for x in n["segments"] if x["stage"] in APPLE_STAGES.values()]
+            if not any(x["stage"] != "Awake" for x in segs):
+                continue
+            mins = {k: round(_covered([x for x in segs if x["stage"] == v])) for k, v in APPLE_STAGES.items()}
+            out[n["night"]] = {"night": n["night"], "source": "Apple Watch", **mins,
+                               "segments": sorted(segs, key=lambda x: x["from"])}
+    rows: dict[str, dict] = defaultdict(dict)
+    for metric, d, field, v in conn.execute(
+            "SELECT metric, date_key, field, value_num FROM daily_metrics WHERE metric IN ('sleep', 'sleep_summaries')"
+            " AND length(date_key) = 10 AND value_num IS NOT NULL AND (field IN (?, ?, ?, ?)"
+            " OR field LIKE 'sleepScores.%Percentage.optimal%') ORDER BY metric DESC",
+            (*GARMIN_STAGES.values(),)):
+        rows[d].setdefault(field, v)
+    for d, f in rows.items():
+        mins = {k: round(f.get(v, 0) / 60) for k, v in GARMIN_STAGES.items()}
+        if mins["deep"] + mins["light"] + mins["rem"] <= 0:
+            continue
+        target = {k: [f.get(f"sleepScores.{k}Percentage.optimalStart"), f.get(f"sleepScores.{k}Percentage.optimalEnd")]
+                  for k in ("deep", "light", "rem")}
+        out[d] = {"night": d, "source": "Garmin", **mins, "segments": None,
+                  "target": {k: v for k, v in target.items() if None not in v} or None}
+    return [out[k] for k in sorted(out)]
+
+
+def sleep_detail(conn, days: int | None) -> dict:
+    end = date.today().isoformat()
+    start = (date.today() - timedelta(days=days or 90)).isoformat() if days else "0000-01-01"
+    nights = _nights(conn, start, end)
+    if not nights:
+        return {"found": False}
+    def stats(xs):
+        xs = [x for x in xs if x is not None]
+        if len(xs) < 2:
+            return None
+        m = sum(xs) / len(xs)
+        return {"mean": round(m, 1), "sd": round((sum((x - m) ** 2 for x in xs) / (len(xs) - 1)) ** 0.5, 1)}
+    # Regularity month by month, so its trend is visible.
+    months: dict[str, list] = defaultdict(list)
+    for n in nights:
+        months[n["night"][:7]].append(n)
+    sri_months = [{"month": k, **r} for k, v in sorted(months.items()) if (r := sleep_regularity(v))]
+    return {"found": True, "nights": nights[-120:], "count": len(nights),
+            "first": nights[0]["night"], "last": nights[-1]["night"],
+            "bed": stats([n["bed"] for n in nights[-60:]]), "wake": stats([n["wake"] for n in nights[-60:]]),
+            "midpoint": stats([(n["bed"] + n["wake"]) / 2 for n in nights[-60:]]),
+            "in_bed": stats([n["in_bed_min"] for n in nights[-60:]]),
+            "regularity": sleep_regularity(nights[-60:]), "regularity_months": sri_months,
+            "has_stages": any(n["source"] == "stages" for n in nights),
+            "stage_nights": stage_nights(conn)[-60:]}
+
+
+# Week recap: fixed rules over your own numbers. "Usual" is the median of the
+# previous 8 weeks that have enough data, so one odd week doesn't move it.
+WEEK_METRICS = [  # key, how a week is summarised
+    ("steps", "per_day"), ("distance", "per_day"), ("active_energy", "per_day"), ("exercise_minutes", "per_day"),
+    ("sleep_seconds", "mean"), ("hrv", "mean"), ("resting_hr", "mean"), ("walking_hr", "mean"), ("weight", "mean"),
+]
+
+
+def _week_of(d: date) -> date:
+    return d - timedelta(days=d.weekday())
+
+
+def _week_value(vals: list[float], how: str) -> float | None:
+    need = 3 if how == "per_day" else 2
+    if len(vals) < need:
+        return None
+    return sum(vals) / len(vals)
+
+
+def week_detail(conn, start: str | None) -> dict:
+    today = date.today()
+    try:
+        monday = _week_of(date.fromisoformat(start)) if start else _week_of(today) - timedelta(days=7)
+        _shift(monday.isoformat(), -366), _shift(monday.isoformat(), 366)   # room for the weeks around it
+    except (ValueError, OverflowError):
+        return {"error": "bad date"}
+    sunday = monday + timedelta(days=6)
+    days = [(monday + timedelta(days=i)).isoformat() for i in range(7)]
+    metrics, sentences = [], []
+    for key, how in WEEK_METRICS:
+        spec = SERIES[key]
+        rows = _combined(conn, spec)
+        here = Counter(src for d, _, src, _ in rows if d in days)
+        if here:                       # the usual week comes from the same device as this one
+            main = here.most_common(1)[0][0]
+            rows = [r for r in rows if r[2] == main]
+        by_day = {d: v for d, v, *_ in rows}
+        this = [by_day[d] for d in days if d in by_day]
+        enough = _week_value(this, how)            # only compared when there's enough
+        value = sum(this) / len(this) if this else None
+        prior = []
+        for i in range(1, 9):
+            wk = [(monday - timedelta(days=7 * i - j)).isoformat() for j in range(7)]
+            v = _week_value([by_day[d] for d in wk if d in by_day], how)
+            if v is not None:
+                prior.append(v)
+        usual = statistics.median(prior) if len(prior) >= 3 else None
+        pct = round((enough - usual) / usual * 100, 1) if enough is not None and usual else None
+        better = None if pct is None or abs(pct) < 5 or key == "weight" else ((pct > 0) != bool(spec.get("lower_better")))
+        if not this:
+            continue
+        metrics.append({"key": key, "label": spec["label"], "unit": spec.get("unit", ""), "how": how,
+                        "value": round(value, 2) if value is not None else None, "days": len(this),
+                        "total": round(sum(this), 1) if how == "per_day" else None,
+                        "usual": round(usual, 2) if usual is not None else None, "usual_weeks": len(prior),
+                        "pct": pct, "favourable": better, "daily": [by_day.get(d) for d in days]})
+    # Workouts in the week (duplicates already merged; the device name is left out).
+    workouts = []
+    for r in conn.execute(f"SELECT {WORKOUT_COLS} FROM activities WHERE duplicate_of IS NULL"
+                          " AND substr(start_time_local, 1, 10) BETWEEN ? AND ? ORDER BY start_time_local",
+                          (days[0], days[-1])):
+        w = _workout_row(r)
+        workouts.append({k: w.get(k) for k in ("id", "name", "type", "start", "distance_m", "duration_s", "avg_hr", "calories")})
+    by_type: dict[str, dict] = {}
+    for w in workouts:
+        t = by_type.setdefault(w["type"] or "other", {"type": w["type"] or "other", "count": 0, "duration_s": 0.0, "distance_m": 0.0})
+        t["count"] += 1
+        t["duration_s"] += w["duration_s"] or 0
+        t["distance_m"] += w["distance_m"] or 0
+    # Training load across the week.
+    load = None
+    tl = training_load(conn, max(60, (today - monday).days + 60))
+    if tl.get("found"):
+        pts = {p["date"]: p for p in tl["series"]}
+        inside = [pts[d] for d in days if d in pts]
+        before = pts.get((monday - timedelta(days=1)).isoformat())
+        if inside:
+            load = {"effort": round(sum(p["load"] for p in inside)), "daily": [pts[d]["load"] if d in pts else None for d in days],
+                    "fitness": inside[-1]["fitness"], "fatigue": inside[-1]["fatigue"], "form": inside[-1]["form"],
+                    "fitness_change": round(inside[-1]["fitness"] - before["fitness"], 1) if before else None}
+    # Resting-HR days well above your baseline, and the week's sleep timing.
+    rhr_rows = _combined(conn, SERIES["resting_hr"])
+    flags = metric_insights("resting_hr", rhr_rows, [{"date": d} for d in days]).get("flags", [])
+    nights = _nights(conn, days[0], days[-1])
+    sleep = None
+    if nights:
+        sleep = {"nights": len(nights), "bed": round(sum(n["bed"] for n in nights) / len(nights)),
+                 "wake": round(sum(n["wake"] for n in nights) / len(nights)),
+                 "bed_spread": round(max(n["bed"] for n in nights) - min(n["bed"] for n in nights))}
+    # Sentences: the biggest moves first, then the standout days.
+    words = {"steps": ("Steps", " a day", lambda v: f"{v:,.0f}"), "distance": ("Distance", " km a day", lambda v: f"{v / 1000:.1f}"),
+             "active_energy": ("Active energy", " kcal a day", lambda v: f"{v:,.0f}"),
+             "exercise_minutes": ("Active minutes", " a day", lambda v: f"{v:.0f}"),
+             "sleep_seconds": ("Sleep", " a night", lambda v: f"{int(v // 3600)}h {int(v % 3600 // 60):02d}m"),
+             "hrv": ("HRV", " ms", lambda v: f"{v:.0f}"), "resting_hr": ("Resting heart rate", " bpm", lambda v: f"{v:.0f}"),
+             "walking_hr": ("Walking heart rate", " bpm", lambda v: f"{v:.0f}")}
+    for m in sorted([m for m in metrics if m["pct"] is not None and abs(m["pct"]) >= 10 and m["key"] in words],
+                    key=lambda m: -abs(m["pct"]))[:4]:
+        name, unit, f = words[m["key"]]
+        side = "above" if m["pct"] > 0 else "below"
+        sentences.append({"text": f"{name} averaged {f(m['value'])}{unit}, {abs(m['pct']):.0f} % {side} your usual {f(m['usual'])}.",
+                          "favourable": m["favourable"], "metric": m["key"]})
+    pct = {m["key"]: m["pct"] for m in metrics if m["pct"] is not None}
+    if pct.get("hrv", 0) <= -10 and pct.get("resting_hr", 0) >= 5:
+        sentences.append({"text": "Lower HRV together with a higher resting heart rate often goes with short or poor sleep, illness, "
+                                  "alcohol, heat or a hard block of training. A pattern to notice, not a diagnosis.", "favourable": False})
+    steps = next((m for m in metrics if m["key"] == "steps"), None)
+    if steps and any(v for v in steps["daily"] if v):
+        i = max(range(7), key=lambda i: steps["daily"][i] or 0)
+        sentences.append({"text": f"Busiest day: {(monday + timedelta(days=i)).strftime('%A')}, {steps['daily'][i]:,.0f} steps.",
+                          "favourable": None, "day": days[i]})
+    if workouts:
+        longest = max(workouts, key=lambda w: w["duration_s"] or 0)
+        sentences.append({"text": f"{len(workouts)} workout{'s' if len(workouts) != 1 else ''}, {sum(w['duration_s'] or 0 for w in workouts) / 3600:.1f} h in all; "
+                                  f"the longest was {pretty_type(longest['type'])} on {date.fromisoformat(longest['start'][:10]).strftime('%A')}.",
+                          "favourable": None, "workout": longest["id"]})
+    for fl in flags:
+        sentences.append({"text": f"Resting heart rate on {date.fromisoformat(fl['date']).strftime('%A')} was {fl['above']:.0f} bpm above your recent normal.",
+                          "favourable": False, "day": fl["date"]})
+    has_prev = conn.execute("SELECT 1 FROM daily_metrics WHERE date_key < ? AND length(date_key) = 10 LIMIT 1", (days[0],)).fetchone()
+    return {"start": days[0], "end": days[-1], "days": days, "partial": sunday >= today,
+            "prev": (monday - timedelta(days=7)).isoformat() if has_prev else None,
+            "next": (monday + timedelta(days=7)).isoformat() if monday + timedelta(days=7) <= today else None,
+            "metrics": metrics, "sentences": sentences, "workouts": workouts, "by_type": list(by_type.values()),
+            "load": load, "flags": flags, "sleep": sleep}
+
+
+def pretty_type(t: str | None) -> str:
+    return (t or "workout").replace("_", " ").lower()
+
+
+def build_summary() -> dict:
+    if not DB_PATH.exists():
+        return {"exists": False}
+    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+    try:
+        def scalar(sql, args=()):
+            row = conn.execute(sql, args).fetchone()
+            return row[0] if row else None
+
+        recent = [_with_thumb(conn, _workout_row(r)) for r in conn.execute(
+            f"SELECT {WORKOUT_COLS} FROM activities WHERE duplicate_of IS NULL"
+            f" ORDER BY COALESCE(start_time_local, '') DESC LIMIT 8")]
+        return {
+            "exists": True,
+            "last_sync": scalar("SELECT MAX(fetched_at) FROM raw_json"),
+            "counts": {
+                "fields": scalar("SELECT COUNT(DISTINCT field) FROM daily_metrics") or 0,
+                "values": scalar("SELECT COUNT(*) FROM daily_metrics") or 0,
+                "activities": scalar("SELECT COUNT(*) FROM activities"
+                                     " WHERE duplicate_of IS NULL") or 0,
+                "duplicates": scalar("SELECT COUNT(*) FROM activities"
+                                     " WHERE duplicate_of IS NOT NULL") or 0,
+                "routes": scalar("SELECT COUNT(*) FROM routes WHERE n_points > 0")
+                          if _has_table(conn, "routes") else 0,
+                "days": scalar("SELECT COUNT(DISTINCT date_key) FROM daily_metrics"
+                               " WHERE length(date_key) = 10") or 0,
+            },
+            "date_range": {
+                "first": scalar("SELECT MIN(date_key) FROM daily_metrics WHERE length(date_key)=10"),
+                "last": scalar("SELECT MAX(date_key) FROM daily_metrics WHERE length(date_key)=10"),
+            },
+            "series": {name: pick_series(conn, spec) for name, spec in SERIES.items()},
+            "rings": build_rings(conn),
+            "highlights": highlights(conn),
+            "training": build_training(conn),
+            "recent": recent,
+            "sources": [
+                {"source": row[0], "days": row[1], "first": row[2], "last": row[3]}
+                for row in conn.execute(
+                    "SELECT CASE WHEN metric='apple_health' THEN 'apple_health'"
+                    " ELSE 'garmin' END AS src, COUNT(DISTINCT date_key), MIN(date_key),"
+                    " MAX(date_key) FROM daily_metrics WHERE length(date_key) = 10"
+                    " GROUP BY src ORDER BY 2 DESC")],
+            "problems": [
+                {"metric": row[0], "status": row[1], "n": row[2]}
+                for row in conn.execute(
+                    "SELECT metric, status, COUNT(*) FROM fetch_log"
+                    " WHERE status NOT IN ('ok', 'empty')"
+                    " AND run_at = (SELECT MAX(run_at) FROM fetch_log)"
+                    " GROUP BY metric, status ORDER BY 3 DESC LIMIT 12")],
+        }
+    finally:
+        conn.close()
+
+
+# --------------------------------------------------------------------------
+# http
+# --------------------------------------------------------------------------
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "GarminSync/1.0"
+
+    def log_message(self, fmt, *args):  # quieter console
+        if "/api/state" not in str(args):
+            sys.stderr.write("  %s\n" % (fmt % args))
+
+    # -- helpers ----------------------------------------------------------
+    def _send(self, code: int, body: bytes, content_type: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, code: int, payload: dict) -> None:
+        self._send(code, json.dumps(payload).encode(), "application/json")
+
+    def _authorized(self) -> bool:
+        # As bytes: comparing text fails on anything that isn't plain ASCII.
+        return secrets.compare_digest(
+            self.headers.get("X-Sync-Token", "").encode(), TOKEN.encode()
+        )
+
+    def _receive_export(self) -> None:
+        """Stream an Apple Health export (zip or xml) into the data folder.
+        Only the latest uploaded copy is kept; files you placed yourself stay."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            self._json(411, {"ok": False, "message": "Empty upload."})
+            return
+        if length > MAX_UPLOAD:
+            self.close_connection = True
+            self._json(413, {"ok": False, "message": f"That file is over {MAX_UPLOAD // 10**9} GB."})
+            return
+        if JOB.running:
+            self.close_connection = True
+            self._json(409, {"ok": False, "message": "Wait for the current sync or import to finish."})
+            return
+        folder = DB_PATH.parent
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        tmp = folder / f".upload-{stamp}.part"
+        got, ext = 0, None
+        try:
+            with open(tmp, "wb") as out:
+                while got < length:
+                    chunk = self.rfile.read(min(1 << 20, length - got))
+                    if not chunk:
+                        break
+                    if ext is None:
+                        head = chunk[:64].lstrip()
+                        ext = ".zip" if chunk[:4] == b"PK\x03\x04" else ".xml" if head.startswith((b"<?xml", b"<HealthData")) else ""
+                        if not ext:
+                            break
+                    out.write(chunk)
+                    got += len(chunk)
+            if not ext:
+                self.close_connection = True
+                tmp.unlink(missing_ok=True)
+                self._json(400, {"ok": False, "message": "That isn't an Apple Health export (expected export.zip or export.xml)."})
+                return
+            if got != length:
+                tmp.unlink(missing_ok=True)
+                self._json(400, {"ok": False, "message": "The upload was cut short; try again."})
+                return
+            final = folder / f"export-upload-{stamp}{ext}"
+            tmp.replace(final)
+            for old in folder.glob("export-upload-*"):
+                if old != final:
+                    old.unlink(missing_ok=True)
+        except OSError as e:
+            tmp.unlink(missing_ok=True)
+            self._json(500, {"ok": False, "message": f"Couldn't save the file: {e}"})
+            return
+        self._json(200, {"ok": True, "name": final.name, "mb": round(got / 1e6, 1)})
+
+    def _read_json(self) -> dict:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(length)) if length > 0 else {}
+        except ValueError:
+            return {}
+        return body if isinstance(body, dict) else {}
+
+    # -- routes -----------------------------------------------------------
+    def _host_ok(self) -> bool:
+        if host_allowed(self.headers.get("Host")):
+            return True
+        self._send(403, b"This address isn't allowed. Add it to ALLOWED_ORIGINS (see README).", "text/plain; charset=utf-8")
+        return False
+
+    def _reply_whatever_happens(self, handle) -> None:
+        """An unexpected error still gets an answer, not a dropped connection."""
+        try:
+            handle()
+        except ConnectionError:
+            pass                                  # the browser went away
+        except Exception:  # noqa: BLE001 - details go to the server's log, not the page
+            traceback.print_exc()
+            try:
+                self._json(500, {"error": "Something went wrong. The details are in the app's log."})
+            except OSError:
+                pass
+
+    def do_GET(self):  # noqa: N802
+        self._reply_whatever_happens(self._get)
+
+    def do_POST(self):  # noqa: N802
+        self._reply_whatever_happens(self._post)
+
+    def _get(self) -> None:
+        if not self._host_ok():
+            return
+        route = urlparse(self.path)
+        path = route.path
+
+        if path in ("/", "/index.html"):
+            page = WEB_DIR / "index.html"
+            if not page.exists():
+                self._send(500, b"web/index.html is missing", "text/plain")
+                return
+            html = page.read_text().replace("{{SYNC_TOKEN}}", TOKEN)
+            self._send(200, html.encode(), "text/html; charset=utf-8")
+            return
+
+        if path.startswith("/static/"):
+            name = path[len("/static/"):]
+            target = (WEB_DIR / name).resolve()
+            # Refuse anything that escapes web/ or isn't a known asset type.
+            if WEB_DIR.resolve() not in target.parents or not target.is_file():
+                self._send(404, b"not found", "text/plain")
+                return
+            types = {".js": "text/javascript; charset=utf-8",
+                     ".css": "text/css; charset=utf-8",
+                     ".svg": "image/svg+xml", ".json": "application/json",
+                     ".png": "image/png", ".webmanifest": "application/manifest+json"}
+            ctype = types.get(target.suffix)
+            if not ctype:
+                self._send(404, b"not found", "text/plain")
+                return
+            self._send(200, target.read_bytes(), ctype)
+            return
+
+        if path in ("/api/metric", "/api/activities", "/api/workouts", "/api/workout",
+                    "/api/catalog", "/api/day", "/api/rhythm", "/api/sleep", "/api/load",
+                    "/api/efficiency", "/api/correlate", "/api/group", "/api/week"):
+            q = parse_qs(route.query)
+            arg = lambda k, d="": (q.get(k) or [d])[0]
+            try:
+                days = max(0, min(int(arg("days", "0")), MAX_DAYS)) or None   # 0: everything
+            except ValueError:
+                days = None
+            if not DB_PATH.exists():
+                self._json(200, {"error": "no database yet"})
+                return
+            conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+            try:
+                if path == "/api/metric":
+                    payload = metric_detail(conn, arg("name") or None, days,
+                                            field=arg("field") or None)
+                elif path == "/api/workout":
+                    try:
+                        payload = workout_detail(conn, int(arg("id")))
+                    except ValueError:
+                        payload = {"error": "id must be an integer"}
+                    except OverflowError:         # longer than any id SQLite can hold
+                        payload = {"error": "no such workout"}
+                elif path == "/api/catalog":
+                    payload = catalog(conn)
+                elif path == "/api/day":
+                    d = arg("date") or date.today().isoformat()
+                    payload = day_detail(conn, d) if _is_day(d) else {"error": "bad date"}
+                elif path == "/api/rhythm":
+                    payload = rhythm(conn, arg("name"), days)
+                elif path == "/api/sleep":
+                    payload = sleep_detail(conn, days)
+                elif path == "/api/load":
+                    payload = training_load(conn, days or 180)
+                elif path == "/api/week":
+                    payload = week_detail(conn, arg("start") or None)
+                elif path == "/api/group":
+                    payload = group_detail(conn, arg("name")) if arg("name") else group_summary(conn)
+                elif path == "/api/efficiency":
+                    payload = {"runs": efficiency_trend(conn)}
+                elif path == "/api/correlate":
+                    try:
+                        lag = max(-3, min(3, int(arg("lag", "0"))))
+                    except ValueError:
+                        lag = 0
+                    payload = correlate(conn, arg("a"), arg("b"), lag)
+                else:
+                    payload = activity_detail(conn, arg("type", "all"), days,
+                                              arg("dupes", "0") == "1",
+                                              arg("from") or None, arg("to") or None)
+            finally:
+                conn.close()
+            self._json(200, payload)
+            return
+
+        if path == "/api/state":
+            try:
+                since = int((parse_qs(route.query).get("since") or ["0"])[0])
+            except ValueError:
+                since = 0
+            self._json(200, {
+                "key_present": KEY_FILE.is_file() and KEY_FILE.stat().st_size > 0
+                               or bool(os.environ.get("GARMIN_PERSONAL_API_KEY")),
+                "key_file": str(KEY_FILE),
+                "rate": rate_status(),
+                "in_container": Path("/.dockerenv").exists(),
+                "db_path": str(DB_PATH),
+                "today": date.today().isoformat(),
+                "sync": JOB.snapshot(since),
+                "imports": find_exports(),
+                "backups": backup_state(),
+                "next_window": (lambda w: {"start": w[0].isoformat(), "end": w[1].isoformat(), "why": w[2]})(sync_window()),
+                "auto_sync": auto_sync_state(),
+                "summary": build_summary(),
+            })
+            return
+
+        self._send(404, b"not found", "text/plain")
+
+    def do_HEAD(self):  # noqa: N802
+        self.do_GET()
+
+    def _post(self) -> None:
+        path = urlparse(self.path).path
+
+        # Reject cross-origin posts outright, then require the startup token.
+        if not self._host_ok():
+            return
+        if not origin_allowed(self.headers.get("Origin")):
+            self._json(403, {"error": "cross-origin request refused"})
+            return
+        if not self._authorized():
+            self._json(403, {"error": "bad or missing sync token"})
+            return
+
+        if path == "/api/sync":
+            body = self._read_json()
+
+            wait = round(_last_sync["started"] + SYNC_COOLDOWN - time.time())
+            if wait > 0 and not JOB.running:
+                self.send_response(429)
+                self.send_header("Retry-After", str(wait))
+                payload = json.dumps({"ok": False, "retry_after": wait,
+                                      "message": f"Synced moments ago — try again in {wait}s."}).encode()
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+
+            ok, message, args, note = start_sync(body)
+            self._json(200 if ok else 409, {"ok": ok, "message": message,
+                                            "args": args, "window": note})
+            return
+
+        if path == "/api/import":
+            body = self._read_json()
+            wanted = str(body.get("file", ""))
+            match = next((f for f in find_exports() if f["name"] == wanted), None)
+            if not match:
+                self._json(400, {"ok": False,
+                                 "message": "No such export file in the data directory."})
+                return
+            args = ["import_apple_health.py", match["path"], "--db", str(DB_PATH)]
+            saved = None if JOB.running else auto_backup("import")
+            ok, message = JOB.start(args)
+            if ok and saved:
+                message = f"{saved} {message}"
+            self._json(200 if ok else 409, {"ok": ok, "message": message})
+            return
+
+        if path == "/api/settings":
+            body = self._read_json()
+            try:
+                autosync.save(DB_PATH, {k: body[k] for k in ("auto_sync", "auto_sync_time", "timezone") if k in body})
+            except (ValueError, TypeError) as e:
+                self._json(400, {"ok": False, "message": str(e)})
+                return
+            self._json(200, {"ok": True, "auto_sync": auto_sync_state()})
+            return
+
+        if path == "/api/upload":
+            self._receive_export()
+            return
+
+        if path == "/api/backup":
+            if JOB.running:
+                self._json(409, {"ok": False, "message": "Wait for the current sync or import to finish."})
+                return
+            try:
+                made = backup_mod.make_backup(DB_PATH, reason="manual")
+            except Exception as e:  # noqa: BLE001
+                self._json(500, {"ok": False, "message": f"Backup failed: {e}"})
+                return
+            self._json(200, {"ok": bool(made), "message": f"Backed up ({made.stat().st_size / 1e6:.1f} MB)" if made else "No database to back up yet.",
+                             "backups": backup_state()})
+            return
+
+        if path == "/api/cancel":
+            self._json(200, {"ok": JOB.cancel()})
+            return
+
+        self._json(404, {"error": "not found"})
+
+
+def main() -> int:
+    port = int(os.environ.get("PORT", "8765"))
+    host = os.environ.get("HOST", "127.0.0.1")
+    in_container = Path("/.dockerenv").exists()
+    if not WEB_DIR.exists():
+        sys.exit("web/ directory is missing next to server.py")
+
+    server = ThreadingHTTPServer((host, port), Handler)
+    url = f"http://127.0.0.1:{port}/"
+    has_key = has_garmin_key()
+
+    print(f"\n  Athlete dashboard   {url}")
+    print(f"  database            {DB_PATH}")
+    print(f"  api key             {'found' if has_key else 'NOT FOUND'}")
+    if host in ("127.0.0.1", "localhost", "::1"):
+        print("\n  Bound to loopback only. Ctrl-C to stop.\n")
+    elif in_container:
+        print(f"\n  Listening on {host}:{port} inside the container.")
+        print("  Reachable only via the published port. Ctrl-C to stop.\n")
+    else:
+        print(f"\n  WARNING: bound to {host} — reachable from your network.")
+        print("  Unset HOST to go back to loopback only. Ctrl-C to stop.\n")
+
+    if os.environ.get("AUTO_SYNC", "1") != "0":
+        threading.Thread(target=auto_sync_loop, daemon=True, name="auto-sync").start()
+
+    if os.environ.get("NO_BROWSER") != "1" and not in_container:
+        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n  stopped")
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

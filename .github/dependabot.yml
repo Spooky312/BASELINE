@@ -1,0 +1,19 @@
+# Monthly, grouped update suggestions so dependencies don't quietly rot.
+# Each one opens a pull request that CI checks before you merge it.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule: { interval: monthly }
+    groups: { app: { patterns: ["*"] } }
+  - package-ecosystem: pip
+    directory: "/tests"
+    schedule: { interval: monthly }
+    groups: { test-tools: { patterns: ["*"] } }
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule: { interval: monthly }
+    groups: { actions: { patterns: ["*"] } }
+  - package-ecosystem: docker
+    directory: "/"
+    schedule: { interval: monthly }

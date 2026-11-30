@@ -1,0 +1,28 @@
+services:
+  dashboard:
+    build: .
+    image: garmin-athlete-dashboard
+    container_name: garmin-dashboard
+    # Comes back after a reboot or Docker restart, so the daily sync keeps running.
+    # `./start.sh --stop` still stops it for good.
+    restart: unless-stopped
+    ports:
+      # Published to the host's loopback only — not reachable from your network.
+      - "127.0.0.1:8765:8765"
+    volumes:
+      # Your database, CSVs and cached token live here, on the host.
+      - ./data:/data
+      # Off-machine backup copies: set BACKUP_MIRROR in .env to an absolute
+      # host folder (iCloud Drive, external disk). Unset, nothing is mirrored.
+      - "${BACKUP_MIRROR:-./data/.no-mirror}:/mirror"
+    environment:
+      # Pass-through form: the variable is set in the container ONLY when it has
+      # a value in .env or your shell. The mapping form would define it as an
+      # empty string, and an empty value is an error for the SDK rather than a
+      # fallback to the key file.
+      - GARMIN_PERSONAL_API_KEY
+      - BACKUP_MIRROR
+      # Phone access over Tailscale (see README): e.g. https://mac.your-tailnet.ts.net
+      - ALLOWED_ORIGINS
+      - ALLOWED_HOSTS
+    stop_grace_period: 5s

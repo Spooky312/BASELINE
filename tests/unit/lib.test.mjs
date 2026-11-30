@@ -1,0 +1,132 @@
+// web/lib.js: which map tiles are used, distances along a route, and how numbers are shown.
+// Runs the real file with small stand-ins for the browser, React and Leaflet.
+//   node --test tests/unit/
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import vm from "node:vm";
+
+const source = readFileSync(new URL("../../web/lib.js", import.meta.url), "utf8");
+
+function load({ hostname = "localhost", dark = false } = {}) {
+  const maps = [], layers = [];
+  const React = {
+    createElement: () => null,
+    useState: v => [v, () => {}],
+    useRef: v => ({ current: v }),
+    useMemo: f => f(),
+    useCallback: f => f,
+    useEffect: f => { f(); },
+  };
+  const shape = () => new Proxy({}, { get: (_, k) => (k === "then" ? undefined : () => shape()) });
+  const L = {
+    map: () => {
+      const map = { removed: [], fitBounds() {}, flyToBounds() {}, removeLayer(l) { this.removed.push(l.url); }, remove() {} };
+      maps.push(map);
+      return map;
+    },
+    tileLayer: (url, options) => {
+      const layer = { url, options, events: {}, addTo() { layers.push(this); return this; },
+                      bringToBack() { return this; }, on(name, f) { this.events[name] = f; return this; } };
+      return layer;
+    },
+    polyline: shape, circleMarker: shape, marker: shape, divIcon: shape, layerGroup: shape,
+  };
+  const window = { L };
+  // RouteMap's first ref is the element Leaflet draws in; React would fill it in.
+  let mapElement = null;
+  React.useRef = v => {
+    const current = mapElement ?? v;
+    mapElement = null;
+    return { current };
+  };
+  const context = vm.createContext({
+    window, React, ReactDOM: {}, htm: { bind: () => () => null }, location: { hostname }, document: { documentElement: { dataset: {} } },
+    matchMedia: q => ({ matches: dark && q.includes("dark") }), ResizeObserver: class { observe() {} disconnect() {} },
+  });
+  vm.runInContext(source, context);
+  const drawMap = () => {
+    mapElement = {};
+    const route = { track: [[51.5, -0.1, 3], [51.6, -0.1, 3]], bounds: [[51.5, -0.1], [51.6, -0.1]], distance_m: 11000 };
+    window.H.RouteMap({ route });
+    return { layers, maps };
+  };
+  return { H: window.H, drawMap };
+}
+
+const host = layer => new URL(layer.url.replace(/[{}]/g, "")).hostname;
+
+test("only localhost pages ask Stadia for tiles", () => {
+  for (const hostname of ["localhost", "127.0.0.1"]) {
+    const { layers } = load({ hostname }).drawMap();
+    assert.deepEqual(layers.map(host), ["tiles.stadiamaps.com"], hostname);
+    assert.match(layers[0].options.attribution, /Stadia Maps/);
+  }
+});
+
+test("every other address goes straight to OpenStreetMap", () => {
+  const others = ["mac.test-tailnet.ts.net", "100.64.0.1", "192.168.1.5", "mac.local", "[::1]", "localhost.evil.example", "127.0.0.10", ""];
+  for (const hostname of others) {
+    for (const dark of [false, true]) {
+      const { layers } = load({ hostname, dark }).drawMap();
+      assert.deepEqual(layers.map(host), ["tile.openstreetmap.org"], hostname);
+      assert.match(layers[0].options.attribution, /OpenStreetMap/);
+      assert.doesNotMatch(layers[0].options.attribution, /Stadia/);
+      assert.equal(layers[0].options.maxZoom, 19);
+    }
+  }
+});
+
+test("Stadia's style follows light and dark mode", () => {
+  assert.match(load().drawMap().layers[0].url, /alidade_smooth\//);
+  assert.match(load({ dark: true }).drawMap().layers[0].url, /alidade_smooth_dark\//);
+});
+
+test("the third failed tile switches to OpenStreetMap, once", () => {
+  const { layers, maps } = load().drawMap();
+  const failed = layers[0].events.tileerror;
+  failed(); failed();
+  assert.equal(layers.length, 1);
+  for (let i = 0; i < 20; i++) failed();
+  assert.deepEqual(layers.map(host), ["tiles.stadiamaps.com", "tile.openstreetmap.org"]);
+  assert.deepEqual(maps[0].removed, [layers[0].url]);
+});
+
+test("distances", () => {
+  const { haversine } = load().H;
+  assert.ok(Math.abs(haversine([0, 0], [1, 0]) - 111195) < 1);
+  assert.ok(Math.abs(haversine([0, 179.5], [0, -179.5]) - 111195) < 1);
+  assert.equal(haversine([51, 0], [51, 0]), 0);
+});
+
+test("numbers and times", () => {
+  const { nf, dur, clock, fmtVal, unitOf, pretty, timeOf } = load().H;
+  for (const missing of [null, undefined, NaN]) {
+    assert.equal(nf(missing), "—");
+    assert.equal(fmtVal("steps", missing), "—");
+  }
+  assert.equal(nf(1.005, 1), "1.0");
+  assert.deepEqual([0, 59.6, 3599, 3600, 5400].map(dur), ["0m 00s", "1m 00s", "59m 59s", "1h 00m", "1h 30m"]);
+  assert.equal(dur(null), "—");
+  assert.deepEqual([0, 299.6, 305, Infinity, null].map(clock), [`0'00"`, `5'00"`, `5'05"`, "—", "—"]);
+  assert.deepEqual([fmtVal("distance", 999), unitOf("distance", 999)], ["999", "m"]);
+  assert.deepEqual([fmtVal("distance", 1000), unitOf("distance", 1000)], ["1.00", "km"]);
+  assert.deepEqual([fmtVal("x", 9.456), fmtVal("x", 45.67), fmtVal("x", 145.67)], ["9.46", "45.7", "146"]);
+  assert.equal(fmtVal("sleep_seconds", 27000), "7h 30m");
+  assert.equal(pretty("trail_running"), "Trail Running");
+  assert.equal(pretty(null), "Other");
+  assert.equal(timeOf("2026-03-01 07:05:00"), "07:05");
+});
+
+// Hours and minutes used to be rounded separately.
+test("sleep never shows 60 minutes", () => {
+  const { fmtVal } = load().H;
+  assert.deepEqual([28780, 3599, 28769, 28800, 29].map(s => fmtVal("sleep_seconds", s)),
+                   ["8h 00m", "1h 00m", "7h 59m", "8h 00m", "0h 00m"]);
+  for (let s = 0; s < 90000; s += 7) assert.doesNotMatch(fmtVal("sleep_seconds", s), /60m/);
+});
+
+test("unknown sports and metrics still get a colour and an icon", () => {
+  const { typeColor, typeIcon, metaOf } = load().H;
+  for (const value of [typeColor("chess"), typeIcon("chess"), metaOf("chess").icon, metaOf("chess").color]) assert.ok(value);
+});

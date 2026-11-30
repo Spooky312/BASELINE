@@ -1,0 +1,165 @@
+"""The real server running real jobs: syncs, imports, the daily sync and restoring."""
+from __future__ import annotations
+
+import http.client
+import json
+import time
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from common import CommandTest, ServerTest
+from fake_garmin import KEY, FakeGarmin
+
+EXPORT = (b'<?xml version="1.0"?><HealthData><ExportDate value="2026-03-02 10:00:00 +0000"/>'
+          b'<Record type="HKQuantityTypeIdentifierStepCount" sourceName="w" unit="count" value="%d" '
+          b'startDate="2026-03-01 09:00:00 +0000" endDate="2026-03-01 10:00:00 +0000"/></HealthData>')
+
+
+class FirstRun(ServerTest):
+    def test_every_page_works_with_no_database(self):
+        self.serve()
+        code, state = self.call("/api/state")
+        self.assertEqual((code, state["summary"]["exists"], state["key_present"]), (200, False, False))
+        for path in ("metric?name=steps", "activities", "catalog", "day", "sleep", "load", "week", "group", "workout?id=1"):
+            self.assertEqual(self.call("/api/" + path), (200, {"error": "no database yet"}), path)
+        code, reply = self.call("/api/backup", {})
+        self.assertEqual((code, reply["ok"]), (200, False))
+        self.assertFalse(self.srv.db.exists(), "looking mustn't create a database")
+
+
+class Syncing(ServerTest):
+    def setUp(self):
+        self.garmin = FakeGarmin()
+        self.addCleanup(self.garmin.stop)
+
+    def test_sync_from_the_button(self):
+        self.serve(**self.garmin.env)
+        code, reply = self.call("/api/sync", {"days": "auto"})
+        self.assertEqual((code, reply["ok"]), (200, True), reply)
+        self.assertIn("first sync", reply["window"])
+        job = self.finished()
+        self.assertEqual((job["exit_code"], job["trigger"]), (0, "manual"), job["lines"][-5:])
+        self.assertNotIn(KEY, json.dumps(job), "the key must never reach the page")
+        state = self.call("/api/state")[1]
+        self.assertEqual(state["summary"]["counts"]["activities"], 1)
+        self.assertEqual(self.call("/api/workout?id=101")[1]["route"]["n_points"], 31)
+        self.assertEqual(state["next_window"]["why"], "from where the last sync left off")
+        self.assertTrue((self.srv.tmp / "csv" / "daily_wide.csv").is_file())
+
+        code, reply = self.call("/api/sync", {})               # the cooldown
+        self.assertEqual((code, reply["ok"]), (429, False))
+        self.assertTrue(0 < reply["retry_after"] <= 60)
+
+    def test_one_job_at_a_time_and_cancelling(self):
+        self.garmin.hold.clear()
+        self.serve(**self.garmin.env, SYNC_COOLDOWN_SECONDS="0")
+        self.assertEqual(self.call("/api/cancel", {}), (200, {"ok": False}), "nothing to cancel yet")
+        self.assertEqual(self.call("/api/sync", {"days": 1})[0], 200)
+        self.wait("the sync to reach Garmin", lambda: self.garmin.requests)
+        for path, body in (("/api/sync", {"days": 1}), ("/api/backup", {}), ("/api/upload", EXPORT % 1)):
+            self.assertEqual(self.call(path, body)[0], 409, path)
+        self.assertEqual(self.call("/api/cancel", {}), (200, {"ok": True}))
+        self.assertNotEqual(self.finished()["exit_code"], 0)
+        self.garmin.hold.set()
+        self.assertEqual(self.call("/api/sync", {"days": 1})[0], 200, "a new sync can start after cancelling")
+        self.assertEqual(self.finished()["exit_code"], 0)
+
+    def test_a_failed_sync_says_so(self):
+        self.garmin.refuse_key = True
+        self.serve(**self.garmin.env)
+        self.call("/api/sync", {"days": 1})
+        job = self.finished()
+        self.assertEqual(job["exit_code"], 1)
+        self.assertIn("Could not exchange the API key", "\n".join(job["lines"]))
+
+    def test_the_log_can_be_read_in_parts(self):
+        self.serve(**self.garmin.env)
+        self.call("/api/sync", {"days": 1})
+        job = self.finished()
+        half = job["total_lines"] // 2
+        rest = self.call(f"/api/state?since={half}")[1]["sync"]
+        self.assertEqual(rest["lines"], job["lines"][half:])
+        self.assertEqual(self.call(f"/api/state?since={job['total_lines']}")[1]["sync"]["lines"], [])
+
+
+class DailySync(ServerTest):
+    def setUp(self):
+        self.garmin = FakeGarmin()
+        self.addCleanup(self.garmin.stop)
+
+    def serve_on_schedule(self):
+        return self.serve(**self.garmin.env, AUTO_SYNC="1", AUTO_SYNC_POLL_SECONDS="0.2")
+
+    def test_catches_up_by_itself_then_waits(self):
+        self.serve_on_schedule()
+        job = self.finished()
+        self.assertEqual((job["exit_code"], job["trigger"]), (0, "auto"))
+        auto = self.wait("the result to be saved", lambda: (a := self.call("/api/state")[1]["auto_sync"])["last_result"] and a)
+        self.assertEqual(auto["last_result"], {"ok": True, "exit_code": 0})
+        self.assertEqual(auto["status"], "tried recently")
+        self.assertGreater(datetime.fromisoformat(auto["next"]), datetime.now(timezone.utc) - timedelta(minutes=2))
+
+    def test_off_means_off(self):
+        self.serve(**self.garmin.env, AUTO_SYNC="0", AUTO_SYNC_POLL_SECONDS="0.1")
+        time.sleep(1)
+        self.assertEqual((self.garmin.requests, self.job()["started_at"]), ([], None))
+
+
+class Importing(ServerTest):
+    def load(self, steps: int) -> str:
+        code, up = self.call("/api/upload", EXPORT % steps)
+        self.assertEqual(code, 200, up)
+        code, reply = self.call("/api/import", {"file": up["name"]})
+        self.assertEqual(code, 200, reply)
+        self.assertEqual(self.finished()["exit_code"], 0)
+        return up["name"]
+
+    def steps(self):
+        return self.call("/api/metric?name=steps&days=0")[1]["points"][0]["value"]
+
+    def test_upload_import_then_undo_with_the_backup(self):
+        self.serve()
+        first = self.load(1000)
+        self.assertEqual(self.steps(), 1000)
+        self.wait("a new second, so the next upload gets its own name",
+                  lambda: datetime.now().strftime("%Y%m%d-%H%M%S") not in first)
+        self.load(9)                                          # a bad import
+        self.assertEqual(self.steps(), 9)
+        uploads = [p.name for p in self.srv.tmp.glob("export-upload-*")]
+        self.assertEqual(len(uploads), 1, "only the latest upload is kept")
+        self.assertNotIn(first, uploads)
+
+        saved = next(b["name"] for b in self.call("/api/state")[1]["backups"]["latest"] if b["reason"].startswith("import"))
+        undo = CommandTest()
+        undo.setUp()
+        self.addCleanup(undo.doCleanups)
+        undo.run_app("backup.py", "--db", str(self.srv.db), "--restore", saved)
+        self.assertEqual(self.steps(), 1000, "the running app shows the restored data")
+
+    def test_only_listed_files_can_be_imported(self):
+        self.serve()
+        for name in ("../../etc/passwd", "/etc/passwd", "server.py", "", None):
+            self.assertEqual(self.call("/api/import", {"file": name})[0], 400, name)
+
+    def test_upload_limits(self):
+        self.serve(BASELINE_MAX_UPLOAD="50")
+        self.assertEqual(self.call("/api/upload", EXPORT % 1)[0], 413)
+        self.assertEqual(self.call("/api/upload", b"")[0], 411)
+
+    def test_an_interrupted_upload_leaves_nothing(self):
+        self.serve()
+        conn = http.client.HTTPConnection("127.0.0.1", self.srv.port, timeout=10)
+        conn.putrequest("POST", "/api/upload")
+        conn.putheader("X-Sync-Token", self.srv.token)
+        conn.putheader("Content-Length", "100000")
+        conn.endheaders()
+        conn.send(b"<?xml half an export")
+        conn.sock.shutdown(1)                                 # the phone loses signal
+        reply = conn.getresponse()
+        self.assertEqual((reply.status, b"cut short" in reply.read()), (400, True))
+        conn.close()
+        self.assertEqual([p.name for p in self.srv.tmp.iterdir() if "upload" in p.name], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

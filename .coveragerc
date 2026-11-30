@@ -1,0 +1,21 @@
+# What the Python tests cover, including the server and the commands it starts.
+# How to run it: docs/testing.md
+[run]
+branch = True
+parallel = True
+source = .
+omit =
+    tests/*
+    selftest.py
+# Follow the tests into the processes they start, and save when those are stopped.
+patch = subprocess
+sigterm = True
+# The integration tests only run the app in other processes.
+disable_warnings = no-data-collected
+
+[report]
+# CI fails below this. Raise it as coverage grows; don't lower it to get a change in.
+fail_under = 90
+show_missing = True
+exclude_also =
+    if __name__ == .__main__.:

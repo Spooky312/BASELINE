@@ -1,0 +1,15 @@
+Copyright (c) 2026 Spooky312. All rights reserved.
+
+This software and its source code are proprietary. No
+licence is granted to use, copy, modify, merge, publish, distribute,
+sublicense or sell copies of it, in whole or in part, without the prior
+written permission of the copyright holder.
+
+Third-party components loaded by the web interface (React, htm, Leaflet,
+map tiles and web fonts) and the Python packages listed in requirements.txt
+remain under their own licences.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED. IT IS NOT A MEDICAL DEVICE AND DOES NOT PROVIDE MEDICAL ADVICE. IN
+NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.

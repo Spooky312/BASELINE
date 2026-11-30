@@ -1,0 +1,1048 @@
+#!/usr/bin/env python3
+"""Pull Garmin Connect Personal API data into a local SQLite database.
+
+Requires a Garmin Personal API key, created here:
+    https://connect.garmin.com/app/settings/personalApiToken
+
+The key is discovered in this order:
+    1. --api-key-file PATH
+    2. $GARMIN_PERSONAL_API_KEY
+    3. ~/.config/garmin/connect-personal-api-key
+
+Everything Garmin returns is stored verbatim in the `raw_json` table, so no
+data is ever lost to a parsing assumption. Scalars are additionally flattened
+into `daily_metrics` for easy querying.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import json
+import os
+import logging
+import sqlite3
+import sys
+import time
+import zipfile
+from collections import Counter, namedtuple
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+try:
+    import requests                 # the SDK's own HTTP library
+    from garmin_personal_api import (
+        GarminPersonalApiClient,
+        GarminPersonalApiError,
+        HttpError,
+        PersonalApiAuthenticator,
+        resolve_api_key,
+    )
+except ImportError:
+    sys.exit(
+        "The Garmin SDK is not installed in this environment.\n\n"
+        "    python3 -m venv .venv\n"
+        "    source .venv/bin/activate\n"
+        "    python -m pip install -r requirements.txt\n"
+    )
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import routes  # noqa: E402
+
+LOG = logging.getLogger("garmin-pull")
+
+# Fields computed from others so Garmin and Apple measure the same thing.
+# Apple's "exercise minutes" are plain minutes of brisk movement; Garmin splits
+# them into moderate and vigorous (and its own score double-counts vigorous).
+DERIVED_FIELDS = {
+    "intensityMinutes.total": ("intensityMinutes.moderate", "intensityMinutes.vigorous"),
+}
+
+# Route files downloaded per sync, so a first sync of a long history doesn't
+# hammer the API. Later syncs pick up the rest.
+MAX_ROUTE_DOWNLOADS = 40
+
+# Lists longer than this are kept in raw_json but not flattened, so that
+# sample-level series (HR samples, body-battery chunks) don't swamp the
+# queryable table.
+MAX_LIST_FLATTEN = 200
+
+# Garmin's usersummary/stats endpoints return HTTP 400 for ranges longer
+# than 28 days, so range requests are split into windows of at most this.
+MAX_RANGE_DAYS = 28
+
+# max_days is the widest window Garmin accepts per request, taken from the
+# Personal API OpenAPI spec. Where the spec states no limit, 28 is used: it's
+# the tightest limit any range endpoint documents, so it's always accepted.
+Metric = namedtuple("Metric", "name kind fn default max_days", defaults=(28,))
+
+METRICS = [
+    # ---- range: one request per window of up to max_days ----
+    Metric("daily_summaries", "range", lambda c, s, e: c.get_daily_summaries(s, e), True, 365),
+    Metric("steps", "range", lambda c, s, e: c.get_daily_steps(s, e), True, 28),
+    Metric("stress", "range", lambda c, s, e: c.get_daily_stress(s, e), True, 28),
+    Metric("body_battery", "range", lambda c, s, e: c.get_daily_body_battery(s, e), True, 31),
+    Metric("sleep_summaries", "range", lambda c, s, e: c.get_daily_sleep_summaries(s, e), True, 31),
+    Metric("hydration", "range", lambda c, s, e: c.get_daily_hydration(s, e), True, 31),
+    Metric("hrv_summaries", "range", lambda c, s, e: c.get_daily_hrv_summaries(s, e), True),
+    Metric("vo2_max", "range", lambda c, s, e: c.get_daily_vo2_max(s, e), True),
+    Metric("weight", "range", lambda c, s, e: c.get_weight_measurements(s, e), True),
+    Metric("weight_all", "range",
+           lambda c, s, e: c.get(f"/weight-service/weight/all/{s}/{e}"), True, 364),
+    Metric("weight_goals", "range", lambda c, s, e: c.get_effective_weight_goals(s, e), True),
+    Metric("wellness_activity_summaries", "range",
+           lambda c, s, e: c.get_wellness_activity_summaries(s, e), True),
+
+    # ---- daily: one request per calendar date ----
+    Metric("user_summary", "daily",
+           lambda c, d: c.get("/usersummary-service/usersummary/daily",
+                              params={"calendarDate": d}), True),
+    Metric("sleep", "daily", lambda c, d: c.get_daily_sleep(d), True),
+    Metric("heart_rate", "daily", lambda c, d: c.get_daily_heart_rate(d), True),
+    Metric("hrv", "daily", lambda c, d: c.get_daily_hrv(d), True),
+    Metric("spo2", "daily", lambda c, d: c.get_daily_spo2(d), True),
+    Metric("fitness_age", "daily", lambda c, d: c.get_fitness_age(d), True),
+    Metric("food_logs", "daily", lambda c, d: c.get_daily_food_logs(d), True),
+    # Women's health endpoints return nothing for accounts not tracking a
+    # cycle, and empty responses are recorded as "empty", not errors.
+    Metric("menstrual_cycle_summary", "daily",
+           lambda c, d: c.get_menstrual_cycle_summary(d), True),
+    Metric("menstrual_cycle_day_view", "daily",
+           lambda c, d: c.get_menstrual_cycle_day_view(d, date.today().isoformat()), True),
+
+    # ---- once: reference data ----
+    Metric("profile_settings", "once", lambda c: c.get_user_profile_settings(), True),
+    Metric("heart_rate_zones", "once", lambda c: c.get_heart_rate_zones(), True),
+    Metric("activity_types", "once", lambda c: c.get_activity_types(), True),
+]
+
+METRICS_BY_NAME = {m.name: m for m in METRICS}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS raw_json (
+    metric      TEXT NOT NULL,
+    date_key    TEXT NOT NULL,
+    payload     TEXT NOT NULL,
+    fetched_at  TEXT NOT NULL,
+    PRIMARY KEY (metric, date_key)
+);
+
+CREATE TABLE IF NOT EXISTS daily_metrics (
+    metric      TEXT NOT NULL,
+    date_key    TEXT NOT NULL,
+    field       TEXT NOT NULL,
+    value_num   REAL,
+    value_text  TEXT,
+    PRIMARY KEY (metric, date_key, field)
+);
+CREATE INDEX IF NOT EXISTS idx_daily_field ON daily_metrics (field);
+CREATE INDEX IF NOT EXISTS idx_daily_date ON daily_metrics (date_key);
+
+CREATE TABLE IF NOT EXISTS activities (
+    activity_id       INTEGER PRIMARY KEY,
+    name              TEXT,
+    type              TEXT,
+    start_time_local  TEXT,
+    start_time_gmt    TEXT,
+    distance_m        REAL,
+    duration_s        REAL,
+    moving_duration_s REAL,
+    calories          REAL,
+    avg_hr            REAL,
+    max_hr            REAL,
+    avg_speed_mps     REAL,
+    elevation_gain_m  REAL,
+    elevation_loss_m  REAL,
+    payload           TEXT,
+    fetched_at        TEXT,
+    source            TEXT
+);
+
+CREATE TABLE IF NOT EXISTS fetch_log (
+    run_at    TEXT NOT NULL,
+    metric    TEXT NOT NULL,
+    date_key  TEXT NOT NULL,
+    status    TEXT NOT NULL,
+    detail    TEXT
+);
+"""
+
+
+# --------------------------------------------------------------------------
+# helpers
+# --------------------------------------------------------------------------
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def flatten(obj, prefix: str = "") -> dict:
+    """Flatten nested JSON into {dotted.path: scalar}."""
+    out: dict = {}
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            path = f"{prefix}.{key}" if prefix else str(key)
+            out.update(flatten(value, path))
+    elif isinstance(obj, list):
+        if len(obj) > MAX_LIST_FLATTEN:
+            out[f"{prefix}[len]" if prefix else "[len]"] = len(obj)
+            return out
+        for index, value in enumerate(obj):
+            out.update(flatten(value, f"{prefix}[{index}]"))
+    else:
+        out[prefix or "value"] = obj
+    return out
+
+
+def dig(payload, path: str):
+    """Fetch a dotted path from nested dicts, tolerating absent keys."""
+    current = payload
+    for part in path.split("."):
+        if not isinstance(current, dict):
+            return None
+        current = current.get(part)
+    return current
+
+
+def guess_date(record: dict) -> str | None:
+    """Find the calendar date inside a Garmin record, whatever it calls it."""
+    candidates = (
+        "calendarDate",
+        "date",
+        "statisticsStartDate",
+        "startDate",
+        "summaryDate",
+        "measurementDate",
+        "wellnessStartDate",
+    )
+    for key in candidates:
+        value = record.get(key)
+        if isinstance(value, str) and value[:4].isdigit():
+            return value[:10]
+    # VO2 max nests its date one level down: {"generic": {"calendarDate": ...}}.
+    # Only when the record has no date field of its own — an empty placeholder
+    # ("calendarDate": null) mustn't borrow a date from a nested object.
+    if any(key in record for key in candidates):
+        return None
+    for value in record.values():
+        if isinstance(value, dict):
+            for key in candidates:
+                inner = value.get(key)
+                if isinstance(inner, str) and inner[:4].isdigit():
+                    return inner[:10]
+    return None
+
+
+def date_range(start: date, end: date):
+    current = start
+    while current <= end:
+        yield current
+        current += timedelta(days=1)
+
+
+# --------------------------------------------------------------------------
+# storage
+# --------------------------------------------------------------------------
+
+def init_db(path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(path)
+    conn.executescript(SCHEMA)
+    conn.executescript(routes.ROUTES_SCHEMA)
+    # Migrate databases created before a column existed.
+    for table, columns in (
+            ("activities", (("source", "TEXT"), ("source_name", "TEXT"),
+                            ("duplicate_of", "INTEGER"), ("observed_at", "TEXT"))),
+            ("daily_metrics", (("observed_at", "TEXT"),)),
+            ("raw_json", (("observed_at", "TEXT"),)),
+            ("routes", (("observed_at", "TEXT"), ("efforts", "TEXT"), ("hr_hist", "TEXT"),
+                        ("gap_pace", "REAL"), ("sensors", "TEXT")))):
+        existing = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for column, decl in columns:
+            if column not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+    conn.commit()
+    refile_range_rows(conn)
+    return conn
+
+
+
+# Two recordings of the same session start within this many seconds of each
+# other. Wider than it sounds: apps stamp the start when you tap, not when the
+# sensor engages, so a few minutes of drift is normal.
+DUPLICATE_WINDOW_SECONDS = 15 * 60
+
+
+def _source_rank(source: str | None, source_name: str | None) -> int:
+    """Lower is more trustworthy: a device's own recording beats a copy."""
+    if not source or source == "garmin":
+        return 0                      # Garmin's own device, straight from its API
+    low = (source_name or "").lower()
+    if "watch" in low:
+        return 0                      # Apple Watch
+    if "iphone" in low or "ipad" in low:
+        return 1
+    return 2                          # Strava, Nike, Hevy — synced copies
+
+
+def mark_duplicates(conn: sqlite3.Connection) -> int:
+    """Flag sessions that are the same workout recorded by two apps.
+
+    Nothing is deleted. The loser keeps its row and points at the winner via
+    duplicate_of, so aggregates can skip it and the UI can still show it.
+    """
+    rows = conn.execute(
+        "SELECT activity_id, type, start_time_local, duration_s, source, source_name"
+        " FROM activities WHERE start_time_local IS NOT NULL"
+        " ORDER BY type, start_time_local").fetchall()
+
+    def epoch(stamp: str) -> float:
+        try:
+            return datetime.strptime(stamp[:19], "%Y-%m-%d %H:%M:%S").timestamp()
+        except ValueError:
+            return 0.0
+
+    parent: dict[int, int] = {}
+
+    def find(x: int) -> int:
+        while parent.get(x, x) != x:
+            parent[x] = parent.get(parent[x], parent[x])
+            x = parent[x]
+        return x
+
+    # Pairwise within a sport: same type, starts close together, and recorded
+    # by different apps. Two sessions from the SAME app are left alone — those
+    # are genuine back-to-back workouts.
+    for i, a in enumerate(rows):
+        for b in rows[i + 1:]:
+            if a[1] != b[1]:
+                break
+            gap = abs(epoch(b[2]) - epoch(a[2]))
+            if gap > DUPLICATE_WINDOW_SECONDS:
+                break
+            if (a[5] or "") == (b[5] or ""):
+                continue
+            ra, rb = find(a[0]), find(b[0])
+            if ra != rb:
+                parent[max(ra, rb)] = min(ra, rb)
+
+    by_id = {r[0]: r for r in rows}
+    groups: dict[int, list[int]] = {}
+    for aid in by_id:
+        root = find(aid)
+        groups.setdefault(root, []).append(aid)
+
+    marked = 0
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        # Winner: most trustworthy source, then the longest recording.
+        def key(aid: int):
+            r = by_id[aid]
+            return (_source_rank(r[4], r[5]), -(r[3] or 0), aid)
+        winner, *losers = sorted(members, key=key)
+        conn.execute("UPDATE activities SET duplicate_of = NULL WHERE activity_id = ?",
+                     (winner,))
+        for loser in losers:
+            conn.execute("UPDATE activities SET duplicate_of = ? WHERE activity_id = ?",
+                         (winner, loser))
+            marked += 1
+    conn.commit()
+    return marked
+
+
+def log_fetch(conn, run_at, metric, date_key, status, detail=None) -> None:
+    conn.execute(
+        "INSERT INTO fetch_log (run_at, metric, date_key, status, detail)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (run_at, metric, date_key, status, detail),
+    )
+
+
+# ---------------------------------------------------------------- writes
+#
+# Every row carries observed_at: when its source produced the value (the
+# Apple export's own timestamp, or the moment Garmin answered). A write only
+# lands if it is at least as new as what's stored, so re-importing an older
+# Apple export, or replaying an old payload, can never overwrite newer data.
+# Primary keys make every write an upsert, so nothing is ever stored twice.
+
+def upsert_metric(conn, metric: str, date_key: str, field: str,
+                  num: float | None, text: str | None, observed_at: str) -> bool:
+    cur = conn.execute(
+        "INSERT INTO daily_metrics (metric, date_key, field, value_num, value_text, observed_at)"
+        " VALUES (?,?,?,?,?,?)"
+        " ON CONFLICT(metric, date_key, field) DO UPDATE SET"
+        "   value_num = excluded.value_num, value_text = excluded.value_text,"
+        "   observed_at = excluded.observed_at"
+        " WHERE daily_metrics.observed_at IS NULL"
+        "    OR excluded.observed_at >= daily_metrics.observed_at",
+        (metric, date_key, field, num, text, observed_at))
+    return cur.rowcount > 0
+
+
+def upsert_raw(conn, metric: str, date_key: str, payload, observed_at: str) -> bool:
+    cur = conn.execute(
+        "INSERT INTO raw_json (metric, date_key, payload, fetched_at, observed_at)"
+        " VALUES (?,?,?,?,?)"
+        " ON CONFLICT(metric, date_key) DO UPDATE SET"
+        "   payload = excluded.payload, fetched_at = excluded.fetched_at,"
+        "   observed_at = excluded.observed_at"
+        " WHERE raw_json.observed_at IS NULL OR excluded.observed_at >= raw_json.observed_at",
+        (metric, date_key, payload if isinstance(payload, str) else json.dumps(payload, default=str),
+         now_iso(), observed_at))
+    return cur.rowcount > 0
+
+
+ACTIVITY_COLS = ("name", "type", "start_time_local", "start_time_gmt", "distance_m",
+                 "duration_s", "moving_duration_s", "calories", "avg_hr", "max_hr",
+                 "avg_speed_mps", "elevation_gain_m", "elevation_loss_m", "payload",
+                 "source", "source_name")
+
+
+def upsert_activity(conn, activity_id: int, values: dict, observed_at: str) -> bool:
+    """Insert or refresh a workout without losing what's already known.
+
+    Newer data wins, but a field the new record leaves empty keeps its stored
+    value (e.g. heart rate filled in from the activity detail endpoint), and
+    duplicate_of is left for mark_duplicates to manage.
+    """
+    cols = [c for c in ACTIVITY_COLS if c in values]
+    names = ", ".join(["activity_id", *cols, "fetched_at", "observed_at"])
+    marks = ", ".join("?" * (len(cols) + 3))
+    sets = ", ".join(f"{c} = COALESCE(excluded.{c}, activities.{c})" for c in cols)
+    cur = conn.execute(
+        f"INSERT INTO activities ({names}) VALUES ({marks})"
+        f" ON CONFLICT(activity_id) DO UPDATE SET {sets},"
+        f"   fetched_at = excluded.fetched_at, observed_at = excluded.observed_at"
+        f" WHERE activities.observed_at IS NULL OR excluded.observed_at >= activities.observed_at",
+        (activity_id, *[values[c] for c in cols], now_iso(), observed_at))
+    return cur.rowcount > 0
+
+
+WRAPPERS = ("data", "values", "items", "results", "dailySummaries")
+
+
+def split_records(payload, date_key: str) -> list[tuple[str, object]]:
+    """Split a range response into (day, record) pairs, so each day lands on
+    its own date_key instead of being frozen under the request's range."""
+    # Some endpoints wrap the per-day list in an envelope ({"hrvSummaries": [...]},
+    # {"dailyWeightSummaries": [...]}); unwrap it.
+    if isinstance(payload, dict):
+        named = [payload.get(w) for w in WRAPPERS]
+        dated = [v for v in payload.values()
+                 if isinstance(v, list) and v and isinstance(v[0], dict) and guess_date(v[0])]
+        inner = next((v for v in named if isinstance(v, list) and v and isinstance(v[0], dict)), None)
+        if inner is None and len(dated) == 1 and ".." in date_key:   # range requests only:
+            inner = dated[0]                                          # a day's own lists stay put
+        if inner is not None:
+            payload = inner
+    if isinstance(payload, list):
+        return [((guess_date(item) or date_key) if isinstance(item, dict) else date_key, item)
+                for item in payload]
+    return [(date_key, payload)]
+
+
+def refile_range_rows(conn) -> int:
+    """Move values stored under a request range ("2026-11-26..2026-11-28")
+    onto the days their records name. Older versions missed dates nested one
+    level down or behind an unfamiliar envelope. Only ranges that still have
+    rows are touched, so after the first run this costs one query."""
+    stuck = conn.execute(
+        "SELECT r.metric, r.date_key, r.payload, r.observed_at FROM raw_json r"
+        " WHERE r.date_key LIKE '%..%' AND EXISTS (SELECT 1 FROM daily_metrics m"
+        "   WHERE m.metric = r.metric AND m.date_key = r.date_key)").fetchall()
+    moved = 0
+    for metric, key, payload, observed_at in stuck:
+        try:
+            data = json.loads(payload)
+        except ValueError:
+            continue
+        if not any(day != key for day, _ in split_records(data, key)):
+            continue                        # nothing in it has a day of its own
+        conn.execute("DELETE FROM daily_metrics WHERE metric = ? AND date_key = ?", (metric, key))
+        store(conn, metric, key, data, observed_at=observed_at)
+        moved += 1
+    conn.commit()
+    return moved
+
+
+def store(conn, metric: str, date_key: str, payload, observed_at: str | None = None) -> int:
+    """Store a payload verbatim, then flatten its scalars. Returns row count."""
+    observed_at = observed_at or now_iso()
+    upsert_raw(conn, metric, date_key, payload, observed_at)
+    rows = 0
+    for record_date, record in split_records(payload, date_key):
+        flat = flatten(record)
+        for target, parts in DERIVED_FIELDS.items():
+            vals = [flat.get(k) for k in parts]
+            if all(isinstance(v, (int, float)) for v in vals):
+                flat[target] = sum(vals)
+        for field, value in flat.items():
+            if value is None:
+                continue
+            if isinstance(value, bool):
+                num, text = float(value), None
+            elif isinstance(value, (int, float)):
+                num, text = float(value), None
+            else:
+                num, text = None, str(value)
+            if upsert_metric(conn, metric, record_date, field, num, text, observed_at):
+                rows += 1
+    return rows
+
+
+def store_activity(conn, activity: dict, observed_at: str | None = None) -> None:
+    activity_id = activity.get("activityId")
+    if activity_id is None:
+        return
+    upsert_activity(conn, activity_id, {
+        "name": activity.get("activityName"),
+        "type": dig(activity, "activityType.typeKey"),
+        "start_time_local": activity.get("startTimeLocal"),
+        "start_time_gmt": activity.get("startTimeGMT"),
+        "distance_m": activity.get("distance"),
+        "duration_s": activity.get("duration"),
+        "moving_duration_s": activity.get("movingDuration"),
+        "calories": activity.get("calories"),
+        "avg_hr": activity.get("averageHR"),
+        "max_hr": activity.get("maxHR"),
+        "avg_speed_mps": activity.get("averageSpeed"),
+        "elevation_gain_m": activity.get("elevationGain"),
+        "elevation_loss_m": activity.get("elevationLoss"),
+        "payload": json.dumps(activity, default=str),
+        "source": "garmin",
+        "source_name": "Garmin Connect",
+    }, observed_at or now_iso())
+
+
+# --------------------------------------------------------------------------
+# pulling
+# --------------------------------------------------------------------------
+
+class RateLimiter:
+    """Client-side limit on requests to Garmin, shared across runs.
+
+    Garmin doesn't publish its limits; it answers HTTP 429 once you've made a
+    few hundred requests in quick succession. Rather than waiting to be told
+    off, this paces requests up front:
+
+      * a token bucket — short bursts up to `burst`, then a steady
+        `per_minute` rate;
+      * an hourly cap, so a long backfill can't run away;
+      * state kept in the database, so two syncs in a row share one budget
+        instead of each starting fresh;
+      * after a 429 the rate halves for ten minutes.
+    """
+
+    SLOWDOWN_SECONDS = 600
+
+    def __init__(self, conn, per_minute: float = 90, per_hour: int = 1500,
+                 burst: int = 10, clock=time.time, sleep=time.sleep) -> None:
+        self.conn, self.clock, self.sleep = conn, clock, sleep
+        self.per_minute, self.per_hour, self.burst = per_minute, per_hour, burst
+        conn.execute("CREATE TABLE IF NOT EXISTS rate_limit (name TEXT PRIMARY KEY,"
+                     " tokens REAL, updated REAL, hour_start REAL, hour_count INTEGER,"
+                     " slow_until REAL)")
+        row = conn.execute("SELECT tokens, updated, hour_start, hour_count, slow_until"
+                           " FROM rate_limit WHERE name = 'garmin'").fetchone()
+        now = clock()
+        if row:
+            self.tokens, self.updated, self.hour_start, self.hour_count, self.slow_until = row
+        else:
+            self.tokens, self.updated, self.hour_start, self.hour_count, self.slow_until = (
+                float(burst), now, now, 0, 0.0)
+        self.requests = 0
+        self.waited = 0.0
+
+    def rate(self) -> float:
+        """Tokens per second right now."""
+        r = self.per_minute / 60.0
+        return r / 2 if self.clock() < self.slow_until else r
+
+    def _refill(self, now: float) -> None:
+        self.tokens = min(float(self.burst),
+                          self.tokens + max(0.0, now - self.updated) * self.rate())
+        self.updated = now
+
+    def _pause(self, seconds: float, why: str) -> None:
+        if seconds <= 0:
+            return
+        if seconds >= 5:
+            LOG.info("rate limit: %s — waiting %.0fs", why, seconds)
+        self.sleep(seconds)
+        self.waited += seconds
+
+    def acquire(self) -> None:
+        """Block until one more request is allowed, then spend it."""
+        now = self.clock()
+        if now - self.hour_start >= 3600:
+            self.hour_start, self.hour_count = now, 0
+        if self.hour_count >= self.per_hour:
+            self._pause(self.hour_start + 3600 - now,
+                        f"hourly budget of {self.per_hour} requests used")
+            now = self.clock()
+            self.hour_start, self.hour_count = now, 0
+        self._refill(now)
+        if self.tokens < 1:
+            self._pause((1 - self.tokens) / self.rate(), "pacing")
+            self._refill(self.clock())
+        self.tokens -= 1
+        self.hour_count += 1
+        self.requests += 1
+        self._save()
+
+    def penalize(self) -> None:
+        """Garmin said slow down: halve the rate for a while and drain the burst."""
+        self.slow_until = self.clock() + self.SLOWDOWN_SECONDS
+        self.tokens = min(self.tokens, 0.0)
+        self._save()
+
+    def _save(self) -> None:
+        self.conn.execute(
+            "INSERT INTO rate_limit (name, tokens, updated, hour_start, hour_count, slow_until)"
+            " VALUES ('garmin',?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET"
+            " tokens=excluded.tokens, updated=excluded.updated, hour_start=excluded.hour_start,"
+            " hour_count=excluded.hour_count, slow_until=excluded.slow_until",
+            (self.tokens, self.updated, self.hour_start, self.hour_count, self.slow_until))
+        self.conn.commit()
+
+
+class ConnectionLost(Exception):
+    """Garmin can't be reached. This stops the sync on purpose: the next one
+    starts from each data set's newest good day, so carrying on past a missed
+    day would mean it's never fetched."""
+
+
+class Throttle:
+    """Every Garmin call goes through here: paced by the RateLimiter before it is
+    sent, and retried with exponential backoff if Garmin still answers 429 or a
+    5xx (which also tells the limiter to slow down), if the connection drops, or
+    if the reply can't be read."""
+
+    RETRYABLE = (429, 500, 502, 503, 504)
+    CONNECTION_TRIES = 3            # each can take 30 s to time out
+
+    def __init__(self, pause: float = 0.0, limiter: RateLimiter | None = None) -> None:
+        self.pause = pause
+        self.limiter = limiter
+        self.backoffs = 0
+
+    def call(self, fn):
+        delay = 5.0
+        for attempt in range(6):
+            if self.limiter:
+                self.limiter.acquire()
+            try:
+                return fn()
+            except HttpError as exc:
+                if exc.status_code not in self.RETRYABLE or attempt == 5:
+                    raise
+                self.backoffs += 1
+                if self.limiter:
+                    self.limiter.penalize()
+                    LOG.warning("HTTP %s — waiting %.0fs; rate halved to %.0f/min for 10 min",
+                                exc.status_code, delay, self.limiter.rate() * 60)
+                else:
+                    self.pause = min(max(self.pause * 2, 0.5), 5.0)
+                    LOG.warning("HTTP %s — waiting %.0fs, then slowing to %.1fs/request",
+                                exc.status_code, delay, self.pause)
+            except requests.RequestException as exc:
+                # Only the error's name is logged: its text can hold full addresses.
+                problem = type(exc).__name__
+                if attempt + 1 >= self.CONNECTION_TRIES:
+                    if isinstance(exc, requests.JSONDecodeError):
+                        raise GarminPersonalApiError("Garmin's reply couldn't be read") from exc
+                    raise ConnectionLost(problem) from exc
+                LOG.warning("%s — trying again in %.0fs", problem, delay)
+            time.sleep(delay)
+            delay = min(delay * 2, 80.0)
+
+    def wait(self) -> None:
+        """Optional fixed gap on top of the limiter (--pause, default none)."""
+        if self.pause:
+            time.sleep(self.pause)
+
+
+def pull_metric(conn, client, metric: Metric, start: date, end: date,
+                run_at: str, throttle: "Throttle", counts: Counter) -> None:
+    """Pull one metric, swallowing per-request failures."""
+    if metric.kind == "range":
+        jobs = []
+        window_start = start
+        while window_start <= end:
+            window_end = min(end, window_start + timedelta(days=metric.max_days - 1))
+            jobs.append((
+                f"{window_start.isoformat()}..{window_end.isoformat()}",
+                (lambda s, e: lambda: metric.fn(client, s.isoformat(), e.isoformat()))(
+                    window_start, window_end),
+            ))
+            window_start = window_end + timedelta(days=1)
+    elif metric.kind == "daily":
+        jobs = [
+            (day.isoformat(), (lambda d: lambda: metric.fn(client, d.isoformat()))(day))
+            for day in date_range(start, end)
+        ]
+    else:
+        jobs = [("static", lambda: metric.fn(client))]
+
+    for date_key, call in jobs:
+        try:
+            payload = throttle.call(call)
+        except HttpError as exc:
+            # 404 just means "nothing recorded that day" for most endpoints.
+            level = LOG.debug if exc.status_code in (204, 404) else LOG.warning
+            level("%s %s -> HTTP %s", metric.name, date_key, exc.status_code)
+            log_fetch(conn, run_at, metric.name, date_key,
+                      f"http_{exc.status_code}", (exc.response_text or "")[:500])
+            counts[f"{metric.name}:error"] += 1
+            throttle.wait()
+            continue
+        except GarminPersonalApiError as exc:
+            LOG.warning("%s %s -> %s", metric.name, date_key, exc)
+            log_fetch(conn, run_at, metric.name, date_key, "error", str(exc)[:500])
+            counts[f"{metric.name}:error"] += 1
+            continue
+
+        if payload is None or payload == [] or payload == {}:
+            log_fetch(conn, run_at, metric.name, date_key, "empty")
+            counts[f"{metric.name}:empty"] += 1
+        else:
+            rows = store(conn, metric.name, date_key, payload)
+            log_fetch(conn, run_at, metric.name, date_key, "ok", f"{rows} fields")
+            counts[f"{metric.name}:ok"] += 1
+            LOG.info("%s %s -> %s fields", metric.name, date_key, rows)
+
+        conn.commit()
+        throttle.wait()
+
+
+def pull_activities(conn, client, start: date, end: date, run_at: str,
+                    max_activities: int, throttle: "Throttle", counts: Counter) -> None:
+    batch, offset = 100, 0
+    while offset < max_activities:
+        limit = min(batch, max_activities - offset)
+        try:
+            page = throttle.call(lambda: client.search_activities(
+                start=offset,
+                limit=limit,
+                start_date=start.isoformat(),
+                end_date=end.isoformat(),
+            ))
+        except (HttpError, GarminPersonalApiError) as exc:
+            LOG.warning("activities offset %s -> %s", offset, exc)
+            log_fetch(conn, run_at, "activities", str(offset), "error", str(exc)[:500])
+            return
+
+        if not page:
+            break
+        if isinstance(page, dict):
+            page = page.get("activityList") or page.get("activities") or []
+
+        for activity in page:
+            if isinstance(activity, dict):
+                store_activity(conn, activity)
+                counts["activities:ok"] += 1
+        conn.commit()
+        LOG.info("activities: stored %s (offset %s)", len(page), offset)
+
+        if len(page) < limit:
+            break
+        offset += limit
+        throttle.wait()
+
+    log_fetch(conn, run_at, "activities", f"{start}..{end}", "ok",
+              f"{counts['activities:ok']} activities")
+
+
+def enrich_activity(conn, activity_id: int) -> None:
+    """Fill activity columns the list endpoint leaves empty, from its detail."""
+    row = conn.execute("SELECT payload FROM raw_json WHERE metric='activity_detail'"
+                       " AND date_key=?", (str(activity_id),)).fetchone()
+    if not row:
+        return
+    detail = json.loads(row[0])
+    summary = detail.get("summaryDTO") or detail
+    def pick(*keys):
+        for k in keys:
+            v = summary.get(k)
+            if isinstance(v, (int, float)):
+                return v
+        return None
+    conn.execute(
+        "UPDATE activities SET"
+        " avg_hr = COALESCE(avg_hr, ?), max_hr = COALESCE(max_hr, ?),"
+        " elevation_gain_m = COALESCE(elevation_gain_m, ?),"
+        " elevation_loss_m = COALESCE(elevation_loss_m, ?),"
+        " calories = COALESCE(calories, ?), moving_duration_s = COALESCE(moving_duration_s, ?)"
+        " WHERE activity_id = ?",
+        (pick("averageHR", "averageHeartRate"), pick("maxHR", "maxHeartRate"),
+         pick("elevationGain"), pick("elevationLoss"), pick("calories"),
+         pick("movingDuration"), activity_id))
+
+
+def pull_routes(conn, client, run_at: str, throttle: "Throttle", counts: Counter) -> None:
+    """Fetch GPS tracks for Garmin activities that don't have one yet."""
+    todo = [r[0] for r in conn.execute(
+        "SELECT a.activity_id FROM activities a"
+        " LEFT JOIN routes r ON r.activity_id = a.activity_id"
+        " WHERE a.activity_id > 0 AND r.activity_id IS NULL"
+        " ORDER BY a.start_time_local DESC LIMIT ?", (MAX_ROUTE_DOWNLOADS,))]
+    for activity_id in todo:
+        try:
+            blob = throttle.call(lambda: client.download_activity(activity_id))
+        except (HttpError, GarminPersonalApiError) as exc:
+            LOG.warning("route %s -> %s", activity_id, exc)
+            counts["routes:error"] += 1
+            continue
+        computed, name = None, None
+        try:
+            with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                for member in z.namelist():
+                    low = member.lower()
+                    if low.endswith(".fit"):
+                        computed = routes.process_track(routes.parse_fit(z.read(member)))
+                    elif low.endswith(".gpx"):
+                        computed = routes.process_track(routes.parse_gpx(z.read(member)))
+                    else:
+                        continue
+                    name = member
+                    break
+        except zipfile.BadZipFile:
+            # Some downloads are a bare FIT file rather than a zip.
+            try:
+                computed, name = routes.process_track(routes.parse_fit(blob)), "activity.fit"
+            except Exception as exc:  # noqa: BLE001 - logged, never fatal
+                LOG.warning("route %s unreadable: %s", activity_id, exc)
+        except Exception as exc:  # noqa: BLE001
+            LOG.warning("route %s unreadable: %s", activity_id, exc)
+        routes.store_route(conn, activity_id, "garmin", name, computed)
+        counts["routes:mapped" if computed else "routes:no_gps"] += 1
+
+        # Full activity record (splits, measurements) and any structured
+        # workout performed during it. Kept verbatim in raw_json.
+        for metric, fetch in (("activity_detail", client.get_activity),
+                              ("activity_workouts", client.get_activity_workouts)):
+            try:
+                payload = throttle.call(lambda: fetch(activity_id))
+            except (HttpError, GarminPersonalApiError) as exc:
+                LOG.debug("%s %s -> %s", metric, activity_id, exc)
+                continue
+            if payload:
+                upsert_raw(conn, metric, str(activity_id), payload, now_iso())
+                counts[f"{metric}:ok"] += 1
+            throttle.wait()
+        enrich_activity(conn, activity_id)   # no-op when there's no detail
+        conn.commit()
+        throttle.wait()
+
+
+# --------------------------------------------------------------------------
+# csv export
+# --------------------------------------------------------------------------
+
+def export_csv(conn, out_dir: Path, pivot_fields: int) -> list[Path]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+
+    for table in ("daily_metrics", "activities", "fetch_log"):
+        cursor = conn.execute(f"SELECT * FROM {table}")
+        columns = [d[0] for d in cursor.description]
+        target = out_dir / f"{table}.csv"
+        with target.open("w", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(columns)
+            writer.writerows(cursor)
+        written.append(target)
+
+    # Wide daily view of the most consistently populated numeric fields.
+    top = conn.execute(
+        "SELECT metric || '.' || field AS col FROM daily_metrics"
+        " WHERE value_num IS NOT NULL AND length(date_key) = 10"
+        " GROUP BY col ORDER BY COUNT(DISTINCT date_key) DESC, col LIMIT ?",
+        (pivot_fields,),
+    ).fetchall()
+    columns = [row[0] for row in top]
+
+    if columns:
+        dates = [
+            row[0]
+            for row in conn.execute(
+                "SELECT DISTINCT date_key FROM daily_metrics"
+                " WHERE length(date_key) = 10 ORDER BY date_key"
+            )
+        ]
+        grid = {d: {} for d in dates}
+        for date_key, col, value in conn.execute(
+            "SELECT date_key, metric || '.' || field, value_num FROM daily_metrics"
+            " WHERE value_num IS NOT NULL AND length(date_key) = 10"
+        ):
+            if date_key in grid and col in set(columns):
+                grid[date_key][col] = value
+
+        target = out_dir / "daily_wide.csv"
+        with target.open("w", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["date"] + columns)
+            for date_key in dates:
+                writer.writerow([date_key] + [grid[date_key].get(c) for c in columns])
+        written.append(target)
+
+    return written
+
+
+# --------------------------------------------------------------------------
+# main
+# --------------------------------------------------------------------------
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Pull Garmin Personal API data into SQLite and CSV.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("--days", type=int, default=30,
+                        help="Number of days back from today to pull")
+    parser.add_argument("--start", help="Start date YYYY-MM-DD (overrides --days)")
+    parser.add_argument("--end", help="End date YYYY-MM-DD")
+    parser.add_argument("--db", default="garmin.db", help="SQLite database path")
+    parser.add_argument("--csv-dir", default=None,
+                        help="Also export CSVs to this directory (e.g. csv)")
+    parser.add_argument("--pivot-fields", type=int, default=60,
+                        help="Columns in daily_wide.csv")
+    parser.add_argument("--metrics", default=None,
+                        help="Comma-separated metrics to pull (default: the "
+                             "standard set). Use --list-metrics to see names.")
+    parser.add_argument("--skip-metrics", default="",
+                        help="Comma-separated metrics to exclude")
+    parser.add_argument("--no-activities", action="store_true",
+                        help="Skip the activity list")
+    parser.add_argument("--max-activities", type=int, default=500,
+                        help="Cap on activities fetched")
+    parser.add_argument("--rate-per-minute", type=float,
+                        default=float(os.environ.get("GARMIN_RATE_PER_MINUTE", 90)),
+                        help="Steady request rate to Garmin")
+    parser.add_argument("--rate-per-hour", type=int,
+                        default=int(os.environ.get("GARMIN_RATE_PER_HOUR", 1500)),
+                        help="Hard cap on requests per hour")
+    parser.add_argument("--rate-burst", type=int,
+                        default=int(os.environ.get("GARMIN_RATE_BURST", 10)),
+                        help="Requests allowed back-to-back before pacing starts")
+    parser.add_argument("--pause", type=float, default=0.0,
+                        help="Seconds between requests (rate limits are undocumented)")
+    parser.add_argument("--api-key-file", default=None, help="Path to key file")
+    parser.add_argument("--list-metrics", action="store_true",
+                        help="List metric names and exit")
+    parser.add_argument("-v", "--verbose", action="store_true")
+    return parser.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(levelname)-7s %(message)s",
+        stream=sys.stderr,
+    )
+
+    if args.list_metrics:
+        for metric in METRICS:
+            flag = "default" if metric.default else "opt-in"
+            print(f"{metric.name:32} {metric.kind:6} {flag}")
+        return 0
+
+    end = date.fromisoformat(args.end) if args.end else date.today()
+    start = (date.fromisoformat(args.start) if args.start
+             else end - timedelta(days=args.days - 1))
+    if start > end:
+        sys.exit(f"--start ({start}) is after --end ({end})")
+
+    if args.metrics:
+        names = [n.strip() for n in args.metrics.split(",") if n.strip()]
+        unknown = [n for n in names if n not in METRICS_BY_NAME]
+        if unknown:
+            sys.exit(f"Unknown metric(s): {', '.join(unknown)}\n"
+                     f"Run --list-metrics to see valid names.")
+        selected = [METRICS_BY_NAME[n] for n in names]
+    else:
+        selected = [m for m in METRICS if m.default]
+
+    skip = {n.strip() for n in args.skip_metrics.split(",") if n.strip()}
+    selected = [m for m in selected if m.name not in skip]
+
+    try:
+        api_key = resolve_api_key(key_file=args.api_key_file) if args.api_key_file \
+            else resolve_api_key()
+    except Exception as exc:
+        sys.exit(
+            f"Could not find a Garmin Personal API key ({exc}).\n\n"
+            "Create one at https://connect.garmin.com/app/settings/personalApiToken\n"
+            "then save it:\n\n"
+            "    mkdir -p ~/.config/garmin\n"
+            "    printf '%s' 'YOUR_KEY' > ~/.config/garmin/connect-personal-api-key\n"
+            "    chmod 600 ~/.config/garmin/connect-personal-api-key\n"
+        )
+
+    LOG.info("Pulling %s .. %s into %s", start, end, args.db)
+
+    try:
+        with PersonalApiAuthenticator() as authenticator:
+            token = authenticator.obtain_token(api_key)
+    except GarminPersonalApiError as exc:
+        sys.exit(f"Could not exchange the API key for a token: {exc}\n"
+                 "If the key expired, create a new one in Garmin Connect.")
+    except requests.RequestException as exc:
+        sys.exit(f"Could not reach Garmin ({type(exc).__name__}). Check the internet connection.")
+
+    conn = init_db(Path(args.db))
+    run_at = now_iso()
+    counts: Counter = Counter()
+
+    try:
+        limiter = RateLimiter(conn, args.rate_per_minute, args.rate_per_hour, args.rate_burst)
+        throttle = Throttle(args.pause, limiter)
+        order = {"once": 0, "range": 1, "daily": 2}
+        with GarminPersonalApiClient(token.access_token) as client:
+            for metric in sorted(selected, key=lambda m: order[m.kind]):
+                pull_metric(conn, client, metric, start, end, run_at, throttle, counts)
+            if not args.no_activities:
+                pull_activities(conn, client, start, end, run_at,
+                                args.max_activities, throttle, counts)
+                pull_routes(conn, client, run_at, throttle, counts)
+        print(f"\n  rate limiter: {limiter.requests} requests at up to "
+              f"{args.rate_per_minute:.0f}/min, {limiter.hour_count}/{args.rate_per_hour} used"
+              f" this hour, {limiter.waited:.0f}s spent pacing", file=sys.stderr)
+        if throttle.backoffs:
+            print(f"  Garmin still answered 429 {throttle.backoffs}x — rate halved for 10 min",
+                  file=sys.stderr)
+        conn.commit()
+    except ConnectionLost as exc:
+        conn.commit()
+        sys.exit(f"Lost the connection to Garmin ({exc}). What arrived is saved, and the next sync"
+                 " carries on from here.")
+
+    marked = mark_duplicates(conn)
+    if marked:
+        print(f"\n  flagged {marked} duplicate recording(s)", file=sys.stderr)
+
+    print("\n=== Pull summary ===", file=sys.stderr)
+    for key in sorted(counts):
+        print(f"  {key:46} {counts[key]}", file=sys.stderr)
+
+    fields = conn.execute("SELECT COUNT(*) FROM daily_metrics").fetchone()[0]
+    activities = conn.execute("SELECT COUNT(*) FROM activities").fetchone()[0]
+    print(f"\n  daily_metrics rows: {fields}", file=sys.stderr)
+    print(f"  activities rows:    {activities}", file=sys.stderr)
+    print(f"  database:           {Path(args.db).resolve()}", file=sys.stderr)
+
+    if args.csv_dir:
+        written = export_csv(conn, Path(args.csv_dir), args.pivot_fields)
+        print("\n  CSV written:", file=sys.stderr)
+        for path in written:
+            print(f"    {path}", file=sys.stderr)
+
+    conn.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
