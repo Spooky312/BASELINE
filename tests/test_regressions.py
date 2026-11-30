@@ -7,9 +7,11 @@ storage, sync, backups), test_api.py (who may read and write) and test_maps.py
 """
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import os
+import sqlite3
 import sys
 import unittest
 import urllib.request
@@ -173,6 +175,42 @@ class PageTest(unittest.TestCase):
         page.goto(self.srv.base + "/")
         page.get_by_text("so far", exact=True).first.wait_for(timeout=5000)
         self.assertEqual(errors, [])
+
+    def test_a_session_left_running_is_explained_and_can_be_counted(self):
+        """A 10-hour session raised training load with no explanation and no way to fix it."""
+        with contextlib.closing(sqlite3.connect(self.srv.db)) as db:
+            day = db.execute("SELECT date('now', '-20 day')").fetchone()[0]
+            db.execute("INSERT INTO activities (activity_id, type, start_time_local, duration_s, avg_hr, max_hr, source)"
+                       " VALUES (4242, 'yoga', ?, 36000, 130, 150, 'apple_health')", (day + " 06:00:00",))
+            db.commit()
+        page = self.page(390, 844)
+        page.goto(self.srv.base + "/#/trends")
+        page.get_by_role("button", name="1 session left out").click()
+        page.get_by_text("It was probably left running.").first.wait_for()
+
+        def effort():
+            d = json.loads(urllib.request.urlopen(f"{self.srv.base}/api/load/day?date={day}").read())
+            return next(s["points"] for s in d["sessions"] if s["id"] == 4242)
+
+        self.assertIsNone(effort())
+        page.get_by_role("button", name="Count it", exact=True).click()
+        page.get_by_role("button", name="Undo my choice").wait_for()
+        self.assertGreater(effort(), 100)
+        page.goto(self.srv.base + "/#/workout/4242")
+        page.get_by_text("Counted in your training").wait_for()
+        page.get_by_role("button", name="Undo my choice").click()
+        page.get_by_text("Left out of your training totals and load").wait_for()
+        self.assertIsNone(effort())
+
+    def test_tapping_load_shows_that_days_workouts(self):
+        page = self.page(390, 844)
+        page.goto(self.srv.base + "/#/trends")
+        chart = page.get_by_role("img", name="Training load:")
+        chart.scroll_into_view_if_needed()
+        chart.click(position={"x": 250, "y": 60})
+        page.get_by_role("button", name="Open day").wait_for()
+        for label in ("Long-term load", "Short-term load", "Balance"):
+            self.assertTrue(page.get_by_text(label, exact=True).count(), label)
 
 
 if __name__ == "__main__":

@@ -98,6 +98,8 @@ class Workouts(DatabaseTest):
         self.assertEqual(server.zone_floors(self.conn), (None, None, None))
         self.assertIsNone(server.hr_zones(self.conn, {"150": 60}))
         self.conn.execute("INSERT INTO activities (activity_id, max_hr, duplicate_of) VALUES (1, 200, NULL), (2, 250, 1)")
+        self.assertEqual(server.zone_floors(self.conn), (None, None, None), "one workout alone could be a bad reading")
+        self.conn.execute("INSERT INTO activities (activity_id, max_hr) VALUES (3, 196)")
         self.assertEqual(server.zone_floors(self.conn)[:2], ([100, 120, 140, 160, 180], 200))
         zones = server.hr_zones(self.conn, {"90": 30, "150": 60, "190": 30})
         self.assertEqual([(z["zone"], z["seconds"]) for z in zones["zones"]], [(0, 30), (1, 0), (2, 0), (3, 60), (4, 0), (5, 30)])

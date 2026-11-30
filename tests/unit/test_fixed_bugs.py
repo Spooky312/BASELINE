@@ -359,5 +359,125 @@ class SmallerFixes(OnAFixedDay):
         self.assertEqual(server.same_source(rows, server.SERIES["steps"]), rows)
 
 
+class LoadAddsUp(OnAFixedDay):
+    """Load rose without matching effort. See training.py for each rule."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn.executescript(routes.ROUTES_SCHEMA)
+        self.zones(200)
+
+    def zones(self, max_hr, floors=None, sport="RUNNING"):
+        floors = floors or [max_hr * f for f in (.5, .6, .7, .8, .9)]
+        self.conn.execute("DELETE FROM raw_json")
+        pull.upsert_raw(self.conn, "heart_rate_zones", "static", [
+            {"sport": sport, "maxHeartRateUsed": max_hr, **{f"zone{i + 1}Floor": f for i, f in enumerate(floors)}}], SEEN)
+
+    def samples(self, aid, hist):
+        self.conn.execute("INSERT INTO routes (activity_id, n_points, hr_hist) VALUES (?, 1, ?)", (aid, json.dumps(hist)))
+
+    def test_a_session_left_running_doesnt_add_load_or_time(self):
+        """One 10-hour strength session added 1,200 points, and the run during it counted twice."""
+        self.workout(1, "2026-03-17 18:56:10", 36000, "strength_training", metres=None, avg_hr=121)
+        self.workout(2, "2026-03-17 20:23:10", 3000, avg_hr=145)
+        self.samples(2, {"145": 3000})
+        self.assertEqual(server.training_load(self.conn)["series"][0]["load"], 150)
+        week = server.build_training(self.conn)["weeks"][-1]
+        self.assertEqual((week["effort"], week["seconds"], week["sessions"]), (150, 3000, 2))
+
+    def test_balance_doesnt_include_todays_workout(self):
+        self.workout(1, "2026-03-01 08:00:00", 3600, avg_hr=150)
+        before = server.training_load(self.conn)["series"][-1]["form"]
+        self.workout(2, "2026-03-18 08:00:00", 7200, avg_hr=185)
+        self.assertEqual(server.training_load(self.conn)["series"][-1]["form"], before)
+
+    def test_editing_garmin_zones_doesnt_change_past_load(self):
+        self.workout(1, "2026-03-17 08:00:00", 3600, avg_hr=150)
+        before = server.training_load(self.conn)["series"][-1]["fitness"]
+        self.zones(200, [60, 70, 80, 90, 100])
+        self.assertEqual(server.training_load(self.conn)["series"][-1]["fitness"], before)
+
+    def test_one_bad_reading_doesnt_set_every_zone(self):
+        self.conn.execute("DELETE FROM raw_json")
+        for aid, peak in ((1, 240), (2, 190), (3, 188)):
+            self.workout(aid, f"2026-03-0{aid} 08:00:00", 600, max_hr=peak)
+        self.assertEqual(server.zone_floors(self.conn)[1], 190)
+
+    def test_a_sport_uses_its_own_zones(self):
+        """Running's zones were used for every sport."""
+        pull.upsert_raw(self.conn, "heart_rate_zones", "static", [
+            {"sport": sport, "maxHeartRateUsed": top, **{f"zone{i}Floor": top - 100 + 20 * (i - 1) for i in range(1, 6)}}
+            for sport, top in (("RUNNING", 200), ("SWIMMING", 180), ("DEFAULT", 190))], "2026-02-01T00:00:00+00:00")
+        self.assertEqual([server.zone_floors(self.conn, sport)[1] for sport in ("running", "swimming", "cycling")], [200, 180, 190])
+        self.workout(1, "2026-03-17 08:00:00", 600, "lap_swimming")
+        self.conn.execute("INSERT INTO routes (activity_id, source, n_points, gain_m, loss_m, distance_m, elapsed_s, bounds, hr_hist, sensors)"
+                          " VALUES (1,'garmin',9,0,0,400,600,'[[51,0],[51.05,0]]','{\"162\": 60}','{}')")
+        zones = server.workout_detail(self.conn, 1)["zones"]["zones"]
+        self.assertEqual(next(z["zone"] for z in zones if z["seconds"]), 5)
+
+
+class LoadFromTheDatabase(OnAFixedDay):
+    def setUp(self):
+        super().setUp()
+        self.conn.executescript(routes.ROUTES_SCHEMA)
+        server.save_settings(self.conn, {"max_hr.general": 200})
+        for aid, day, kind in ((1, "14", "running"), (2, "15", "road_biking"), (3, "16", "lap_swimming"), (4, "17", "walking")):
+            self.workout(aid, f"2026-03-{day} 08:00:00", 3600, kind, avg_hr=150)
+
+    def test_sports_and_their_total(self):
+        total = server.training_load(self.conn)
+        parts = [server.training_load(self.conn, sport=s)["series"][-1]["fitness"] for s in ("running", "cycling", "swimming", "other")]
+        self.assertAlmostEqual(sum(parts), total["series"][-1]["fitness"], delta=.1)
+        self.assertEqual((total["other_types"], total["coverage"]["average"]), ([{"type": "walking", "points": 180}], 4))
+        self.assertEqual(list(server.training_load(self.conn, sport="cycling")["max_hr"]), ["cycling"])
+        self.assertFalse(server.training_load(self.conn, sport="cycling")["max_hr"]["cycling"]["for_sport"])
+
+    def test_the_period_never_changes_a_days_value(self):
+        year, week = server.training_load(self.conn, 365)["series"], server.training_load(self.conn, 2)["series"]
+        self.assertEqual(week, year[-2:])
+
+    def test_a_day_shows_its_working(self):
+        self.workout(5, "2026-03-17 08:30:00", 1800, "strength_training", metres=None)
+        day = server.load_day(self.conn, "2026-03-17")
+        self.assertEqual([(s["id"], s["how"], s["points"], s["overlap_s"]) for s in day["sessions"]],
+                         [(4, "average", 90, 1800), (5, "no heart rate", None, 0)])
+        self.assertEqual((day["points"], server.load_day(self.conn, "2026-03-17", "running")["sessions"]), (90, []))
+
+    def test_heart_rate_from_a_copy_of_the_same_session(self):
+        self.workout(6, "2026-03-13 08:00:00", 600, "running")
+        self.workout(7, "2026-03-13 08:00:00", 600, "running", "Strava", avg_hr=165, duplicate_of=6)
+        self.conn.execute("INSERT INTO routes (activity_id, n_points, hr_hist) VALUES (7, 1, '{\"185\": 600}')")
+        self.assertEqual([(s["id"], s["points"], s["how"]) for s in server.load_day(self.conn, "2026-03-13")["sessions"]],
+                         [(6, 50, "samples")])
+
+    def test_notes_change_only_what_was_sent(self):
+        server.save_note(self.conn, 1, {"effort": "race", "official_distance_m": 5000.0, "official_seconds": 1500.0})
+        server.save_note(self.conn, 1, {"counting": "exclude"})
+        self.assertEqual(server.user_notes(self.conn)[1], {"effort": "race", "official_distance_m": 5000, "official_seconds": 1500,
+                                                           "counting": "exclude"})
+        self.assertEqual(server.load_day(self.conn, "2026-03-14")["sessions"][0]["how"], "left out")
+        server.save_note(self.conn, 1, dict.fromkeys(server.NOTE_FIELDS))
+        self.assertEqual(server.user_notes(self.conn), {})
+        with self.assertRaises(LookupError):
+            server.save_note(self.conn, 999, {"effort": "race"})
+
+    def test_settings(self):
+        self.assertEqual(server.training_settings(self.conn)["units"], "metric")
+        pull.upsert_raw(self.conn, "profile_settings", "static", {"userData": {"measurementSystem": "statute_us"}}, SEEN)
+        self.assertEqual((lambda s: (s["units"], s["units_chosen"]))(server.training_settings(self.conn)), ("imperial", False))
+        server.save_settings(self.conn, {"units": "metric", "max_hr.general": None, "max_hr.swimming": 170})
+        got = server.training_settings(self.conn)
+        self.assertEqual((got["units"], got["units_chosen"], got["max_hr_chosen"]), ("metric", True, {"swimming": 170}))
+        self.assertEqual((got["max_hr"]["swimming"]["bpm"], got["max_hr"]["running"]["bpm"]), (170, None))
+        self.conn.execute("UPDATE raw_json SET payload = '[1]'")
+        server.save_settings(self.conn, {"units": None})
+        self.assertEqual(server.training_settings(self.conn)["units"], "metric", "an unreadable profile isn't a problem")
+
+    def test_no_heart_rate_at_all(self):
+        server.save_settings(self.conn, {"max_hr.general": None})
+        got = server.training_load(self.conn)
+        self.assertEqual((got["found"], got["coverage"]["none"]), (False, 4))
+        self.assertEqual(server.build_training(self.conn)["weeks"][-1]["seconds"], 7200, "time still counts")
+
 if __name__ == "__main__":
     unittest.main()
