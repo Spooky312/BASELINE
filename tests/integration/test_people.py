@@ -291,6 +291,15 @@ class AdvancedMetrics(PersonTest):
             self.assertEqual(row["value"] is None, row["state"] == "not_enough", who)
             self.srv.stop()
 
+    def test_critical_speed_from_real_files(self):
+        """Everyone else runs at a steady pace, so without this nobody would get a number."""
+        self.person("pro_runner")
+        got = self.graph("running", "critical_speed", days=0)
+        row, = got["rows"]
+        self.assertEqual([(u["distance"], u["seconds"]) for u in row["used"]], [(400, 56), (800, 124), (5000, 860)])
+        self.assertEqual((row["state"], row["value"]), ("rough", 175.0))      # slope 2,272,267 / 397,578 = 5.715 m/s
+        self.assertEqual([(p["value"], p["state"]) for p in got["points"]], [(175.0, "rough")])
+
     def test_critical_power_isnt_offered(self):
         self.person("pro_cyclist")
         self.assertEqual(self.call("/api/derived?sport=cycling&name=critical_power")[0], 400)

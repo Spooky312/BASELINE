@@ -114,6 +114,8 @@ def pro_runner(p: Person):
         if day % 7 < 5:
             p.run(day, 8, 270, 130, every=15, at="17:00:00")
     p.race(p.run(20, 10, 172, 186, every=2, at="12:00:00"), metres=10_000, seconds=1695)
+    p.run(12, 0.45, 140, 188, every=1, at="12:00:00")          # fast 400 and 800 m efforts, for critical speed
+    p.run(12, 0.9, 155, 192, every=1, at="12:30:00")
 
 
 def ultra_runner(p: Person):
