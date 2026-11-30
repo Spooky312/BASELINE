@@ -2,7 +2,7 @@
    Today (the morning check) · Trends (the weekly review) · Workouts (after a
    session) · Data (curiosity) · Sources (setup, kept out of the way). */
 (function () {
-const { html, useState, useEffect, useMemo, useRef, useWidth, nf, dur, clock, ago, dayLabel, timeOf, pretty, esc,
+const { html, useState, useEffect, useMemo, useRef, useWidth, nf, dur, clock, ago, dayLabel, isoDay, mondayOf, timeOf, pretty, esc,
   metaOf, fmtVal, unitOf, CountUp, useFetch, press, Readout, Icon, Badge, Dial, RangeBar, Sparkline, LineChart,
   Bars, Donut, typeColor, typeIcon, RouteThumb, RouteMap, MapModal, Skel, Delta, SourceChip } = window.H;
 
@@ -95,6 +95,7 @@ function BodyCheck({ s, nav }) {
       const v = sr[k], m = metaOf(k), pos = v.position, stale = v.stale_days > 2;
       const chip = !v.baseline ? html`<span class="chip" title="Needs 7+ days in the last 30 to learn your usual range">learning</span>`
         : stale ? html`<span class="chip">${`${v.stale_days}d old`}</span>`
+        : !pos ? html`<span class="chip" title="Today isn't over, so this isn't compared yet">so far</span>`
         : pos.status === "usual" ? html`<span class="chip usual">usual</span>`
         : html`<span class=${"chip " + (pos.favourable ? "good" : "watch")}>${pos.status}</span>`;
       const value = html`${fmtVal(k, v.latest, v.unit)}<span class="dim" style=${{ fontSize: "12px", fontWeight: 600, marginLeft: "3px" }}>${unitOf(k, v.latest, v.unit) === "ml/kg/min" ? "" : unitOf(k, v.latest, v.unit)}</span>`;
@@ -265,10 +266,10 @@ function WeeklyVolume({ t, nav }) {
       <div class="seg" role="radiogroup" aria-label="Measure weekly volume by">${Object.entries(VOLUME).map(([k, x]) => html`<button key=${k} role="radio"
           aria-checked=${mode === k} class=${mode === k ? "on" : ""} onClick=${() => setMode(k)} style=${{ padding: "5px 12px" }}>${x.label}</button>`)}</div>
     </div>
-    <div class="dim" style=${{ fontSize: "12px", marginTop: "6px" }}>${`${M.unit} · dashed = average`}</div>
+    <div class="dim" style=${{ fontSize: "12px", marginTop: "6px" }}>${`${M.unit} · dashed = average of finished weeks`}</div>
     <div style=${{ marginTop: "8px" }}><${Bars} key=${mode} data=${weeks} value=${M.v} label=${w => w.label}
-       color=${M.color} fmt=${M.fmt} hint="Tap a week for details"
-       detail=${w => html`<strong style=${{ color: "var(--text)" }}>${`Week of ${w.label}`}</strong>${` · ${dur(w.seconds)} · ${w.sessions} session${w.sessions === 1 ? "" : "s"} · ${nf(w.meters / 1000, 1)} km · effort ${nf(w.effort || 0)}`
+       color=${M.color} fmt=${M.fmt} hint="Tap a week for details" unfinished=${true}
+       detail=${w => html`<strong style=${{ color: "var(--text)" }}>${`Week of ${w.label}${w === weeks[weeks.length - 1] ? " (so far)" : ""}`}</strong>${` · ${dur(w.seconds)} · ${w.sessions} session${w.sessions === 1 ? "" : "s"} · ${nf(w.meters / 1000, 1)} km · effort ${nf(w.effort || 0)}`
          + (mode === "effort" && (w.no_hr || w.estimated) ? ` (${[w.estimated && `${w.estimated} from average HR`, w.no_hr && `${w.no_hr} without heart rate`].filter(Boolean).join(", ")})` : "")}`}
        action=${w => w.sessions ? { label: "View workouts", onClick: () => nav(`workouts?${qs({ from: w.start, to: w.end })}`) } : null}/></div>
     ${mode === "effort" && html`<div class="dim" style=${{ fontSize: "11.5px", marginTop: "8px", lineHeight: 1.45 }}>
@@ -282,8 +283,8 @@ function Trends({ state, nav, prefs, openCustomise }) {
   const [heatDay, setHeatDay] = useState(null);
   const hidden = prefs.trends?.hidden || [];
   const tiles = [...ACTIVITY, ...BODY].filter(k => series[k]?.count > 0 && !hidden.includes(k));
-  const wk = t.this_week || {}, lw = t.last_week || {};
-  const monday = (() => { const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.toISOString().slice(0, 10); })();
+  const wk = t.this_week || {}, lw = t.last_week_so_far || {};      // the same days of both weeks
+  const monday = mondayOf(new Date());
   return html`<div class="page">
     <div style=${{ display: "flex", alignItems: "flex-end", gap: "12px" }}>
       <div style=${{ flex: 1 }}><div class="hello">Your review</div><h1 class="page-title">Trends</h1></div>
@@ -306,7 +307,7 @@ function Trends({ state, nav, prefs, openCustomise }) {
           <div class="stat" key=${k} ...${press(() => nav(`workouts?${qs({ from: monday })}`), `${k} this week: view workouts`)}>
             <div class="k">${k} · this week</div><div class="v">${v}</div>
             ${prev != null ? html`<div class="d" style=${{ color: (cur || 0) >= prev ? "var(--good)" : "var(--muted)", display: "flex", alignItems: "center", gap: "3px" }}>
-              <${Icon} name=${(cur || 0) >= prev ? "up" : "down"} size=${11} stroke=${2.6}/>${`last week ${f(prev)}`}</div>` : ""}
+              <${Icon} name=${(cur || 0) >= prev ? "up" : "down"} size=${11} stroke=${2.6}/>${`${f(prev)} by now last week`}</div>` : ""}
           </div>`)}
       </div>
       <div class="grid g2 stack" style=${{ marginTop: "12px", gridTemplateColumns: "minmax(0,1.6fr) minmax(0,1fr)" }}>
@@ -350,7 +351,7 @@ function Heat({ perDay, sel, onSelect, nav }) {
       <span class="label">53 weeks</span><span class="dim" style=${{ fontSize: "12px" }}>${`${active} active days · tap a day`}</span></div>
     <div style=${{ overflowX: "auto" }}><div class="heat" style=${{ minWidth: "640px" }}>
       ${days.map((d, i) => {
-        const key = d.toISOString().slice(0, 10), r = perDay[key];
+        const key = isoDay(d), r = perDay[key];
         const future = d > today, a = r ? .3 + .7 * Math.min(1, r.seconds / hi) : 0;
         return html`<i key=${key} class=${future ? "" : "hit" + (sel === key ? " on" : "")}
           ...${future ? {} : r ? press(() => onSelect(sel === key ? null : key), `${key}: ${dur(r.seconds)}`) : { onClick: () => onSelect(sel === key ? null : key) }}
@@ -580,8 +581,9 @@ function Workout({ id, nav }) {
     ["Elapsed time", hms(w.elapsed_s || r?.elapsed_s || w.duration_s)], r?.gap_pace && ["Grade-adjusted pace", clock(r.gap_pace) + " /km"],
     elev != null && ["Elevation gain", nf(elev) + " m"], w.calories && ["Active energy", nf(w.calories) + " kcal"],
     w.avg_hr && ["Avg heart rate", Math.round(w.avg_hr) + " bpm"], w.max_hr && ["Max heart rate", Math.round(w.max_hr) + " bpm"],
-    sensors.cadence && ["Avg cadence", Math.round(sensors.cadence.avg) + " spm"], sensors.power && ["Avg power", Math.round(sensors.power.avg) + " W"],
+    sensors.cadence && ["Avg cadence", Math.round(sensors.cadence.avg) + (/cycl|bik|ride|bmx|mtb/.test(w.type) ? " rpm" : " spm")], sensors.power && ["Avg power", Math.round(sensors.power.avg) + " W"],
     sensors.stride && ["Avg stride", nf(sensors.stride.avg, 2) + " m"], fastest && ["Best km", clock(fastest) + " /km"],
+    q?.distance_off && ["GPS distance", `${nf(r.distance_m / 1000, 2)} km: more than 2 % off your watch, so best efforts may be off too`],
     w.efficiency && ["Aerobic decoupling", `${w.efficiency.decoupling > 0 ? "+" : ""}${w.efficiency.decoupling} %`],
     w.temp_c != null && ["Temperature", nf(w.temp_c, 0) + " °C"],
   ].filter(Boolean);
@@ -773,7 +775,7 @@ function Metric({ name, field, nav }) {
     ${d?.found && html`<div class="card pad rise" style=${{ marginTop: "16px" }}>
       <div style=${{ display: "flex", alignItems: "flex-end", gap: "14px", flexWrap: "wrap" }}>
         <div style=${{ flex: 1 }}>
-          <div class="label">${`Latest · ${dayLabel(d.latest_date, true)}`}</div>
+          <div class="label">${`Latest · ${dayLabel(d.latest_date, true)}${d.so_far ? " so far" : ""}`}</div>
           <div style=${{ marginTop: "3px" }}><span class="big" style=${{ fontSize: "46px", color: m.ink }}><${CountUp} value=${d.latest} format=${v => fmtVal(key, v, d.unit)}/></span>
             <span class="unit" style=${{ fontSize: "18px" }}>${unitOf(key, d.latest, d.unit)}</span></div>
           ${d.stale_days > 2 && html`<div style=${{ color: "var(--watch)", fontSize: "13px", fontWeight: 650, marginTop: "2px" }}>${`Most recent reading is ${d.stale_days} days old`}</div>`}

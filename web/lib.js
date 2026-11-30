@@ -112,6 +112,10 @@ function dayLabel(iso, withYear) {
   if (withYear || d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
   return d.toLocaleDateString(undefined, opts);
 }
+// Your own calendar day as YYYY-MM-DD. toISOString() would give the UTC day,
+// which is the wrong one for part of every day outside the UK.
+const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const mondayOf = d => isoDay(new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7)));
 const timeOf = (iso) => (iso || "").slice(11, 16);
 const pretty = (t) => (t || "other").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
 const esc = (s) => String(s ?? "");
@@ -478,7 +482,7 @@ function LineChart({ points, rolling, color, fmt, height = 220, band, onPick, ma
 
 /* Bars. Hover to read, click to select; `detail(d)` describes a bar and
    `action(d)` can return { label, onClick } for a follow-up (e.g. open workouts). */
-function Bars({ data, value, label, color, height = 140, fmt, highlightLast = true, detail, action, onSelect, hint }) {
+function Bars({ data, value, label, color, height = 140, fmt, highlightLast = true, detail, action, onSelect, hint, unfinished = false }) {
   const [box, W] = useWidth();
   const [hover, setHover] = useState(null);
   const [sel, setSel] = useState(null);
@@ -488,7 +492,8 @@ function Bars({ data, value, label, color, height = 140, fmt, highlightLast = tr
   const vals = data.map(value);
   const max = Math.max(...vals.map(v => v || 0), 1);
   const bw = (W - gap * (data.length - 1)) / data.length;
-  const defined = vals.filter(v => v != null);
+  // A period that isn't over yet would drag the average down.
+  const defined = (unfinished && vals.length > 1 ? vals.slice(0, -1) : vals).filter(v => v != null);
   const avg = defined.reduce((a, b) => a + b, 0) / Math.max(1, defined.length);
   const every = Math.max(1, Math.ceil(data.length / Math.max(3, Math.floor(W / 46))));
   const focus = hover ?? sel;
@@ -762,7 +767,7 @@ function SourceChip({ src }) {
 }
 
 window.H = { html, useState, useEffect, useRef, useMemo, useCallback, reduced,
-  nf, dur, clock, ago, dayLabel, timeOf, pretty, esc, M, metaOf, fmtVal, unitOf,
+  nf, dur, clock, ago, dayLabel, isoDay, mondayOf, timeOf, pretty, esc, M, metaOf, fmtVal, unitOf,
   useCountUp, CountUp, useFetch, useMounted, useWidth, isDark, press, Readout,
   Icon, Badge, Arc, Ring, Dial, RangeBar, BrandMark, Sparkline, LineChart, Bars, Donut,
   typeColor, typeIcon, RouteThumb, RouteMap, MapModal, Skel, Delta, SourceChip, haversine };

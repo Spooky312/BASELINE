@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import http.client
+import json
 import unittest
 
 from common import CommandTest, ServerTest, fixture_dir
 from fake_garmin import FakeGarmin
-from test_import import WATCH, ImportTest, at
+from test_import import WATCH, ImportTest, Q, at, rec
 from test_sync import DAYS
 
 HUGE = "99999999999"
@@ -131,8 +132,37 @@ class OddImportValues(ImportTest):
         self.assertEqual(self.rows("SELECT duration_s, elevation_gain_m FROM activities"), [(600, None)])
 
 
+class SportsFromARealImport(ImportTest):
+    """Found while auditing the numbers: run through the real importer, start to finish."""
+
+    @staticmethod
+    def sport(kind, start, end, route=None, source="Watch"):
+        ref = f'<WorkoutRoute><FileReference path="/workout-routes/{route}"/></WorkoutRoute>' if route else ""
+        return (f'<Workout workoutActivityType="HKWorkoutActivityType{kind}" sourceName="{source}" duration="10" '
+                f'durationUnit="min" startDate="{at(start)}" endDate="{at(end)}">{ref}</Workout>')
+
+    def test_steps_taken_during_a_ride_arent_its_cadence(self):
+        """Apple step counts were stored as a bike's cadence."""
+        # 07:00 in +0530 is 01:30 UTC, when good.gpx starts. A step sample every minute.
+        steps = [rec(Q + "StepCount", f"2026-03-05 07:{m:02d}", f"2026-03-05 07:{m + 1:02d}", 160) for m in range(10)]
+        for kind, want in (("Running", True), ("Cycling", False)):
+            with self.subTest(kind=kind):
+                self.db.unlink(missing_ok=True)
+                self.load(self.export(*steps, self.sport(kind, "2026-03-05 07:00", "2026-03-05 07:10", "good.gpx")))
+                (sensors, points), = self.rows("SELECT sensors, n_points FROM routes")
+                self.assertEqual((points, "cadence" in json.loads(sensors)), (60, want))
+
+    def test_one_session_saved_as_two_sports_counts_once(self):
+        """A watch's "other" and an app's strength session were both counted."""
+        self.load(self.export(self.sport("Other", "2026-03-05 18:00", "2026-03-05 18:10"),
+                              self.sport("TraditionalStrengthTraining", "2026-03-05 18:00", "2026-03-05 18:10", source="Gym app")))
+        self.assertEqual(self.rows("SELECT type FROM activities WHERE duplicate_of IS NULL"), [("strength_training",)])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM activities"), [(2,)], "nothing is deleted")
+
+
 # Imported to build exports, not to run their tests again here.
 del ImportTest
+
 
 if __name__ == "__main__":
     unittest.main()

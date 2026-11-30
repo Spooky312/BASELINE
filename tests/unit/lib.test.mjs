@@ -130,3 +130,18 @@ test("unknown sports and metrics still get a colour and an icon", () => {
   const { typeColor, typeIcon, metaOf } = load().H;
   for (const value of [typeColor("chess"), typeIcon("chess"), metaOf("chess").icon, metaOf("chess").color]) assert.ok(value);
 });
+
+// Regression: toISOString() gave the UTC date, so Monday became Sunday before
+// 08:00 in UTC+8, and the wrong day every evening in the Americas.
+test("a date is your own calendar day, whatever the time zone", () => {
+  const was = process.env.TZ;
+  try {
+    for (const [tz, hour] of [["Asia/Singapore", 0], ["Asia/Singapore", 7], ["America/Los_Angeles", 23], ["Pacific/Auckland", 12], ["UTC", 0]]) {
+      process.env.TZ = tz;
+      const { isoDay, mondayOf } = load().H;
+      assert.equal(isoDay(new Date(2026, 2, 16, hour, 30)), "2026-03-16", tz);
+      assert.equal(mondayOf(new Date(2026, 2, 18, hour, 30)), "2026-03-16", tz);
+      assert.equal(mondayOf(new Date(2026, 2, 22, hour, 30)), "2026-03-16", `${tz}: Sunday belongs to the week before`);
+    }
+  } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; }
+});
