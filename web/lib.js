@@ -222,7 +222,7 @@ const readClock = text => {
 const SHOW = {
   race_time: v => raceClock(v), ratio: v => nf(v, 2), percent: v => `${nf(v, 1)} %`, change: v => `${signed(v)} %`,
   strokes_min: v => `${nf(v, 1)} strokes/min`, per_stroke: (v, p) => `${nf(v, 2)} ${p?.unit || "m"}`, swolf: v => nf(v, 1),
-  rpm: v => `${nf(v)} rpm`, wkg: v => `${nf(v, 2)} W/kg`, spm: v => `${nf(v)} steps/min`, watts: v => `${nf(v)} W`, ms: v => `${nf(v)} ms`, cm: v => `${nf(v, 1)} cm`, metres: v => `${nf(v, 2)} m`,
+  times: v => `${nf(v, 2)}×`, rpm: v => `${nf(v)} rpm`, wkg: v => `${nf(v, 2)} W/kg`, spm: v => `${nf(v)} steps/min`, watts: v => `${nf(v)} W`, ms: v => `${nf(v)} ms`, cm: v => `${nf(v, 1)} cm`, metres: v => `${nf(v, 2)} m`,
   distance: v => kmOrMiles(v), distance_m: v => units === "imperial" ? `${nf(v / 0.9144)} yd` : `${nf(v)} m`,
   duration: v => dur(v), count: v => nf(v), kcal: v => `${nf(v)} kcal`, points: v => nf(v), zones: v => dur(v * 60),
   pace: paceText, speed: v => units === "imperial" ? `${nf(v * 3600 / MILE, 1)} mph` : `${nf(v * 3.6, 1)} km/h`,

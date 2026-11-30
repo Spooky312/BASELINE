@@ -28,6 +28,14 @@ function Missing({ m }) {
       <div class="num" style=${{ fontSize: "12px", marginTop: "4px" }}>${`${m.progress.have} of ${m.progress.need}`}</div></div>`}</div>`;
 }
 
+/* A warning that has to be read with the number, so it's never behind a tap. */
+function Warning({ text }) {
+  return text ? html`<div role="note" class="note" style=${{ fontSize: "12.5px", lineHeight: 1.5, marginTop: "10px" }}>${text}</div>` : null;
+}
+
+/* The two amounts a ratio compares. */
+const compared = (m, p) => m.amount_fmt && p ? `${show(m.amount_fmt, p.week)} in 7 days, against ${show(m.amount_fmt, p.usual)} a week before` : null;
+
 function HowItWorks({ how, extra }) {
   return html`<details style=${{ marginTop: "12px", fontSize: "13px" }}><summary style=${{ cursor: "pointer", fontWeight: 650, padding: "6px 0" }}>How this works</summary>
     <dl style=${{ margin: "4px 0 0", lineHeight: 1.5 }}>
@@ -120,8 +128,9 @@ function MetricCard({ card, sport, nav, i }) {
     ${card.state === "not_enough" ? html`<${Missing} m=${card}/>` : card.rows ? html`<${ResultRows} rows=${card.name === "best_efforts" ? card.rows.slice(-4) : card.rows.slice(0, 5)} nav=${nav} brief=${true}/>` : p && html`<div>
       <div class="big" style=${{ fontSize: "25px" }}>${show(card.fmt, p.value, p)}</div>
       <div class="dim" style=${{ fontSize: "12px", marginBottom: "8px" }}>${[week ? (p.so_far ? "this week so far" : `week of ${dayMonth(p.date)}`) : dayLabel(p.start || p.date, true),
-        card.groups?.length > 1 && p.group, card.previous && `last week ${show(card.fmt, card.previous.value, card.previous)}`].filter(Boolean).join(" · ")}</div>
-      <${Recent} card=${card} color=${color}/></div>`}
+        card.groups?.length > 1 && p.group, card.previous && `last week ${show(card.fmt, card.previous.value, card.previous)}`, compared(card, p)].filter(Boolean).join(" · ")}</div>
+      ${!card.warning && html`<${Recent} card=${card} color=${color}/>`}</div>`}
+    <${Warning} text=${card.warning}/>
   </div>`;
 }
 
@@ -229,7 +238,7 @@ function TrainingMetric({ arg, query, nav }) {
   const groups = m.groups || [], current = groups.includes(group) ? group : groups[0];
   const points = groups.length ? m.points.filter(p => p.group === current) : m.points;
   const fmt = v => show(m.fmt, v, points[points.length - 1]), last = points[points.length - 1];
-  const open = p => p.id ? { label: "Open workout", onClick: () => nav("workout/" + p.id) }
+  const open = p => m.shown_by === "day" ? { label: "Open day", onClick: () => nav("day/" + p.date) } : p.id ? { label: "Open workout", onClick: () => nav("workout/" + p.id) }
     : { label: "View week", onClick: () => nav(`workouts?from=${p.date}&to=${p.end}`) };
   const weekName = p => `Week of ${dayMonth(p.date)}${p.so_far ? " (so far)" : ""}`;
   const seg = (items, value, set, label) => html`<div class="seg" role="group" aria-label=${label}>${items.map(([v, l]) => html`<button key=${v} class=${value === v ? "on" : ""}
@@ -246,7 +255,9 @@ function TrainingMetric({ arg, query, nav }) {
       ${m.rows?.some(r => r.kind) && html`<span class="label">How your estimates have changed</span>`}
       <div style=${{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
         <div>${last && html`<div class="label">${m.shown_by === "week" ? weekName(last) : `Latest · ${dayLabel(last.start || last.date, true)}`}</div>
-          <div class="big" style=${{ fontSize: "32px" }}>${show(m.fmt, last.value, last)}</div>`}</div><${Level} state=${m.state}/></div>
+          <div class="big" style=${{ fontSize: "32px" }}>${show(m.fmt, last.value, last)}</div>
+          ${compared(m, last) && html`<div class="muted" style=${{ fontSize: "13px" }}>${compared(m, last)}</div>`}`}</div><${Level} state=${m.state}/></div>
+      <${Warning} text=${m.warning}/>
       <div style=${{ display: "flex", gap: "8px", flexWrap: "wrap", margin: "12px 0 6px" }}>
         ${m.by.length > 1 && seg(m.by.map(b => [b, b === "week" ? "Each week" : "Each workout"]), m.shown_by, setBy, "Show")}
         ${m.state !== "hidden" && m.state !== "not_enough" && seg(PERIODS, period, setDays, "Period")}</div>
@@ -259,11 +270,11 @@ function TrainingMetric({ arg, query, nav }) {
         : m.shown_by === "week" && ADDS_UP.has(m.fmt) ? html`<${Bars} data=${points} value=${p => p.value} color=${color} fmt=${fmt} height=${170} loading=${loading} name=${m.label}
             unfinished=${!!last.so_far} label=${p => dayMonth(p.date)} action=${open} hint="Dashed: average of finished weeks"
             detail=${p => html`<strong style=${{ color: "var(--text)" }}>${fmt(p.value)}</strong>${` · ${weekName(p)} · ${p.n} workout${p.n === 1 ? "" : "s"}`}`}/>`
-        : html`<${LineChart} points=${points} kind=${m.shown_by === "week" ? "line" : "dots"} color=${color} fmt=${fmt} loading=${loading} label=${m.label} height=${220}
+        : html`<${LineChart} points=${points} kind=${m.shown_by === "session" ? "dots" : "line"} color=${color} fmt=${fmt} loading=${loading} label=${m.label} height=${220}
             axis=${v => fmt(v).split(" ")[0]} invert=${FASTER_IS_LOWER.has(m.fmt)} action=${open} refs=${m.refs}
             describe=${p => [p.so_far && "so far", p.how === "average" && "estimated from average heart rate", p.pace && show("pace", p.pace),
               m.fmt === "strokes_min" && `${show("per_stroke", p.per_stroke, p)} a stroke`, m.fmt === "per_stroke" && show("strokes_min", p.rate),
-              p.longest && `${kmOrMiles(p.metres)}, against ${kmOrMiles(p.longest)} before`, p.note].filter(Boolean).join(" · ")}/>`}
+              compared(m, p), p.longest && `${kmOrMiles(p.metres)}, against ${kmOrMiles(p.longest)} before`, p.note].filter(Boolean).join(" · ")}/>`}
       ${FASTER_IS_LOWER.has(m.fmt) && points.length > 0 && html`<div class="dim" style=${{ fontSize: "12px" }}>Higher on the graph is faster.</div>`}
       ${m.reason && m.state !== "not_enough" && html`<div class="note info" style=${{ marginTop: "10px", fontSize: "13px" }}>${m.reason}</div>`}
       ${m.coverage && html`<div class="muted" style=${{ fontSize: "12.5px", marginTop: "8px" }}>${`Heart rate on ${m.coverage.samples + m.coverage.average} of ${m.coverage.sessions} workouts.`}</div>`}
