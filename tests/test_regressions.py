@@ -52,7 +52,9 @@ class StaticFilesTest(unittest.TestCase):
                 conn.close()
 
 
-class PageTest(unittest.TestCase):
+class Pages(unittest.TestCase):
+    """A browser and a server for page tests. No tests of its own."""
+
     @classmethod
     def setUpClass(cls):
         fx = fixture_dir()
@@ -76,6 +78,8 @@ class PageTest(unittest.TestCase):
             page.route(f"https://{host}/**", lambda r: r.fulfill(status=200, content_type="image/png", body=PNG))
         return page
 
+
+class PageTest(Pages):
     def test_sync_icon_spins_in_place(self):
         """The icon's wrapper was 0x0, so the icon circled a corner."""
         page = self.page(1280, 800)
@@ -205,12 +209,163 @@ class PageTest(unittest.TestCase):
     def test_tapping_load_shows_that_days_workouts(self):
         page = self.page(390, 844)
         page.goto(self.srv.base + "/#/trends")
-        chart = page.get_by_role("img", name="Training load:")
+        chart = page.get_by_role("slider", name="Training load:")
         chart.scroll_into_view_if_needed()
         chart.click(position={"x": 250, "y": 60})
         page.get_by_role("button", name="Open day").wait_for()
         for label in ("Long-term load", "Short-term load", "Balance"):
             self.assertTrue(page.get_by_text(label, exact=True).count(), label)
+
+
+class ChartTest(Pages):
+    """Charts were confusing when the period changed, and hard to use on a phone."""
+
+    def chart(self, page, route="metric/steps"):
+        page.goto(f"{self.srv.base}/#/{route}")
+        chart = page.get_by_role("slider").first
+        chart.wait_for()
+        page.wait_for_load_state("networkidle")
+        chart.scroll_into_view_if_needed()
+        return chart
+
+    @staticmethod
+    def lines(page):
+        return page.eval_on_selector_all('[role="slider"] path[data-line]', """els => els.map(e =>
+            [e.dataset.line, Number(getComputedStyle(e).opacity), getComputedStyle(e).visibility])""")
+
+    def period(self, page, name):
+        page.get_by_role("button", name=name, exact=True).first.click()
+        page.wait_for_load_state("networkidle")
+        page.wait_for_function("() => !document.querySelector('[data-loading=\"true\"]')")
+
+    def test_every_period_shows_one_full_strength_line(self):
+        """From 3M up, the line faded to 40 % under a thick average that started from scratch in each period."""
+        page = self.page(390, 844)
+        self.chart(page)
+        for name in ("1M", "3M", "1Y", "All", "1M"):
+            self.period(page, name)
+            self.assertEqual(self.lines(page), [["main", 1, "visible"]], name)
+        self.assertFalse(page.get_by_text("30-day average").count())
+
+    def test_nothing_moves_when_the_period_changes(self):
+        """The old period's line slowly turned into the new one."""
+        ctx = self.browser.new_context(viewport={"width": 390, "height": 844}, reduced_motion="no-preference")
+        self.addCleanup(ctx.close)
+        page = ctx.new_page()
+        self.chart(page)
+        page.wait_for_timeout(1500)
+        shapes = page.evaluate("""async () => {
+            const seen = new Set(), button = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '1Y');
+            const stop = performance.now() + 1500;
+            button.click();
+            while (performance.now() < stop) {
+                await new Promise(requestAnimationFrame);
+                for (const p of document.querySelectorAll('[role="slider"] path[fill="none"]')) seen.add(p.getAttribute('d'));
+            }
+            return seen.size; }""")
+        self.assertLessEqual(shapes, 2, "only the old line, then the new one")
+
+    def test_hrv_keeps_its_trend_line_in_every_period(self):
+        page = self.page(390, 844)
+        self.chart(page, "metric/hrv")
+        for name in ("1M", "3M", "All"):
+            self.period(page, name)
+            self.assertEqual({line[0] for line in self.lines(page)}, {"trend"}, name)
+            self.assertGreater(page.locator('[role="slider"] circle[data-reading]').count(), 10)
+
+    def test_only_one_shaded_band_and_no_cut_off_labels(self):
+        """Two green bands overlapped, and the label ran off the edge."""
+        page = self.page(390, 844)
+        self.chart(page)
+        self.assertEqual(page.locator('[role="slider"] [data-band]').count(), 1)
+        self.assertEqual(page.eval_on_selector_all('[role="slider"] text', """els => els.filter(e => {
+            const t = e.getBoundingClientRect(), c = e.ownerSVGElement.getBoundingClientRect();
+            return t.left < c.left - 1 || t.right > c.right + 1; }).map(e => e.textContent)"""), [])
+        page.get_by_text("where the mortality benefit levels off").first.wait_for()
+
+    def test_every_day_can_be_picked_on_a_phone(self):
+        """A finger covers about 10 days of a 3-month chart, so one step must move exactly one day."""
+        page = self.page(375, 812)
+        chart = self.chart(page)
+        total = int(chart.get_attribute("aria-valuemax"))
+        self.assertGreater(total, 80)
+        back, on = page.get_by_role("button", name="Previous point").first, page.get_by_role("button", name="Next point").first
+        back.click()
+        for button in (back, on, page.get_by_role("button", name="Clear selection")):
+            box = button.bounding_box()
+            self.assertGreaterEqual(min(box["width"], box["height"]), 44)
+        seen = [chart.get_attribute("aria-valuetext")]
+        while not back.is_disabled():
+            back.click()
+            seen.append(chart.get_attribute("aria-valuetext"))
+        self.assertEqual((len(seen), len(set(seen))), (total, total), "every day, once each")
+        on.click()
+        self.assertEqual(chart.get_attribute("aria-valuetext"), seen[-2])
+        self.assertIn(page.get_by_test_id("picked").first.inner_text().split(" · ")[0], seen[-2])
+
+    def test_dragging_picks_points_and_the_choice_stays(self):
+        page = self.page(375, 812)
+        chart = self.chart(page)
+        box = chart.bounding_box()
+        middle = box["y"] + box["height"] / 2
+        page.mouse.move(box["x"] + 100, middle)
+        page.mouse.down()
+        picked = []
+        for x in (140, 190, 240):
+            page.mouse.move(box["x"] + x, middle)
+            picked.append(int(chart.get_attribute("aria-valuenow")))
+        page.mouse.up()
+        page.mouse.move(2, 2)
+        self.assertEqual(picked, sorted(set(picked)))
+        self.assertEqual(int(chart.get_attribute("aria-valuenow")), picked[-1])
+        self.assertLess(page.get_by_test_id("picked").first.bounding_box()["y"], chart.bounding_box()["y"], "a finger mustn't cover it")
+        page.get_by_role("button", name="Clear selection").click()
+        self.assertFalse(page.get_by_role("button", name="Clear selection").count())
+
+    def test_a_touch_still_scrolls_the_page(self):
+        ctx = self.browser.new_context(viewport={"width": 375, "height": 700}, has_touch=True, is_mobile=True, reduced_motion="reduce")
+        self.addCleanup(ctx.close)
+        page = ctx.new_page()
+        chart = self.chart(page)
+        self.assertEqual(chart.evaluate("e => getComputedStyle(e).touchAction"), "pan-y")
+        box, start = chart.bounding_box(), page.evaluate("scrollY")
+        x, y = box["x"] + 150, box["y"] + box["height"] - 30
+        cdp = ctx.new_cdp_session(page)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+        for step in range(1, 9):
+            cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": y - step * 18}]})
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        page.wait_for_timeout(500)
+        self.assertGreater(page.evaluate("scrollY"), start + 40)
+        self.assertFalse(page.get_by_role("button", name="Clear selection").count(), "scrolling mustn't pick a point")
+
+    def test_the_keyboard_moves_one_point(self):
+        page = self.page(1280, 800)
+        chart = self.chart(page)
+        chart.focus()
+        page.keyboard.press("End")
+        last = int(chart.get_attribute("aria-valuenow"))
+        self.assertEqual(last, int(chart.get_attribute("aria-valuemax")))
+        page.keyboard.press("ArrowLeft")
+        self.assertEqual(int(chart.get_attribute("aria-valuenow")), last - 1)
+        page.keyboard.press("Home")
+        self.assertEqual(chart.get_attribute("aria-valuenow"), "1")
+        page.keyboard.press("Escape")
+        self.assertFalse(page.get_by_role("button", name="Clear selection").count())
+
+    def test_a_slow_older_reply_never_replaces_a_newer_one(self):
+        page = self.page(390, 844)
+        self.chart(page)
+        held = []
+        page.route("**/api/metric?name=steps&days=365", lambda r: held.append(r))
+        page.get_by_role("button", name="1Y", exact=True).first.click()
+        page.locator('[data-loading="true"]').wait_for()
+        page.get_by_text("Loading…", exact=True).first.wait_for()
+        page.get_by_role("button", name="1M", exact=True).first.click()
+        page.wait_for_function("() => Number(document.querySelector('[role=\"slider\"]').getAttribute('aria-valuemax')) <= 31")
+        held[0].continue_()
+        page.wait_for_timeout(600)
+        self.assertLessEqual(int(page.get_by_role("slider").first.get_attribute("aria-valuemax")), 31)
 
 
 if __name__ == "__main__":

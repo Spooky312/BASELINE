@@ -354,184 +354,221 @@ function Sparkline({ points, color, height = 44, fill = true }) {
   </svg>`;
 }
 
-/* Time series. Hover to read; click or tap to pin a day (onPick receives it).
-   `marks` highlights a set of dates; `pinDate` pins one from outside. */
-function LineChart({ points, rolling, color, fmt, height = 220, band, onPick, marks, pinDate, hint, usual, refs, overlay, flags }) {
+/* ------------------------------------------------- picking a point on a chart
+   Every chart uses the same rules. Drag sideways to move between points (up
+   and down still scrolls the page), use ‹ › or the arrow keys to move exactly
+   one, and tap the same point again or press × to clear it. The choice stays
+   when you lift your finger, and is shown above the chart, not under it. */
+const timeOfPoint = p => new Date(p.start ? p.start.replace(" ", "T") : p.date + "T12:00").getTime();
+
+/* Runs of points to join with a line. A long gap isn't joined, because nothing
+   is known about the days between, and neither are two different devices. */
+function segments(points, gapDays = 14) {
+  const out = [];
+  points.forEach((p, i) => {
+    const prev = points[i - 1];
+    const split = !prev || Math.round((timeOfPoint(p) - timeOfPoint(prev)) / 864e5) > gapDays || (p.src && prev.src && p.src !== prev.src);
+    if (split) out.push([]);
+    out[out.length - 1].push(i);
+  });
+  return out;
+}
+
+/* Index of the x position closest to px. xs is in order. */
+function nearest(xs, px) {
+  if (!xs.length) return null;
+  let lo = 0, hi = xs.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (xs[mid] < px) lo = mid; else hi = mid; }
+  return px - xs[lo] <= xs[hi] - px ? lo : hi;
+}
+
+function usePicker(count, { resetKey, onPick } = {}) {
+  const [sel, setSel] = useState(null);
   const [hover, setHover] = useState(null);
-  const [pin, setPin] = useState(null);
+  const drag = useRef(null);
+  const last = useRef(null);
+  useEffect(() => { setSel(null); setHover(null); last.current = null; }, [resetKey]);
+  const choose = i => { setSel(i); if (i !== last.current) { last.current = i; onPick && onPick(i); } };
+  const step = by => choose(Math.max(0, Math.min(count - 1, sel == null ? count - 1 : sel + by)));
+  // indexAt(event) says which point is under the pointer.
+  const on = indexAt => ({
+    onPointerDown: e => {
+      if (e.button > 0) return;
+      drag.current = { x: e.clientX, y: e.clientY, at: indexAt(e), before: sel, moved: false };
+      if (e.pointerType === "mouse") { try { e.currentTarget.setPointerCapture(e.pointerId); } catch {} }
+    },
+    onPointerMove: e => {
+      const d = drag.current;
+      if (!d) { if (e.pointerType === "mouse") setHover(indexAt(e)); return; }
+      // Wait for a sideways move, so scrolling never picks anything.
+      if (!d.moved && Math.abs(e.clientX - d.x) < 5) return;
+      if (!d.moved && Math.abs(e.clientY - d.y) > Math.abs(e.clientX - d.x)) return;
+      d.moved = true;
+      setHover(null);
+      choose(indexAt(e));
+    },
+    onPointerUp: () => {
+      const d = drag.current;
+      drag.current = null;
+      if (d && !d.moved) choose(d.at === d.before ? null : d.at);
+    },
+    onPointerCancel: () => { const d = drag.current; drag.current = null; if (d?.moved) choose(d.before); },   // the page scrolled instead
+    onPointerLeave: () => setHover(null),
+    onKeyDown: e => {
+      const go = { ArrowLeft: () => step(-1), ArrowRight: () => step(1), Home: () => choose(0), End: () => choose(count - 1), Escape: () => choose(null) }[e.key];
+      if (go) { e.preventDefault(); e.stopPropagation(); go(); }
+    },
+  });
+  const valid = i => i != null && i < count ? i : null;
+  return { sel: valid(sel), shown: valid(hover) ?? valid(sel), step, choose, on, count };
+}
+
+/* What a chart tells screen readers and the keyboard. */
+const sliderProps = (picker, label, text) => ({ role: "slider", tabIndex: 0, "aria-label": label, "aria-valuemin": 1, "aria-valuemax": picker.count,
+  "aria-valuenow": (picker.sel ?? picker.count - 1) + 1, "aria-valuetext": text });
+
+/* The picked point, and the buttons that move it. Always above the chart. */
+function PickBar({ picker, children, hint, action }) {
+  const { sel, count, step, choose } = picker;
+  const button = (name, icon, off, go) => html`<button class="iconbtn pickbtn" aria-label=${name} title=${name} disabled=${off} onClick=${go}><${Icon} name=${icon} size=${18}/></button>`;
+  return html`<div class="pickbar">
+    ${button("Previous point", "chevL", sel === 0 || count < 2, () => step(-1))}
+    <div data-testid="picked" style=${{ flex: 1, minWidth: 0, textAlign: "center", fontSize: "13px", lineHeight: 1.35 }}>
+      ${children ? html`<span>${children}</span>` : html`<span class="dim">${hint || "Drag, tap or use ‹ › to pick a point"}</span>`}
+      ${children && action && sel != null && html`<button class="btn ghost sm" onClick=${action.onClick} style=${{ marginLeft: "6px" }}>${action.label}</button>`}</div>
+    ${button("Next point", "chevR", sel === count - 1 || sel == null || count < 2, () => step(1))}
+    ${sel != null && button("Clear selection", "x", false, () => choose(null))}
+  </div>`;
+}
+
+/* Values over time, on a real time axis.
+   kind "line" joins nearby readings; "dots" never joins them (separate workouts).
+   A `trend` is the main line when smoothing is how a measure should be read
+   (HRV, weight): daily readings are then small dots, in every period.
+   `marks` highlights a set of dates; `pinDate` picks one from outside. */
+function LineChart({ points, color, fmt, height = 220, band, kind = "line", onPick, marks, pinDate, hint, usual, refs, trend, flags, loading,
+                     label = "Chart", invert = false, action, describe }) {
   const [box, W] = useWidth();
+  const key = points && points.length ? `${points.length}|${points[0].date}|${points[points.length - 1].date}` : "";
+  const picker = usePicker(points?.length || 0, { resetKey: key, onPick: i => onPick && onPick(i == null ? null : points[i]) });
   useEffect(() => {
-    if (!pinDate || !points) return;
-    const i = points.findIndex(p => p.date === pinDate);
-    setPin(i >= 0 ? i : null);
-  }, [pinDate, points]);
-  useEffect(() => { setPin(null); }, [points?.length, points?.[0]?.date]);
-  // Morph between ranges: the line's shape (sampled in pixels) tweens from the
-  // previous view to the new one, then secondary lines draw in — staged, as
-  // Heer & Robertson recommend for animated chart transitions.
-  const pkey = points && points.length ? `${points.length}|${points[0].date}|${points[points.length - 1].date}` : "";
-  const shape = useRef(null), prevShape = useRef(null), prevKey = useRef(pkey);
-  const [morph, setMorph] = useState(null);
-  const mounted = useRef(false);                 // draw the line in once, never again
-  useEffect(() => { const t = setTimeout(() => { mounted.current = true; }, 1300); return () => clearTimeout(t); }, []);
-  useEffect(() => {
-    if (prevKey.current === pkey) return;
-    prevKey.current = pkey;
-    const from = prevShape.current, to = shape.current;
-    prevShape.current = to;
-    if (!from || !to || reduced) return;
-    let raf, t0 = performance.now();
-    const step = now => {
-      const t = Math.min(1, (now - t0) / 420), e = 1 - Math.pow(1 - t, 3);
-      setMorph(t < 1 ? { from, to, e } : null);
-      if (t < 1) raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [pkey]);
-  if (!points || points.length < 2) return html`<div ref=${box} class="muted" style=${{ padding: "40px 0", textAlign: "center" }}>Not enough data to chart yet.</div>`;
-  const H = height, L = W < 500 ? 40 : 50, R = 8, T = 12, B = 26;
+    if (!points) return;
+    const i = pinDate ? points.findIndex(p => p.date === pinDate) : -1;
+    if (pinDate ? i >= 0 && points[picker.sel]?.date !== pinDate : picker.sel != null && onPick) picker.choose(i >= 0 ? i : null);
+  }, [pinDate]);
+  if (!points || !points.length) return html`<div ref=${box} class="muted" style=${{ padding: "40px 0", textAlign: "center" }}>${loading ? "Loading…" : "No data in this period."}</div>`;
+  const H = height, L = W < 500 ? 42 : 50, R = 10, T = 12, B = 26;
+  // One shaded band at most: what's normal for a trend, or your usual range, or a reference range.
+  const trendBand = (trend?.band || []).filter(b => b.date >= points[0].date && b.date <= points[points.length - 1].date);
+  const rangeRef = (refs || []).find(r => r.from != null), lineRefs = (refs || []).filter(r => r.value != null);
+  const flat = band || trendBand.length > 1 ? null : usual ? { low: usual.low, high: usual.high, label: "Your usual range" }
+    : rangeRef ? { low: rangeRef.from, high: rangeRef.to, label: rangeRef.label } : null;
   const vals = points.flatMap(p => band && p.lo != null ? [p.value, p.lo, p.hi] : [p.value]);
-  if (usual) vals.push(usual.low, usual.high);
-  for (const r of refs || []) { if (r.value != null) vals.push(r.value); if (r.from != null) vals.push(r.from, r.to); }
-  const idxOf = {}; points.forEach((p, i) => { idxOf[p.date] = i; });
-  const ov = overlay ? overlay.points.filter(p => idxOf[p.date] != null) : [];
-  const ovBand = overlay ? (overlay.band || []).filter(p => idxOf[p.date] != null) : [];
-  for (const b of ovBand) vals.push(b.low, b.high);
-  const flagIdx = (flags || []).map(f => ({ ...f, i: idxOf[f.date] })).filter(f => f.i != null);
+  if (flat) vals.push(flat.low, flat.high);
+  for (const r of lineRefs) vals.push(r.value);
+  for (const b of trendBand) vals.push(b.low, b.high);
   let lo = Math.min(...vals), hi = Math.max(...vals);
   if (lo === hi) { lo -= 1; hi += 1; }
   const pd = (hi - lo) * .08; lo -= pd; hi += pd;
-  const x = i => L + (i * (W - L - R)) / (points.length - 1);
-  const y = v => H - B - ((v - lo) / (hi - lo)) * (H - T - B);
-  const path = arr => arr.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join("");
-  const line = path(points);
-  const N = 120;
-  shape.current = Array.from({ length: N }, (_, k) => {
-    const f = k / (N - 1) * (points.length - 1), i = Math.floor(f), j = Math.min(points.length - 1, i + 1);
-    return y(points[i].value + (points[j].value - points[i].value) * (f - i));
-  });
-  if (!prevShape.current) prevShape.current = shape.current;
-  const morphLine = morph ? morph.to.map((yt, k) => `${k ? "L" : "M"}${(L + k / (N - 1) * (W - L - R)).toFixed(1)},${(morph.from[k] + (yt - morph.from[k]) * morph.e).toFixed(1)}`).join("") : null;
-  const area = `${line}L${x(points.length - 1)},${H - B}L${L},${H - B}Z`;
-  const bandPts = band ? points.map((p, i) => [i, p]).filter(([, p]) => p.lo != null) : [];
-  const bandPath = bandPts.length > 1
-    ? bandPts.map(([i, p], k) => `${k ? "L" : "M"}${x(i)},${y(p.hi)}`).join("")
-      + bandPts.slice().reverse().map(([i, p]) => `L${x(i)},${y(p.lo)}`).join("") + "Z" : null;
-  const id = "lc" + Math.random().toString(36).slice(2, 8);
+  const ts = points.map(timeOfPoint), t0 = ts[0], t1 = ts[ts.length - 1];
+  const xAt = t => t1 === t0 ? (L + W - R) / 2 : L + (t - t0) / (t1 - t0) * (W - L - R);
+  const xs = ts.map(xAt);
+  const y = v => { const f = (v - lo) / (hi - lo); return invert ? T + f * (H - T - B) : H - B - f * (H - T - B); };
+  const join = list => list.map((q, k) => `${k ? "L" : "M"}${xAt(timeOfPoint(q)).toFixed(1)},${y(q.value).toFixed(1)}`).join("");
+  const runs = segments(points).map(s => s.map(i => points[i]));
+  const trendPoints = (trend?.points || []).filter(p => p.date >= points[0].date && p.date <= points[points.length - 1].date);
+  const hasTrend = trendPoints.length > 1, dotsOnly = kind === "dots";
+  const outline = (list, low, high) => segments(list).map(s => s.map(i => list[i])).filter(r => r.length > 1).map(r =>
+    r.map((q, k) => `${k ? "L" : "M"}${xAt(timeOfPoint(q)).toFixed(1)},${y(high(q)).toFixed(1)}`).join("")
+    + r.slice().reverse().map(q => `L${xAt(timeOfPoint(q)).toFixed(1)},${y(low(q)).toFixed(1)}`).join("") + "Z").join("");
+  const flagged = new Set((flags || []).map(f => f.date));
+  const id = useMemo(() => "lc" + Math.random().toString(36).slice(2, 8), []);
   const ticks = [lo + (hi - lo) * .15, (lo + hi) / 2, hi - (hi - lo) * .15];
-  const indexAt = e => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const cx = ((e.touches ? e.touches[0].clientX : e.clientX) - r.left) / r.width * W;
-    const i = Math.round((cx - L) / (W - L - R) * (points.length - 1));
-    return i >= 0 && i < points.length ? i : null;
+  const indexAt = e => { const r = e.currentTarget.getBoundingClientRect(); return nearest(xs, (e.clientX - r.left) / r.width * W); };
+  const text = p => {
+    const tp = hasTrend && trendPoints.find(q => q.date === p.date);
+    return [dayLabel(p.start || p.date, true), fmt(p.value), tp && `${trend.label} ${fmt(tp.value)}`, p.lo != null && `low ${fmt(p.lo)}, high ${fmt(p.hi)}`,
+            flagged.has(p.date) && "unusually high", describe && describe(p), p.src && (p.src === "garmin" ? "Garmin" : p.src === "apple" ? "Apple" : p.src)].filter(Boolean).join(" · ");
   };
-  const click = e => {
-    const i = indexAt(e);
-    if (i == null) return;
-    const next = pin === i ? null : i;
-    setPin(next);
-    onPick && onPick(next == null ? null : points[next]);
-  };
-  const keys = e => {
-    if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
-    e.preventDefault();
-    const cur = pin ?? points.length - 1;
-    const next = Math.max(0, Math.min(points.length - 1, cur + (e.key === "ArrowRight" ? 1 : -1)));
-    setPin(next); onPick && onPick(points[next]);
-  };
-  const shown = hover ?? pin;
-  const hp = shown != null ? points[shown] : null;
-  const markIdx = marks ? points.map((p, i) => marks.has(p.date) ? i : -1).filter(i => i >= 0) : [];
-  return html`<div ref=${box}>
-    <svg class="chart hit" viewBox=${`0 0 ${W} ${H}`} style=${{ height: H + "px", touchAction: "pan-y" }}
-         tabIndex="0" role="img" aria-label="Chart — click a day to pin it, arrow keys to move"
-         onMouseMove=${e => setHover(indexAt(e))} onMouseLeave=${() => setHover(null)}
-         onClick=${click} onKeyDown=${keys}>
+  const hp = picker.shown != null ? points[picker.shown] : null, at = picker.shown;
+  return html`<div ref=${box} data-loading=${loading ? "true" : "false"}>
+    <${PickBar} picker=${picker} hint=${loading ? "Loading…" : hint} action=${hp && action ? action(hp) : null}>${!loading && hp && text(hp)}<//>
+    <svg class="chart hit" viewBox=${`0 0 ${W} ${H}`} style=${{ height: H + "px", touchAction: "pan-y", opacity: loading ? .4 : 1 }}
+         ...${sliderProps(picker, `${label}. Arrow keys move one point.`, text(points[picker.sel ?? points.length - 1]))} ...${picker.on(indexAt)}>
       <defs><linearGradient id=${id} x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color=${color} stop-opacity=".22"/><stop offset="1" stop-color=${color} stop-opacity="0"/>
+        <stop offset="0" stop-color=${color} stop-opacity=".2"/><stop offset="1" stop-color=${color} stop-opacity="0"/>
       </linearGradient></defs>
+      ${flat && html`<rect data-band x=${L} width=${W - L - R} y=${Math.min(y(flat.high), y(flat.low))} height=${Math.max(1, Math.abs(y(flat.low) - y(flat.high)))} fill="var(--usual)"/>`}
+      ${trendBand.length > 1 && html`<path data-band d=${outline(trendBand, b => b.low, b => b.high)} fill="var(--usual)"/>`}
+      ${band && html`<path data-band d=${outline(points.filter(p => p.lo != null), p => p.lo, p => p.hi)} fill=${color} opacity=".16"/>`}
       ${ticks.map((t, i) => html`<g key=${i}>
         <line x1=${L} x2=${W - R} y1=${y(t)} y2=${y(t)} stroke="var(--outline)"/>
         <text x=${L - 8} y=${y(t) + 4} text-anchor="end" font-size="11" fill="var(--dim)">${fmt(t)}</text></g>`)}
-      ${usual && html`<g style=${{ animation: "fade .8s ease both" }}>
-        <rect x=${L} width=${W - L - R} y=${y(usual.high)} height=${Math.max(1, y(usual.low) - y(usual.high))} fill="var(--usual)"/>
-        <text x=${W - R - 4} y=${y(usual.high) - 5} text-anchor="end" font-size="10.5" font-weight="600" fill="var(--teal-ink)">your usual range</text></g>`}
-      ${(refs || []).map((r, k) => r.from != null
-        ? html`<g key=${"r" + k} style=${{ animation: "fade .8s ease both" }}><rect x=${L} width=${W - L - R} y=${y(r.to)} height=${Math.max(1, y(r.from) - y(r.to))} fill="var(--c-green)" opacity=".09"/>
-            <text x=${L + 6} y=${y(r.to) + 13} font-size="10.5" font-weight="600" fill="var(--c-green-ink)">${r.label}</text></g>`
-        : html`<g key=${"r" + k} style=${{ animation: "fade .8s ease both" }}><line x1=${L} x2=${W - R} y1=${y(r.value)} y2=${y(r.value)} stroke="var(--text)" stroke-opacity=".35" stroke-dasharray="5 4"/>
-            <text x=${L + 6} y=${y(r.value) - 5} font-size="10.5" font-weight="600" fill="var(--muted)">${r.label}</text></g>`)}
-      ${ovBand.length > 1 && html`<path d=${ovBand.map((b, k) => `${k ? "L" : "M"}${x(idxOf[b.date])},${y(b.high)}`).join("") + ovBand.slice().reverse().map(b => `L${x(idxOf[b.date])},${y(b.low)}`).join("") + "Z"}
-          fill="var(--usual)" style=${{ animation: "fade 1s ease both" }}/>`}
-      ${morph ? "" : bandPath ? html`<path key=${"b" + pkey} d=${bandPath} fill=${color} opacity=".16" style=${{ animation: "fade .5s ease both" }}/>`
-                 : html`<path key=${"a" + pkey} d=${area} fill=${`url(#${id})`} style=${{ animation: "fade .5s ease both" }}/>`}
-      ${morph && html`<path d=${morphLine} fill="none" stroke=${color} stroke-width="1.8" stroke-linejoin="round"/>`}
-      <path class=${morph || mounted.current ? "" : "draw"} pathLength="1" d=${line} fill="none" stroke=${color} stroke-width="1.6" visibility=${morph ? "hidden" : "visible"}
-            stroke-linejoin="round" opacity=${rolling || markIdx.length || ov.length ? .4 : 1}/>
-      ${!morph && ov.length > 1 && html`<path class="draw" key=${"o" + pkey} pathLength="1" d=${ov.map((p, k) => `${k ? "L" : "M"}${x(idxOf[p.date]).toFixed(1)},${y(p.value).toFixed(1)}`).join("")}
-            fill="none" stroke=${color} stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" style=${{ animationDelay: ".25s" }}/>`}
-      ${flagIdx.map(f => html`<g key=${"f" + f.i} style=${{ animation: "pop .35s var(--spring) both" }}><circle cx=${x(f.i)} cy=${y(points[f.i].value)} r="7" fill="none" stroke="var(--c-red)" stroke-width="2"/>
-            <circle cx=${x(f.i)} cy=${y(points[f.i].value)} r="3" fill="var(--c-red)"/></g>`)}
-      ${!morph && rolling && rolling.length === points.length && html`<path class="draw" key=${"r" + pkey} pathLength="1" d=${path(rolling)}
-            fill="none" stroke=${color} stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"
-            style=${{ animationDelay: ".25s" }}/>`}
-      ${markIdx.map(i => html`<circle key=${"m" + i} cx=${x(i)} cy=${y(points[i].value)} r="3.6"
-            fill=${color} stroke="var(--surface)" stroke-width="1.5" style=${{ animation: "pop .35s var(--spring) both" }}/>`)}
+      ${lineRefs.map((r, k) => html`<line key=${"r" + k} x1=${L} x2=${W - R} y1=${y(r.value)} y2=${y(r.value)} stroke="var(--text)" stroke-opacity=".4" stroke-dasharray=${k ? "2 4" : "6 4"}/>`)}
+      ${!dotsOnly && !hasTrend && !band && !invert && runs.filter(r => r.length > 1).map((r, k) => html`<path key=${"a" + k}
+          d=${`${join(r)}L${xAt(timeOfPoint(r[r.length - 1])).toFixed(1)},${H - B}L${xAt(timeOfPoint(r[0])).toFixed(1)},${H - B}Z`} fill=${`url(#${id})`}/>`)}
+      ${!dotsOnly && !hasTrend && html`<path data-line="main" d=${runs.filter(r => r.length > 1).map(join).join("")} fill="none" stroke=${color} stroke-width="1.8" stroke-linejoin="round"/>`}
+      ${hasTrend && html`<path data-line="trend" d=${segments(trendPoints).map(s => join(s.map(i => trendPoints[i]))).join("")} fill="none" stroke=${color} stroke-width="2.8"
+          stroke-linejoin="round" stroke-linecap="round"/>`}
+      ${(dotsOnly || hasTrend ? points : runs.filter(r => r.length === 1).flat()).map((p, i) => html`<circle key=${"d" + (p.id ?? p.date) + i} data-reading
+          cx=${xAt(timeOfPoint(p))} cy=${y(p.value)} r=${dotsOnly ? 4.5 : hasTrend ? 1.8 : 2.6} fill=${color} opacity=${hasTrend ? .6 : 1}/>`)}
+      ${points.map((p, i) => flagged.has(p.date) ? html`<g key=${"f" + i}><circle cx=${xs[i]} cy=${y(p.value)} r="7" fill="none" stroke="var(--c-red)" stroke-width="2"/>
+            <circle cx=${xs[i]} cy=${y(p.value)} r="3" fill="var(--c-red)"/></g>` : "")}
+      ${marks && points.map((p, i) => marks.has(p.date) ? html`<circle key=${"m" + i} cx=${xs[i]} cy=${y(p.value)} r="3.6" fill=${color} stroke="var(--surface)" stroke-width="1.5"/>` : "")}
       ${hp && html`<g style=${{ pointerEvents: "none" }}>
-        <line x1=${x(shown)} x2=${x(shown)} y1=${T} y2=${H - B} stroke=${pin === shown ? color : "var(--dim)"}
-              stroke-dasharray=${pin === shown ? "" : "3 3"}/>
-        <circle cx=${x(shown)} cy=${y(hp.value)} r=${pin === shown ? 6 : 4.5} fill=${color} stroke="var(--surface)" stroke-width="2"/></g>`}
+        <line x1=${xs[at]} x2=${xs[at]} y1=${T} y2=${H - B} stroke=${picker.sel === at ? color : "var(--dim)"} stroke-width=${picker.sel === at ? 1.5 : 1}/>
+        <circle cx=${xs[at]} cy=${y(hp.value)} r=${picker.sel === at ? 6 : 4.5} fill=${color} stroke="var(--surface)" stroke-width="2"/></g>`}
       <text x=${L} y=${H - 6} font-size="11" fill="var(--dim)">${dayLabel(points[0].date, true)}</text>
-      <text x=${W - R} y=${H - 6} font-size="11" text-anchor="end" fill="var(--dim)">${dayLabel(points[points.length - 1].date, true)}</text>
+      ${points.length > 1 && html`<text x=${W - R} y=${H - 6} font-size="11" text-anchor="end" fill="var(--dim)">${dayLabel(points[points.length - 1].date, true)}</text>`}
     </svg>
-    <${Readout} hint=${hint || (band ? "Shaded: daily low to high · tap a day to pin it" : rolling ? "Bold line: 30-day average · tap a day to pin it" : "Tap a day to pin it")}>
-      ${hp && html`<strong style=${{ color: "var(--text)" }}>${fmt(hp.value)}</strong>${hp.lo != null ? ` · range ${fmt(hp.lo)}–${fmt(hp.hi)}` : ""}${(() => { const o = ov.find(p => p.date === hp.date); return o ? ` · ${overlay.label} ${fmt(o.value)}` : ""; })()}${flagIdx.some(f => f.i === shown) ? " · unusually high" : ""} · ${dayLabel(hp.date, true)}${hp.src ? ` · ${hp.src === "garmin" ? "Garmin" : "Apple"}` : ""}${pin === shown ? " · pinned" : ""}`}
-    <//>
+    ${(flat || lineRefs.length > 0 || trendBand.length > 1 || band || (rangeRef && flat?.label !== rangeRef.label)) && html`<div class="dim" style=${{ fontSize: "12px", lineHeight: 1.5, display: "grid", gap: "2px", marginTop: "4px" }}>
+      ${flat && html`<span>Shaded: ${flat.label}</span>`}
+      ${trendBand.length > 1 && html`<span>Shaded: ${`your ${trend.band_label}`}</span>`}
+      ${band && html`<span>Shaded: each day's low to high</span>`}
+      ${rangeRef && flat?.label !== rangeRef.label && html`<span>${rangeRef.label}</span>`}
+      ${lineRefs.map((r, k) => html`<span key=${k}>${k ? "Dotted" : "Dashed"}: ${r.label}</span>`)}</div>`}
   </div>`;
 }
 
 /* Bars. Hover to read, click to select; `detail(d)` describes a bar and
    `action(d)` can return { label, onClick } for a follow-up (e.g. open workouts). */
-function Bars({ data, value, label, color, height = 140, fmt, highlightLast = true, detail, action, onSelect, hint, unfinished = false }) {
+function Bars({ data, value, label, color, height = 140, fmt, highlightLast = true, detail, action, onSelect, hint, unfinished = false, loading, name = "Bar chart" }) {
   const [box, W] = useWidth();
-  const [hover, setHover] = useState(null);
-  const [sel, setSel] = useState(null);
-  useEffect(() => setSel(null), [data?.length]);
+  const key = data && data.length ? `${data.length}|${label(data[0])}|${label(data[data.length - 1])}` : "";
+  const picker = usePicker(data?.length || 0, { resetKey: key, onPick: i => onSelect && onSelect(i == null ? null : data[i], i) });
   if (!data || !data.length) return html`<div ref=${box}></div>`;
-  const H = height, gap = Math.max(2, Math.min(8, W / data.length / 5));
+  const H = height, gap = Math.min(8, W / data.length / 5);
   const vals = data.map(value);
-  const max = Math.max(...vals.map(v => v || 0), 1);
+  const max = Math.max(...vals.map(v => v || 0)) || 1;
   const bw = (W - gap * (data.length - 1)) / data.length;
   // A period that isn't over yet would drag the average down.
   const defined = (unfinished && vals.length > 1 ? vals.slice(0, -1) : vals).filter(v => v != null);
   const avg = defined.reduce((a, b) => a + b, 0) / Math.max(1, defined.length);
   const every = Math.max(1, Math.ceil(data.length / Math.max(3, Math.floor(W / 46))));
-  const focus = hover ?? sel;
-  const choose = i => { const n = sel === i ? null : i; setSel(n); onSelect && onSelect(n == null ? null : data[n], n); };
-  const fd = focus != null ? data[focus] : null;
-  return html`<div ref=${box}>
-    <svg class="chart" viewBox=${`0 0 ${W} ${H + 20}`} style=${{ height: H + 20 + "px" }} onMouseLeave=${() => setHover(null)}>
+  const xs = data.map((_, i) => i * (bw + gap) + bw / 2);
+  const indexAt = e => { const r = e.currentTarget.getBoundingClientRect(); return nearest(xs, (e.clientX - r.left) / r.width * W); };
+  const focus = picker.shown, sel = picker.sel, fd = focus != null ? data[focus] : null;
+  const say = i => `${label(data[i])}: ${vals[i] == null ? "no data" : fmt ? fmt(vals[i]) : nf(vals[i])}`;
+  return html`<div ref=${box} data-loading=${loading ? "true" : "false"}>
+    <${PickBar} picker=${picker} hint=${loading ? "Loading…" : hint} action=${fd && action ? action(fd) : null}>
+      ${!loading && fd && (detail ? detail(fd) : html`<strong style=${{ color: "var(--text)" }}>${vals[focus] == null ? "No data" : fmt ? fmt(vals[focus]) : nf(vals[focus])}</strong> · ${label(fd)}`)}
+    <//>
+    <svg class="chart hit" viewBox=${`0 0 ${W} ${H + 20}`} style=${{ height: H + 20 + "px", touchAction: "pan-y", opacity: loading ? .4 : 1 }}
+         ...${sliderProps(picker, `${name}. Arrow keys move one bar.`, say(sel ?? data.length - 1))} ...${picker.on(indexAt)}>
       <line x1="0" x2=${W} y1=${H - (avg / max) * H} y2=${H - (avg / max) * H} stroke="var(--dim)" stroke-dasharray="4 5"/>
       ${data.map((d, i) => {
         const v = vals[i] || 0, h = Math.max(v ? 3 : 0, (v / max) * H);
         const isFocus = focus === i, last = highlightLast && i === data.length - 1;
-        const opacity = focus != null ? (isFocus ? 1 : .25) : last ? 1 : .32 + .5 * (v / max);
-        return html`<g key=${i} onMouseEnter=${() => setHover(i)}>
-          <rect x=${i * (bw + gap) - gap / 2} y="0" width=${bw + gap} height=${H} fill="transparent"
-                ...${press(() => choose(i), `${label(d)}: ${fmt ? fmt(v) : nf(v)}`)}/>
-          <rect class="grow" x=${i * (bw + gap)} y=${H - h} width=${bw} height=${h} rx=${Math.min(5, bw / 3)}
-                fill=${color} opacity=${opacity} style=${{ animationDelay: `${i * 25}ms`, transition: "opacity .2s", pointerEvents: "none" }}/>
+        const opacity = focus != null ? (isFocus ? 1 : .35) : last ? 1 : .32 + .5 * (v / max);
+        return html`<g key=${i} style=${{ pointerEvents: "none" }}>
+          <rect x=${i * (bw + gap)} y=${H - h} width=${Math.max(.5, bw)} height=${h} rx=${Math.min(5, bw / 3)} fill=${color} opacity=${opacity} style=${{ transition: "opacity .15s" }}/>
           ${sel === i && html`<rect x=${i * (bw + gap) - 1.5} y=${H - h - 1.5} width=${bw + 3} height=${h + 3}
-                rx=${Math.min(6, bw / 3)} fill="none" stroke=${color} stroke-width="1.5" style=${{ pointerEvents: "none" }}/>`}
-          ${i % every === 0 && html`<text x=${i === 0 ? i * (bw + gap) : i * (bw + gap) + bw / 2} y=${H + 15} text-anchor=${i === 0 ? "start" : "middle"}
-                font-size="11" fill=${isFocus ? "var(--text)" : "var(--dim)"} style=${{ pointerEvents: "none" }}>${label(d)}</text>`}
+                rx=${Math.min(6, bw / 3)} fill="none" stroke=${color} stroke-width="1.5"/>`}
+          ${i % every === 0 && html`<text x=${i === 0 ? 0 : xs[i]} y=${H + 15} text-anchor=${i === 0 ? "start" : "middle"}
+                font-size="11" fill=${isFocus ? "var(--text)" : "var(--dim)"}>${label(d)}</text>`}
         </g>`;
       })}
     </svg>
-    <${Readout} hint=${hint || "Tap a bar for details"} action=${fd && action ? action(fd) : null}>
-      ${fd && (detail ? detail(fd) : html`<strong style=${{ color: "var(--text)" }}>${fmt ? fmt(vals[focus]) : nf(vals[focus])}</strong> · ${label(fd)}`)}
-    <//>
   </div>`;
 }
 
@@ -565,13 +602,14 @@ function Donut({ parts, size = 150, center, onSelect }) {
 }
 
 /* --------------------------------------------------------------- routes */
-const TYPE_COLOR = { running: "var(--c-red)", trail_running: "var(--c-red)", walking: "var(--c-green)",
-  hiking: "var(--c-green)", cycling: "var(--c-lightblue)", swimming: "var(--c-lightblue)", strength_training: "var(--c-blue)",
-  yoga: "var(--c-lightblue)", elliptical: "var(--c-blue)", hiit: "var(--c-red)", other: "var(--ash)" };
+// One colour for each sport, always shown with its name or icon. Everything else is Other.
+const SPORT_COLOR = { running: "var(--c-red)", cycling: "var(--c-green)", swimming: "var(--c-blue)", other: "var(--ash)" };
+const sportOf = t => /^(wheelchair|multi_sport|motor|snowmobil)|transition/i.test(t || "") ? "other" : /swim/.test(t || "") ? "swimming"
+  : /cycl|bik|ride|bmx|mtb/.test(t || "") ? "cycling" : /run|canicross/.test(t || "") ? "running" : "other";
 const TYPE_ICON = { running: "run", walking: "walk", cycling: "bike", hiking: "mountain", swimming: "swim",
   strength_training: "dumbbell", yoga: "yoga", elliptical: "elliptical", hiit: "bolt", trail_running: "run" };
-const typeColor = t => TYPE_COLOR[t] || "var(--ash)";
-const typeIcon = t => TYPE_ICON[t] || "sparkle";
+const typeColor = t => SPORT_COLOR[sportOf(t)];
+const typeIcon = t => TYPE_ICON[t] || { running: "run", cycling: "bike", swimming: "swim" }[sportOf(t)] || "sparkle";
 
 function project(pts, W, H, pad) {
   const lats = pts.map(p => p[0]), lons = pts.map(p => p[1]);
@@ -781,5 +819,6 @@ window.H = { html, useState, useEffect, useRef, useMemo, useCallback, reduced,
   nf, signed, dur, clock, ago, dayLabel, isoDay, mondayOf, timeOf, pretty, esc, M, metaOf, fmtVal, unitOf,
   useCountUp, CountUp, useFetch, postJson, useMounted, useWidth, isDark, press, Readout,
   Icon, Badge, Arc, Ring, Dial, RangeBar, BrandMark, Sparkline, LineChart, Bars, Donut,
-  typeColor, typeIcon, RouteThumb, RouteMap, MapModal, Skel, Delta, SourceChip, haversine };
+  timeOfPoint, segments, nearest, usePicker, sliderProps, PickBar,
+  SPORT_COLOR, sportOf, typeColor, typeIcon, RouteThumb, RouteMap, MapModal, Skel, Delta, SourceChip, haversine };
 })();

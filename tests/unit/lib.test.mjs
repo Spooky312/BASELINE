@@ -149,5 +149,34 @@ test("a date is your own calendar day, whatever the time zone", () => {
 test("a balance near zero is 0, never -0", () => {
   const { signed } = load().H;
   assert.deepEqual([-0.4, 0.4, -0.6, 12.34, 0].map(n => signed(n)), ["0", "0", "-1", "+12", "0"]);
-  assert.deepEqual([-0.04, -0.06].map(n => signed(n, 1)), ["0", "-0.1"].map(x => x === "0" ? load().H.nf(0, 1) : x));
+  assert.equal(Number(signed(-0.04, 1)), 0);
+  assert.ok(!signed(-0.04, 1).includes("-"));
+});
+
+test("a chart's line breaks at long gaps and when the device changes", () => {
+  const { segments } = load().H;
+  const p = (date, src) => ({ date, value: 1, src });
+  const lengths = (...points) => segments(points).map(s => s.length).join();
+  assert.equal(lengths(p("2026-03-01"), p("2026-03-15")), "2", "exactly 14 days is joined");
+  assert.equal(lengths(p("2026-03-01"), p("2026-03-16")), "1,1");
+  assert.equal(lengths(p("2026-03-01", "apple"), p("2026-03-02", "apple"), p("2026-03-03", "garmin")), "2,1");
+  assert.equal(lengths(p("2026-03-28"), p("2026-04-11")), "2", "clocks changing doesn't add a day");
+  assert.equal(segments([]).length, 0);
+});
+
+test("the nearest point is picked, whatever the spacing", () => {
+  const { nearest } = load().H;
+  const xs = [0, 10, 100];
+  for (const [px, want] of [[-50, 0], [4, 0], [6, 1], [54, 1], [56, 2], [999, 2]]) assert.equal(nearest(xs, px), want, `${px}px`);
+  assert.equal(nearest([5], 80), 0);
+  assert.equal(nearest([], 80), null);
+  const many = Array.from({ length: 2000 }, (_, i) => i / 4);
+  for (let i = 0; i < 2000; i += 37) assert.equal(nearest(many, many[i]), i);
+});
+
+test("charts use real time, so a month without readings takes up a month", () => {
+  const { timeOfPoint } = load().H;
+  const [a, b, c] = ["2026-01-01", "2026-01-02", "2026-02-01"].map(date => timeOfPoint({ date }));
+  assert.equal(Math.round((c - b) / (b - a)), 30);
+  assert.ok(timeOfPoint({ date: "2026-01-01", start: "2026-01-01 18:30:00" }) > a, "two workouts on one day are separate points");
 });

@@ -514,7 +514,6 @@ def metric_detail(conn, name: str | None, days: int | None, field: str | None = 
 
     # Statistics and records leave out a day that isn't over yet, unless it's
     # the only one. The chart still shows it.
-    shown = points
     if len(finished(rows, spec, today)) < len(rows):
         out["so_far"] = True
         points = [p for p in points if p["date"] < today.isoformat()] or points
@@ -536,14 +535,6 @@ def metric_detail(conn, name: str | None, days: int | None, field: str | None = 
                     "min": ordered[0], "max": ordered[-1]}
     out["best"] = max(points, key=lambda p: p["value"])
     out["worst"] = min(points, key=lambda p: p["value"])
-
-    window, rolling = [], []
-    for p in shown:
-        window.append(p["value"])
-        if len(window) > 30:
-            window.pop(0)
-        rolling.append({"date": p["date"], "value": round(sum(window) / len(window), 2)})
-    out["rolling"] = rolling
 
     months: dict[str, list[float]] = {}
     for p in points:
@@ -1388,7 +1379,12 @@ def backup_state() -> dict:
 def find_exports() -> list[dict]:
     """Apple Health exports sitting beside the database, ready to import."""
     found = []
-    for folder in {DB_PATH.parent, PROJECT_DIR, PROJECT_DIR / "data"}:
+    # The project's own folders only count when its database is there too. With
+    # a database somewhere else (as in tests), those exports may be someone else's.
+    folders = [DB_PATH.parent]
+    if PROJECT_DIR in DB_PATH.resolve().parents or PROJECT_DIR in DB_PATH.parents:
+        folders += [f for f in (PROJECT_DIR, PROJECT_DIR / "data") if f not in folders]
+    for folder in folders:
         if not folder.is_dir():
             continue
         for pattern in ("export*.zip", "export*.xml", "*apple*health*.zip"):
@@ -1609,10 +1605,10 @@ def metric_insights(key: str, rows: list, points: list) -> dict:
             if len(week) >= 3:
                 m = sum(week) / len(week)
                 cv = (statistics.stdev(week) / m * 100) if m else None
-                trend.append({"date": day.isoformat(), "value": round(math.exp(m), 1), "cv": round(cv, 1) if cv else None, "n": len(week)})
+                trend.append({"date": day.isoformat(), "src": src, "value": round(math.exp(m), 1), "cv": round(cv, 1) if cv else None, "n": len(week)})
             if len(base) >= 14:
                 bm, bs = sum(base) / len(base), statistics.stdev(base)
-                band.append({"date": day.isoformat(), "low": round(math.exp(bm - bs), 1), "high": round(math.exp(bm + bs), 1)})
+                band.append({"date": day.isoformat(), "src": src, "low": round(math.exp(bm - bs), 1), "high": round(math.exp(bm + bs), 1)})
         out["trend"] = {"label": "7-day rolling average", "points": [t for t in trend if t["date"] in shown],
                         "band": [b for b in band if b["date"] in shown], "band_label": "normal range (60 days)",
                         "note": "Averaged on a log scale over 7 days (at least 3 readings), against your normal range — "

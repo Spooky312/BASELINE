@@ -2,7 +2,8 @@
    time-of-day rhythm of a metric, a year as a calendar, and sleep timing. */
 (function () {
 const { html, useState, useEffect, useMemo, useRef, useWidth, nf, signed, dur, clock, dayLabel, isoDay, mondayOf, timeOf, pretty,
-  metaOf, fmtVal, unitOf, useFetch, postJson, press, Icon, Badge, Skel, typeColor, typeIcon, Readout } = window.H;
+  metaOf, fmtVal, unitOf, useFetch, postJson, press, Icon, Badge, Skel, typeColor, typeIcon, Readout,
+  LineChart, nearest, usePicker, sliderProps, PickBar, SPORT_COLOR } = window.H;
 
 const hhmm = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
 const sleepClock = m => hhmm(m + 1080);          // sleep minutes count from 18:00 the evening before
@@ -392,12 +393,13 @@ const median = xs => { const a = [...xs].sort((p, q) => p - q), m = a.length >> 
 
 function HrvWeekly({ weekly }) {
   const [span, setSpan] = useState(365);
-  const [sel, setSel] = useState(null);
   const [box, W] = useWidth();
+  const from = span ? isoDay(new Date(Date.now() - span * 864e5)) : "0000";
+  const picker = usePicker((weekly || []).filter(w => w.week >= from).length, { resetKey: span });
   if (!weekly || weekly.length < 4) return null;
+  const sel = picker.shown;
   const now = new Date(), thisWeek = mondayOf(now);
-  const cut = span ? isoDay(new Date(now - span * 864e5)) : "0000";
-  const wk = weekly.filter(w => w.week >= cut);
+  const wk = weekly.filter(w => w.week >= from);
   if (wk.length < 2) return null;
   // "Usual" only uses weeks from the same device as the last full week.
   const full = weekly.filter(w => w.week < thisWeek), done = full.filter(w => w.src === full[full.length - 1].src), base = done.slice(-27, -1);
@@ -410,7 +412,9 @@ function HrvWeekly({ weekly }) {
   const bw = Math.max(2, Math.min(12, (W - L - R) / ((t1 - t0) / (7 * 864e5) + 1) * .6));
   const line = []; wk.forEach((w, i) => { const gap = i && (t(w.week) - t(wk[i - 1].week) > 21 * 864e5 || w.src !== wk[i - 1].src); line.push(`${i && !gap ? "L" : "M"}${x(w.week).toFixed(1)},${y1(w.mean).toFixed(1)}`); });
   const s = sel != null ? wk[sel] : null;
+  const xs = wk.map(w => x(w.week)), at = e => { const r = e.currentTarget.getBoundingClientRect(); return nearest(xs, (e.clientX - r.left) / r.width * W); };
   const short = iso => new Date(iso + "T12:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: span && span <= 365 ? undefined : "2-digit" });
+  const say = w => `Week of ${short(w.week)}${w.week >= thisWeek ? " (so far)" : ""} · average ${w.mean} ms · variation ${w.cv.toFixed(1)} % · ${w.n} readings · ${w.src === "garmin" ? "Garmin" : "Apple"}`;
   const last = done[done.length - 1];
   let read = null;
   if (last && usualMean && base.length >= 8) {
@@ -424,10 +428,11 @@ function HrvWeekly({ weekly }) {
   return html`<div class="card pad rise">
     <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
       <span class="label">Week by week</span>
-      <div class="seg">${[[182, "6M"], [365, "1Y"], [0, "All"]].map(([v, l]) => html`<button key=${l} class=${span === v ? "on" : ""} onClick=${() => { setSpan(v); setSel(null); }} style=${{ padding: "5px 12px" }}>${l}</button>`)}</div></div>
+      <div class="seg">${[[182, "6M"], [365, "1Y"], [0, "All"]].map(([v, l]) => html`<button key=${l} class=${span === v ? "on" : ""} onClick=${() => setSpan(v)} style=${{ padding: "5px 12px" }}>${l}</button>`)}</div></div>
     ${read && html`<div class="muted" style=${{ fontSize: "13px", marginTop: "8px", lineHeight: 1.5 }}>${read}</div>`}
-    <div ref=${box} style=${{ marginTop: "10px" }}><svg viewBox=${`0 0 ${W} ${H}`} style=${{ width: "100%", height: H + "px", display: "block", touchAction: "pan-y" }}
-        role="img" aria-label="Weekly HRV average and week-to-week variation">
+    <${PickBar} picker=${picker}>${s && say(s)}<//>
+    <div ref=${box}><svg viewBox=${`0 0 ${W} ${H}`} style=${{ height: H + "px", display: "block", touchAction: "pan-y" }}
+        class="chart hit" ...${sliderProps(picker, "Weekly HRV average and its variation. Arrow keys move one week.", say(wk[picker.sel ?? wk.length - 1]))} ...${picker.on(at)}>
       <text x=${L} y=${T1 - 10} font-size="10.5" fill="var(--c-blue-ink)">Weekly average · ms</text>
       ${[lo, (lo + hi) / 2, hi].map((v, i) => html`<g key=${"a" + i}><line x1=${L} x2=${W - R} y1=${y1(v)} y2=${y1(v)} stroke="var(--outline)"/>
         <text x=${L - 6} y=${y1(v) + 4} text-anchor="end" font-size="10.5" fill="var(--dim)">${Math.round(v)}</text></g>`)}
@@ -442,12 +447,8 @@ function HrvWeekly({ weekly }) {
           fill=${usualCv && w.n >= 4 && w.cv > usualCv * 1.5 ? "var(--c-red)" : "var(--c-lightblue)"} opacity=${sel == null || sel === i ? 1 : .45}
           style=${{ animationDelay: `${i * 8}ms`, transition: "opacity .15s" }}/>`)}
       ${[wk[0], wk[wk.length - 1]].map((w, i) => html`<text key=${"d" + i} x=${x(w.week)} y=${H - 4} text-anchor=${i ? "end" : "start"} font-size="10.5" fill="var(--dim)">${short(w.week)}</text>`)}
-      ${wk.map((w, i) => { const a = i ? (x(wk[i - 1].week) + x(w.week)) / 2 : L, b = i < wk.length - 1 ? (x(w.week) + x(wk[i + 1].week)) / 2 : W - R;
-        return html`<rect key=${"h" + w.week} x=${a} width=${Math.max(1, b - a)} y=${T1} height=${H1 + gapY + H2} fill="transparent" style=${{ cursor: "pointer" }}
-          onPointerEnter=${() => setSel(i)} onClick=${() => setSel(i)}/>`; })}
     </svg></div>
-    <${Readout} hint="Dashed lines: your usual (median of the previous 26 weeks with readings) · red bars: variation 1.5× your usual (weeks with 4+ readings) · hollow dot: this week so far">
-      ${s && html`<strong style=${{ color: "var(--text)" }}>${`Week of ${short(s.week)}${s.week >= thisWeek ? " (so far)" : ""}`}</strong>${` · average ${s.mean} ms · variation ${s.cv.toFixed(1)} % · ${s.n} readings · ${s.src === "garmin" ? "Garmin" : "Apple"}`}`}<//>
+    <div class="dim" style=${{ fontSize: "12px", marginTop: "4px", lineHeight: 1.5 }}>Dashed lines: your usual (median of the previous 26 weeks with readings). Red bars: variation 1.5× your usual (weeks with 4+ readings). Hollow dot: this week so far.</div>
     <div class="dim" style=${{ fontSize: "12px", marginTop: "8px", lineHeight: 1.5 }}>Each week's HRV is averaged on a log scale and its variation is the coefficient of variation of those log values — the weekly pair sports scientists track (Plews et al. 2012, 2013). That work used RMSSD. Garmin measures RMSSD overnight; Apple Watch measures SDNN at varying times of day, so expect more noise. The line breaks when you switch devices, and they're never compared. The 1.5× cut-off for red bars is this app's choice.</div>
   </div>`;
 }
@@ -498,12 +499,11 @@ function DayWorking({ date, sport, version, nav, onSaved }) {
 function LoadChart({ nav, sport }) {
   const [days, setDays] = useState(180);
   const [version, setVersion] = useState(0);
-  const { data } = useFetch(`/api/load?days=${days}${sport ? `&sport=${sport}` : ""}&v=${version}`);
+  const { data, loading } = useFetch(`/api/load?days=${days}${sport ? `&sport=${sport}` : ""}&v=${version}`);
   const [box, W] = useWidth();
-  const [hover, setHover] = useState(null);
-  const [pin, setPin] = useState(null);
   const [showFlagged, setShowFlagged] = useState(false);
-  useEffect(() => { setPin(null); setHover(null); }, [days, sport]);
+  const all = data?.series || [];
+  const picker = usePicker(all.length, { resetKey: `${sport}|${all[0]?.date}|${all.length}` });
   if (!data || data.error) return null;
   const c = data.coverage || {}, limits = data.max_hr || {}, limit = sport ? limits[sport] : limits.running;
   const title = sport ? `${SPORT_LABEL[sport]} load` : "Training load";
@@ -512,13 +512,14 @@ function LoadChart({ nav, sport }) {
     <div class="muted" style=${{ fontSize: "13px", lineHeight: 1.5 }}>${!c.sessions ? "This appears after your first workout with heart rate."
       : Object.values(limits).every(l => !l.bpm) ? "Load needs your maximum heart rate. It's used once Garmin Connect has it, or when two workouts reach nearly the same peak."
       : "None of your workouts have heart rate yet."}</div></div>`;
-  const S = data.series, last = S[S.length - 1], idx = hover ?? pin, p = idx != null && S[idx] ? S[idx] : last;
+  const S = data.series, last = S[S.length - 1], idx = picker.shown, pin = picker.sel, p = idx != null ? S[idx] : last;
   const L = 40, R = 10, T = 12, h1 = 130, y2 = T + h1 + 34, h2 = 44, y3 = y2 + h2 + 26, h3 = 46, H = y3 + h3 + 22;
   const top = Math.max(10, ...S.map(q => Math.max(q.fitness, q.fatigue))), most = Math.max(1, ...S.map(q => q.load)), bal = Math.max(5, ...S.map(q => Math.abs(q.form)));
   const x = i => L + i / Math.max(1, S.length - 1) * (W - L - R), y = v => T + (1 - v / top) * h1, yb = v => y2 + h2 / 2 - v / bal * h2 / 2, ye = v => y3 + h3 - v / most * h3;
   const line = k => S.map((q, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(q[k]).toFixed(1)}`).join("");
   const area = S.map((q, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${yb(q.form).toFixed(1)}`).join("") + `L${x(S.length - 1)},${yb(0)}L${x(0)},${yb(0)}Z`;
-  const at = e => { const r = e.currentTarget.getBoundingClientRect(), i = Math.round(((e.clientX - r.left) / r.width * W - L) / (W - L - R) * (S.length - 1)); return i >= 0 && i < S.length ? i : null; };
+  const xs = S.map((_, i) => x(i));                // one point a day, so this is a real time axis
+  const at = e => { const r = e.currentTarget.getBoundingClientRect(); return nearest(xs, (e.clientX - r.left) / r.width * W); };
   const find = d => S.findIndex(q => q.date >= d);
   const shades = (data.building || []).map(b => [Math.max(0, find(b.from)), b.until > last.date ? S.length - 1 : find(b.until)]).filter(([a, b]) => b > a);
   const reload = () => setVersion(v => v + 1);
@@ -527,15 +528,15 @@ function LoadChart({ nav, sport }) {
     <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
       <span class="label">${title}</span>
       <div class="seg">${[[90, "3M"], [180, "6M"], [365, "1Y"]].map(([v, l]) => html`<button key=${v} class=${days === v ? "on" : ""} aria-pressed=${days === v} onClick=${() => setDays(v)} style=${{ padding: "5px 12px" }}>${l}</button>`)}</div></div>
-    <div class="muted" style=${{ fontSize: "13px", marginTop: "6px" }}>${idx != null ? dayLabel(p.date, true) : "Today"}</div>
+    <${PickBar} picker=${picker} hint=${loading ? "Loading…" : `Today · ${"drag, tap or use ‹ › to pick a day"}`}>${!loading && idx != null && html`<strong style=${{ color: "var(--text)" }}>${dayLabel(p.date, true)}</strong>`}<//>
     <div style=${{ display: "flex", gap: "18px", marginTop: "4px", flexWrap: "wrap" }}>
       ${[["Long-term load", nf(p.fitness), "var(--c-blue)"], ["Short-term load", nf(p.fatigue), "var(--c-red)"], ["Balance", signed(p.form), "var(--c-green)"], ["Effort", nf(p.load), "var(--dim)"]].map(([k, v, col]) => html`<div key=${k}>
         <div class="muted" style=${{ fontSize: "11.5px", fontWeight: 650, display: "flex", alignItems: "center", gap: "5px" }}><i style=${{ width: "10px", height: "3px", borderRadius: "2px", background: col }}></i>${k}</div>
         <div class="num" style=${{ fontSize: "21px", fontWeight: 700 }}>${v}</div></div>`)}
     </div>
-    <div ref=${box}><svg class="chart hit" viewBox=${`0 0 ${W} ${H}`} style=${{ height: H + "px", marginTop: "8px", touchAction: "pan-y" }}
-        role="img" aria-label=${`${title}: long-term and short-term load, balance, and daily effort. Tap a day to see its workouts.`}
-        onPointerMove=${e => setHover(at(e))} onPointerLeave=${() => setHover(null)} onClick=${e => { const i = at(e); setPin(i === pin ? null : i); }}>
+    <div ref=${box} data-loading=${loading ? "true" : "false"}><svg class="chart hit" viewBox=${`0 0 ${W} ${H}`} style=${{ height: H + "px", marginTop: "8px", touchAction: "pan-y", opacity: loading ? .4 : 1 }}
+        ...${sliderProps(picker, `${title}: long-term and short-term load, balance, and daily effort. Arrow keys move one day.`,
+          (q => `${dayLabel(q.date, true)}: long-term ${nf(q.fitness)}, short-term ${nf(q.fatigue)}, balance ${signed(q.form)}, effort ${nf(q.load)}`)(S[pin ?? S.length - 1]))} ...${picker.on(at)}>
       ${shades.map(([a, b], i) => html`<g key=${"s" + i}><rect x=${x(a)} width=${x(b) - x(a)} y=${T} height=${h1} fill="var(--dim)" opacity=".13"/>
         <text x=${x(a) + 5} y=${T + 12} font-size="10.5" font-weight="600" fill="var(--muted)">still building</text></g>`)}
       ${[0, top].map((v, i) => html`<g key=${"t" + i}><line x1=${L} x2=${W - R} y1=${y(v)} y2=${y(v)} stroke="var(--outline)"/>
@@ -553,10 +554,10 @@ function LoadChart({ nav, sport }) {
       <text x=${L} y=${H - 4} font-size="11" fill="var(--dim)">${dayLabel(S[0].date, true)}</text>
       <text x=${W - R} y=${H - 4} text-anchor="end" font-size="11" fill="var(--dim)">${dayLabel(last.date, true)}</text>
     </svg></div>
-    ${pin != null && S[pin] ? html`<${DayWorking} date=${S[pin].date} sport=${sport} version=${version} nav=${nav} onSaved=${reload}/>`
-      : html`<div class="dim" style=${{ fontSize: "12.5px", textAlign: "center" }}>Tap a day to see how its effort was worked out</div>`}
+    ${pin != null ? html`<${DayWorking} date=${S[pin].date} sport=${sport} version=${version} nav=${nav} onSaved=${reload}/>`
+      : html`<div class="dim" style=${{ fontSize: "12.5px", textAlign: "center" }}>Pick a day to see how its effort was worked out</div>`}
     ${!sport && html`<div style=${{ display: "flex", gap: "6px 14px", flexWrap: "wrap", marginTop: "10px", fontSize: "12.5px" }}>
-      <span class="muted">Long-term load by sport:</span>${Object.entries(p.by_sport).filter(([, v]) => v.fitness >= .05).map(([k, v]) => html`<span key=${k}>${SPORT_LABEL[k]} <b class="num">${nf(v.fitness, 1)}</b></span>`)}</div>
+      <span class="muted">Long-term load by sport:</span>${Object.entries(p.by_sport).filter(([, v]) => v.fitness >= .05).map(([k, v]) => html`<span key=${k}><i style=${{ display: "inline-block", width: "9px", height: "9px", borderRadius: "3px", marginRight: "5px", background: SPORT_COLOR[k] }}></i>${SPORT_LABEL[k]} <b class="num">${nf(v.fitness, 1)}</b></span>`)}</div>
       ${data.other_types?.length > 0 && html`<div class="dim" style=${{ fontSize: "12px", marginTop: "4px" }}>${`Effort in Other: ${data.other_types.map(o => `${pretty(o.type)} ${nf(o.points)}`).join(" · ")}`}</div>`}`}
     <div class="muted" style=${{ fontSize: "12.5px", marginTop: "10px", lineHeight: 1.5 }}>
       ${`Heart rate on ${c.samples + c.average} of ${c.sessions} sessions${c.average ? ` (${c.average} estimated from the average)` : ""}. Sessions without it add no effort, which doesn't mean they were easy.`}
@@ -575,40 +576,21 @@ function LoadChart({ nav, sport }) {
 /* --------------------------------------------------------- running efficiency */
 function EfficiencyChart({ nav }) {
   const { data } = useFetch(`/api/efficiency`);
-  const [box, W] = useWidth();
-  const [hover, setHover] = useState(null);
   const cutoff = isoDay(new Date(Date.now() - 365 * 864e5));
   const all = data?.runs || [], recent = all.filter(r => r.start >= cutoff);
   const runs = recent.length >= 5 ? recent : all;
   if (runs.length < 3) return null;
-  const H = 170, L = 44, R = 10, T = 12, B = 22;
-  const ts = runs.map(r => new Date(r.start.replace(" ", "T")).getTime()), t0 = Math.min(...ts), t1 = Math.max(...ts);
-  const efs = runs.map(r => r.ef), lo = Math.min(...efs) * .97, hi = Math.max(...efs) * 1.03;
-  const x = t => L + (t - t0) / ((t1 - t0) || 1) * (W - L - R), y = v => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
-  const smooth = runs.map((_, i) => { const w = efs.slice(Math.max(0, i - 4), i + 1); return w.reduce((a, b) => a + b, 0) / w.length; });
-  const first = smooth[Math.min(4, smooth.length - 1)], lastS = smooth[smooth.length - 1];
-  const r = hover != null ? runs[hover] : null;
+  const points = runs.map(r => ({ id: r.id, date: r.start.slice(0, 10), start: r.start, value: r.ef, decoupling: r.decoupling }));
   return html`<div class="card pad rise">
     <span class="label">Running efficiency</span>
-    <div class="display" style=${{ fontSize: "18px", fontWeight: 600, margin: "6px 0 2px" }}>
-      ${`Efficiency ${lastS >= first ? "up" : "down"} ${Math.abs((lastS - first) / first * 100).toFixed(0)} %`}<span class="muted" style=${{ fontSize: "13px", fontWeight: 500 }}>${` across ${runs.length} runs of 20+ min${runs === recent ? " in the last year" : ""}`}</span></div>
-    <div ref=${box}><svg viewBox=${`0 0 ${W} ${H}`} style=${{ width: "100%", height: H + "px", display: "block" }} onPointerLeave=${() => setHover(null)}>
-      ${[lo + (hi - lo) * .2, hi - (hi - lo) * .2].map((v, i) => html`<g key=${i}><line x1=${L} x2=${W - R} y1=${y(v)} y2=${y(v)} stroke="var(--outline)"/>
-        <text x=${L - 6} y=${y(v) + 4} text-anchor="end" font-size="10.5" fill="var(--dim)">${v.toFixed(2)}</text></g>`)}
-      <path class="draw" pathLength="1" d=${smooth.map((v, i) => `${i ? "L" : "M"}${x(ts[i]).toFixed(1)},${y(v).toFixed(1)}`).join("")} fill="none" stroke="var(--c-blue)" stroke-width="2.4" opacity=".6"/>
-      ${runs.map((rn, i) => html`<circle key=${rn.id} cx=${x(ts[i])} cy=${y(rn.ef)} r=${hover === i ? 7 : 5} fill="var(--c-blue)" stroke="var(--surface)" stroke-width="2"
-          style=${{ cursor: "pointer", transition: "r .15s", animation: "pop .4s var(--spring) both", animationDelay: `${i * 25}ms` }}
-          onPointerEnter=${() => setHover(i)} onClick=${() => nav("workout/" + rn.id)}/>`)}
-      <text x=${L} y=${H - 4} font-size="11" fill="var(--dim)">${dayLabel(runs[0].start, true)}</text>
-      <text x=${W - R} y=${H - 4} text-anchor="end" font-size="11" fill="var(--dim)">${dayLabel(runs[runs.length - 1].start, true)}</text>
-    </svg></div>
-    <${Readout} hint="Higher = more distance per heartbeat · tap a run to open it">
-      ${r && html`<strong style=${{ color: "var(--text)" }}>${dayLabel(r.start, true)}</strong>${` · efficiency ${r.ef} m/min per bpm · decoupling ${r.decoupling} %`}`}<//>
-    <div class="dim" style=${{ fontSize: "11.5px", lineHeight: 1.5 }}>Efficiency factor = average speed ÷ average heart rate. Decoupling = how much it fell from the first half to the second; coaches often use 5 % on a steady run as a rough guide (Friel), but it isn't a proven cut-off. Heat, hills and intervals all raise it, so compare similar runs. Runs where GPS didn't follow the workout, such as treadmill runs, are left out.</div>
+    <div class="muted" style=${{ fontSize: "13px", margin: "6px 0 2px" }}>${`${runs.length} runs of 20+ minutes${runs === recent ? " in the last year" : ""}. Higher means more distance for each heartbeat.`}</div>
+    <${LineChart} points=${points} kind="dots" color="var(--c-red)" height=${170} fmt=${v => v.toFixed(2)} label="Running efficiency"
+      describe=${p => `decoupling ${p.decoupling} %`} action=${p => ({ label: "Open run", onClick: () => nav("workout/" + p.id) })}/>
+    <div class="dim" style=${{ fontSize: "11.5px", lineHeight: 1.5, marginTop: "6px" }}>Efficiency factor = average speed (metres a minute) ÷ average heart rate. Decoupling = how much it fell from the first half to the second; coaches often use 5 % on a steady run as a rough guide (Friel), but it isn't a proven cut-off. Heat, hills and intervals all raise it, so compare similar runs. Runs where GPS didn't follow the workout, such as treadmill runs, are left out.</div>
   </div>`;
 }
 
-/* ------------------------------------------------------- relationship explorer */
+/* -------------------------------------------------- relationships between measures */
 const PAIRS = [["sleep_seconds", "hrv", 1, "Sleep → next-day HRV"], ["steps", "resting_hr", 0, "Steps and resting HR"],
                ["exercise_minutes", "hrv", 1, "Active minutes → next-day HRV"], ["active_energy", "sleep_seconds", 1, "Activity → that night's sleep"],
                ["stress", "body_battery", 0, "Stress and Body Battery"]];

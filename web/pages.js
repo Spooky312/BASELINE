@@ -768,7 +768,6 @@ function Metric({ name, field, nav }) {
   const fmt = v => `${fmtVal(key, v, d?.unit)}${unitOf(key, v, d?.unit) && key !== "sleep_seconds" ? " " + unitOf(key, v, d?.unit) : ""}`;
   const s = d?.stats;
   const points = d?.points ? (zoom ? d.points.filter(p => p.date.startsWith(zoom)) : d.points) : [];
-  const rolling = d?.rolling && !zoom && d.points.length > 45 && !d.has_band && !d.trend ? d.rolling : null;
   const monthName = mo => new Date(mo + "-15").toLocaleDateString(undefined, { month: "long", year: "numeric" });
   const WEEKDAY = ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"];
   return html`<div class="page">
@@ -794,12 +793,11 @@ function Metric({ name, field, nav }) {
         ${zoom ? html`<button class="filter on" onClick=${() => setZoom(null)}><${Icon} name="calendar" size=${14}/>${monthName(zoom)}<${Icon} name="x" size=${13}/></button>`
           : html`<div class="seg">${RANGES.map(([v, l]) => html`<button key=${v} class=${days === v ? "on" : ""} onClick=${() => setDays(v)}>${days === v ? html`<${Icon} name="check" size=${13} stroke=${2.6}/>` : ""}${l}</button>`)}</div>`}
         ${marks && html`<button class="filter on" onClick=${() => setMarks(null)}>${`Marked: ${marks.label}`}<${Icon} name="x" size=${13}/></button>`}
-        ${pin && html`<button class="filter" onClick=${() => nav("day/" + pin)}><${Icon} name="calendar" size=${14}/>${`Open ${dayLabel(pin, true)}`}</button>`}
       </div>
-      <${LineChart} points=${points} rolling=${rolling} band=${d.has_band} color=${m.color} fmt=${v => fmtVal(key, v, d.unit)}
+      <${LineChart} points=${points} band=${d.has_band} color=${m.color} fmt=${v => fmtVal(key, v, d.unit)} loading=${loading} label=${d.label}
                     marks=${marks?.set} pinDate=${pin} onPick=${p => setPin(p ? p.date : null)} usual=${d.has_band || d.trend ? null : d.baseline}
-                    refs=${d.refs} overlay=${d.trend} flags=${d.flags}
-                    hint=${d.trend ? `Bold line: ${d.trend.label}${d.trend.band?.length ? ` · shaded: your ${d.trend.band_label}` : ""} · tap a day to pin it` : d.flags?.length ? "Red rings: unusually high days · tap a day to pin it" : undefined}/>
+                    refs=${d.refs} trend=${d.trend} flags=${d.flags} action=${p => ({ label: "Open day", onClick: () => nav("day/" + p.date) })}
+                    hint=${d.trend ? `Line: ${d.trend.label} · dots: each reading` : d.flags?.length ? "Red rings: unusually high days" : undefined}/>
       ${(d.facts?.length > 0 || d.trend?.note || d.flags_note) && html`<div class="note info" style=${{ marginTop: "12px", fontSize: "13px", lineHeight: 1.5 }}>
         ${(d.facts || []).map((f, i) => html`<div key=${i}><b>${f}</b></div>`)}
         ${d.trend?.note && html`<div class="muted" style=${{ marginTop: d.facts?.length ? "4px" : 0 }}>${d.trend.note}</div>`}
