@@ -1013,7 +1013,7 @@ def training_context(conn, sport: str, scored: list[dict] | None = None) -> metr
             indoor=bool((s["type"] or "") in training.INDOOR_DISTANCE or indoor or sub in INDOOR_SUB_SPORTS
                         or (quality and quality["kind"] == "stationary")),
             open_water=(s["type"] == "open_water_swimming" or sub == "open_water" or str(where) == "2"),
-            climb=climb if climb is not None else gain, gps=quality, analysed=info is not None, sensors=json.loads(sensors or "{}"),
+            climb=climb if climb is not None else gain, gps=quality, analysed=info is not None, hill_efforts=(info or {}).get("hill_efforts") or {}, sensors=json.loads(sensors or "{}"),
             efforts=json.loads(efforts or "[]") if quality and quality["kind"] == "ok" else [])
 
     def grid(activity_id: int) -> dict | None:

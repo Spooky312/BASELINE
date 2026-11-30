@@ -169,6 +169,46 @@ def best_efforts(sessions: list[dict], today: date) -> tuple[list[dict], list[di
     return rows, points
 
 
+# ------------------------------------------------- critical speed (experimental)
+
+CRITICAL_DISTANCES = (400, 800, 5000)        # predicted marathon times best in Smyth & Muniz-Pumares 2020
+
+
+def critical_speed(sessions: list[dict], today: date) -> dict:
+    """The slope through the fastest hill-adjusted 400, 800 and 5,000 m of the
+    last 16 weeks. It's never more than rough, because nothing shows whether
+    ordinary runs included all-out efforts."""
+    since, until = (today - timedelta(days=RECENT_DAYS)).isoformat(), today.isoformat()
+    recent = [s for s in sessions if s["included"] and since <= s["start"][:10] <= until and good_track(s)]
+    row = {"target": "Critical speed", "kind": "estimate", "fmt": "pace", "value": None, "used": []}
+    used = []
+    for metres in CRITICAL_DISTANCES:
+        best = min((s for s in recent if str(metres) in s["hill_efforts"]), key=lambda s: s["hill_efforts"][str(metres)], default=None)
+        if not best:
+            return {**row, "state": "not_enough", "reason": "It needs outdoor runs with good GPS and altitude from the last 16 weeks, and at "
+                                                            "least one of 5 km or more. Older runs may need updating in Sources."}
+        used.append({"id": best["id"], "date": best["start"][:10], "start": best["start"][:19], "distance": metres, "unit": "m",
+                     "seconds": best["hill_efforts"][str(metres)]})
+    speed = training.distance_time_slope(used)
+    if speed is None:
+        return {**row, "state": "not_enough", "reason": "Your longer efforts weren't slower than your shorter ones, so they can't all have "
+                                                        "been all-out. Some faster 400 and 800 m efforts would help."}
+    return {**row, "state": "rough", "value": round(1000 / speed, 1), "used": used,
+            "expires": (date.fromisoformat(min(e["date"] for e in used)) + timedelta(days=RECENT_DAYS)).isoformat(),
+            "reason": "This is experimental. It's from your fastest hill-adjusted efforts, but they may not have been all-out, and even a "
+                      "good fit can't show whether they were."}
+
+
+def critical_speed_history(sessions: list[dict], today: date) -> list[dict]:
+    out, last = [], None
+    for day in sorted({s["start"][:10] for s in sessions if s["hill_efforts"] and s["start"][:10] <= today.isoformat()}):
+        e = critical_speed(sessions, date.fromisoformat(day))
+        if e["value"] and e["value"] != last:
+            out.append({"date": day, "value": e["value"], "state": e["state"], "id": max(e["used"], key=lambda u: u["start"])["id"], "note": "rough"})
+        last = e["value"]
+    return out
+
+
 # ------------------------------------------------------------------ long runs
 
 LONG_RUN_DAYS = 30

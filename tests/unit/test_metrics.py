@@ -18,7 +18,7 @@ def session(ago=0, minutes=30, metres=5000.0, kind="running", **extra):
     return {"id": extra.pop("id", 1000 - ago), "type": kind, "sport": training.sport_of(kind), "seconds": minutes * 60, "meters": metres,
             "start": f"{TODAY - timedelta(days=ago)} 08:00:00", "included": True, "counted_s": minutes * 60, "calories": None, "hist": None,
             "avg_hr": None, "points": None, "how": "no heart rate", "indoor": False, "open_water": False, "climb": None, "swim": None,
-            "power": None, "note": None, "gps": None, "efforts": [], "sensors": {}, "source": "garmin", "analysed": True, **extra}
+            "power": None, "note": None, "gps": None, "efforts": [], "sensors": {}, "hill_efforts": {}, "source": "garmin", "analysed": True, **extra}
 
 
 def context(*sessions, sport="running", **extra):

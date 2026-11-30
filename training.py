@@ -347,6 +347,20 @@ def acwr(amounts: dict[str, float], unknown: set[str], first: str, end: date) ->
     return out
 
 
+# ----------------------------------------------------------- critical speed
+
+def distance_time_slope(efforts: list[dict]) -> float | None:
+    """Critical speed: how much further each extra second takes you, from a
+    straight line through distance against time. None if a longer effort wasn't
+    at a slower pace, because then they can't both have been all-out."""
+    efforts = sorted(efforts, key=lambda e: e["distance"])
+    if any(round(b["seconds"] / b["distance"] - a["seconds"] / a["distance"], 9) <= 0 for a, b in zip(efforts, efforts[1:])):
+        return None
+    t = sum(e["seconds"] for e in efforts) / len(efforts)
+    d = sum(e["distance"] for e in efforts) / len(efforts)
+    return sum((e["seconds"] - t) * (e["distance"] - d) for e in efforts) / sum((e["seconds"] - t) ** 2 for e in efforts)
+
+
 # ------------------------------------------------- what people can tell us
 
 EFFORT_MARKS = ("race", "all_out", "test")

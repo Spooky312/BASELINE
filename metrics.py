@@ -280,6 +280,12 @@ def build_long_run(ctx: Context, by: str) -> dict | None:
     return ready(points, refs=[{"value": 10, "label": "10 %: the cut-off in the study"}])
 
 
+def build_critical_speed(ctx: Context, by: str) -> dict | None:
+    if not any(running.good_track(s) for s in counted(ctx)):
+        return None
+    return ready(running.critical_speed_history(ctx.sessions, ctx.today), rows=[running.critical_speed(ctx.sessions, ctx.today)])
+
+
 def from_timelines(ctx: Context, value: Callable, what: str, **extra) -> dict | None:
     """One point for each outdoor run with good GPS, worked out from its timeline."""
     runs = [s for s in counted(ctx) if running.good_track(s)]
@@ -669,6 +675,20 @@ METRICS: list[Metric] = [
            "The average of your device's readings during the run.", sensor("vosc")),
           ("stride", "Stride length", "metres", "How far you travel with each step.",
            "The average of your device's readings during the run.", sensor("stride")))),
+    Metric("critical_speed", "Critical speed (experimental)", "Advanced", ("running",), "pace",
+           "An experimental estimate of the pace where running starts to become hard to sustain.",
+           "The slope of a straight line through the distance and time of your fastest hill-adjusted 400, 800 and 5,000 m efforts from "
+           "the last 16 weeks.", build_critical_speed, ("session",),
+           studied="More than 25,000 recreational runners training for a marathon. Of the distances tested, these three predicted "
+                   "marathon times best, with an average error of 7.67 %. The study found differences by sex, age and speed. It didn't "
+                   "include runners who weren't training for a marathon.",
+           limits="It's always rough. The study's authors say ordinary training data can't show whether an effort was all-out. If yours "
+                  "weren't, this is probably wrong. A straight line can look like a good fit either way. It isn't used to predict your race "
+                  "times, and the short-effort reserve (D′) isn't shown because it's much less certain. We couldn't check that study's "
+                  "exact hill adjustment, so ours may be different. " + HILLS,
+           choices="GPS must be within 2 % of your watch.",
+           sources=(("Smyth & Muniz-Pumares 2020", "https://uhra.herts.ac.uk/id/eprint/8225/1/Calculation_of_Critical_Speed_from_Raw_Training.96275.pdf"),
+                    MINETTI)),
     *(Metric("acwr", "Acute:chronic workload ratio (ACWR)", "Advanced", (sport,), "times",
              f"How your last 7 days of {what} compare with the 3 weeks before. It doesn't predict injuries.",
              f"{ACWR_HOW} It uses {which}.", build_acwr(amount, counts, amount_fmt), ("day",),
