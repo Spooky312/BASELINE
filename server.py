@@ -37,7 +37,9 @@ PROJECT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_DIR))
 import routes as routes_mod  # noqa: E402
 import backup as backup_mod  # noqa: E402
+import pull as pull_mod  # noqa: E402
 import autosync  # noqa: E402
+import analysis as analysis_mod  # noqa: E402
 import training  # noqa: E402
 from training import session_effort, zone_of  # noqa: E402, F401 - the same rules, under their old names
 WEB_DIR = PROJECT_DIR / "web"
@@ -730,6 +732,14 @@ def workout_detail(conn, activity_id: int) -> dict:
     payload = json.loads(row[-1] or "{}")
     route, borrowed = _route_with_fallback(conn, activity_id, full=True)
     route = trusted_sensors(route, w["type"])
+    found = analysis_mod.load(conn, activity_id)
+    w["analysis"] = {k: found[k] for k in ("calc_version", "info", "power", "swim")} if found else None
+    if route and found:
+        if found["power"] and not route["sensors"].get("power"):      # coasting counts as 0 W here
+            route["sensors"]["power"] = {"label": "Power", "unit": "W", "avg": found["power"]["avg"], "min": 0, "max": found["power"]["max"],
+                                         "samples": found["power"]["seconds"], "coverage": 100, "zeros": True}
+    if route and BIKE.search(w["type"] or "") and "cadence" in (route.get("sensors") or {}):
+        route["sensors"]["cadence"]["unit"] = "rpm"
     w["route"] = route
     w["route_borrowed"] = borrowed
     w["route_quality"] = route_quality(route, w["duration_s"], w["distance_m"])
@@ -759,7 +769,6 @@ def workout_detail(conn, activity_id: int) -> dict:
     good_gps = bool(route) and w["route_quality"]["kind"] == "ok"
     if route:
         w["best_efforts"] = rank_efforts(conn, w, route) if good_gps else []
-        w["zones"] = hr_zones(conn, route.get("hr_hist") or {}, training.sport_of(w["type"]))
         if not good_gps:              # pace and hills from a track that isn't the workout mean nothing
             route["gap_pace"] = None
             for split in route.get("splits") or []:
@@ -767,6 +776,7 @@ def workout_detail(conn, activity_id: int) -> dict:
     if good_gps and w["type"] in ("running", "trail_running"):
         w["efficiency"] = run_efficiency(route.get("series"), w.get("avg_hr"), w.get("duration_s"))
     w["sport"] = training.sport_of(w["type"])
+    w["zones"] = hr_zones(conn, (found or {}).get("hr_hist") or (route or {}).get("hr_hist") or {}, w["sport"])
     w["note"] = user_notes(conn).get(activity_id)
     if w["duplicate_of"] is None and w["start"]:
         day = w["start"][:10]
@@ -904,11 +914,19 @@ def max_heart_rates(conn) -> dict[str, dict]:
     got = training.max_hr_by_sport(saved, garmin, [])
     if all(v["bpm"] for v in got.values()):
         return got
-    has_routes = _has_table(conn, "routes")
+    hist, joins = hr_hist_sql(conn)
     seen = [{"hist": json.loads(h) if h else None, "max_hr": m} for h, m in conn.execute(
-        "SELECT " + ("r.hr_hist" if has_routes else "NULL") + ", a.max_hr FROM activities a"
-        + (" LEFT JOIN routes r ON r.activity_id = a.activity_id" if has_routes else "") + " WHERE a.duplicate_of IS NULL")]
+        f"SELECT {hist}, a.max_hr FROM activities a {joins} WHERE a.duplicate_of IS NULL")]
     return training.max_hr_by_sport(saved, garmin, seen)
+
+
+def hr_hist_sql(conn) -> tuple[str, str]:
+    """SQL for a workout's seconds at each heart rate, and the joins it needs.
+    The sensor analysis leaves out pauses and doesn't need GPS; older routes don't have it."""
+    tables = [(t, f"{t}.hr_hist") for t in ("activity_analysis", "routes") if _has_table(conn, t)]
+    joins = " ".join(f"LEFT JOIN {t} ON {t}.activity_id = a.activity_id" for t, _ in tables)
+    columns = [c for _, c in tables]
+    return (f"COALESCE({', '.join(columns)}, NULL)" if columns else "NULL"), joins
 
 
 def zone_floors(conn, sport: str = "running") -> tuple:
@@ -932,14 +950,13 @@ def zone_floors(conn, sport: str = "running") -> tuple:
 def scored_sessions(conn, since: str | None = None) -> list[dict]:
     """Every workout, with what it adds to training time and load. Copies of the
     same session are merged, borrowing heart rate from a copy that has it."""
-    has_routes = _has_table(conn, "routes")
+    hist, joins = hr_hist_sql(conn)
     # A few days early, so a session that began before `since` still overlaps properly.
     early = _shift(since, -15) if since else "0000"
     rows = conn.execute(
         "SELECT a.activity_id, a.duplicate_of, a.type, a.start_time_local, a.duration_s, a.distance_m, a.calories,"
-        " a.avg_hr, a.max_hr, a.name, " + ("r.hr_hist" if has_routes else "NULL") + " FROM activities a"
-        + (" LEFT JOIN routes r ON r.activity_id = a.activity_id" if has_routes else "")
-        + " WHERE a.start_time_local IS NOT NULL AND substr(a.start_time_local,1,10) >= ?"
+        f" a.avg_hr, a.max_hr, a.name, {hist} FROM activities a {joins}"
+        " WHERE a.start_time_local IS NOT NULL AND substr(a.start_time_local,1,10) >= ?"
           " ORDER BY a.start_time_local, a.activity_id", (early,)).fetchall()
     keys = ("id", "copy_of", "type", "start", "seconds", "meters", "calories", "avg_hr", "max_hr", "name", "hist")
     every = [dict(zip(keys, r)) for r in rows]
@@ -1367,6 +1384,29 @@ def auto_backup(reason: str, min_age_hours: float = 0) -> str | None:
         return f"Backed up first ({made.name})." if made else None
     except Exception as e:  # noqa: BLE001
         return f"Backup before {reason} failed: {e}"
+
+
+def redo_state() -> dict:
+    """How many workouts could be worked out again. Garmin's need downloading
+    unless the original was kept; Apple's need the export imported again."""
+    out = {"garmin": 0, "kept": 0, "apple": 0, "batch": pull_mod.MAX_ROUTE_DOWNLOADS}
+    if not DB_PATH.exists():
+        return out
+    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+    try:
+        todo = pull_mod.to_redo(conn)
+        out["garmin"] = len(todo)
+        folder = DB_PATH.parent / "fit"
+        out["kept"] = sum((folder / f"{i}.{ext}").is_file() for i in todo for ext in ("zip", "fit")) if folder.is_dir() else 0
+        newer = " AND a.activity_id NOT IN (SELECT activity_id FROM activity_analysis WHERE calc_version >= ?)" \
+            if _has_table(conn, "activity_analysis") else ""
+        out["apple"] = conn.execute(
+            "SELECT COUNT(*) FROM activities a WHERE a.activity_id < 0" + newer, (analysis_mod.CALC_VERSION,) if newer else ()).fetchone()[0]
+    except sqlite3.Error:
+        pass
+    finally:
+        conn.close()
+    return out
 
 
 def backup_state() -> dict:
@@ -2598,6 +2638,7 @@ class Handler(BaseHTTPRequestHandler):
                 "sync": JOB.snapshot(since),
                 "imports": find_exports(),
                 "backups": backup_state(),
+                "redo": redo_state(),
                 "next_window": (lambda w: {"start": w[0].isoformat(), "end": w[1].isoformat(), "why": w[2]})(sync_window()),
                 "auto_sync": auto_sync_state(),
                 "summary": build_summary(),
@@ -2666,6 +2707,26 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"ok": False, "message": str(e)})
                 return
             self._json(200, {"ok": True, "auto_sync": auto_sync_state()})
+            return
+
+        if path == "/api/redo-workouts":
+            # Never automatic: this downloads from Garmin, so someone has to ask for it.
+            if not has_garmin_key():
+                self._json(409, {"ok": False, "message": "Add your Garmin key first."})
+                return
+            if JOB.running:
+                self._json(409, {"ok": False, "message": "Wait for the current sync or import to finish."})
+                return
+            if not redo_state()["garmin"]:
+                self._json(200, {"ok": False, "message": "Every Garmin workout is already up to date."})
+                return
+            try:
+                backup_mod.make_backup(DB_PATH, reason="redo")
+            except Exception as e:  # noqa: BLE001 - without a backup, nothing is changed
+                self._json(500, {"ok": False, "message": f"Nothing was changed, because the backup failed: {e}"})
+                return
+            ok, message = JOB.start(["pull.py", "--db", str(DB_PATH), "--redo-workouts"], trigger="redo")
+            self._json(200 if ok else 409, {"ok": ok, "message": message})
             return
 
         if path in ("/api/activity-note", "/api/training-settings"):

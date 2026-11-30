@@ -6,6 +6,7 @@ __pycache__/
 data/
 csv/
 garmin.db*
+fit/
 logs/
 selftest.py
 start.sh

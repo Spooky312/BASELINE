@@ -48,6 +48,7 @@ except ImportError:
     )
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import analysis  # noqa: E402
 import routes  # noqa: E402
 
 LOG = logging.getLogger("garmin-pull")
@@ -802,8 +803,110 @@ def enrich_activity(conn, activity_id: int) -> None:
          pick("movingDuration"), activity_id))
 
 
+def original_folder(conn) -> Path | None:
+    """Where Garmin's original files are kept, beside the database. Keeping them
+    means a better calculation later doesn't need another download."""
+    path = next((row[2] for row in conn.execute("PRAGMA database_list") if row[1] == "main"), "")
+    return Path(path).parent / "fit" if path else None
+
+
+def keep_original(conn, activity_id: int, blob: bytes) -> None:
+    folder = original_folder(conn)
+    if folder is None:
+        return
+    try:
+        folder.mkdir(exist_ok=True)
+        part = folder / f"{activity_id}.part"
+        part.write_bytes(blob)
+        part.replace(folder / f"{activity_id}.{'zip' if blob[:2] == b'PK' else 'fit'}")
+    except OSError as exc:                  # a full disk mustn't stop the sync
+        LOG.warning("couldn't keep the original of %s: %s", activity_id, exc)
+
+
+def kept_original(conn, activity_id: int) -> bytes | None:
+    folder = original_folder(conn)
+    for ext in ("zip", "fit"):
+        try:
+            return (folder / f"{activity_id}.{ext}").read_bytes() if folder else None
+        except OSError:
+            continue
+    return None
+
+
+def read_download(activity_id: int, blob: bytes) -> tuple[dict | None, dict | None, str | None]:
+    """(map and track, sensor analysis, file name) from a downloaded activity.
+    Any of them can be None, and a damaged file is logged, never fatal."""
+    def read(name: str, data: bytes):
+        if name.lower().endswith(".gpx"):
+            points = routes.parse_gpx(data)
+            return routes.process_track(points), analysis.analyse(points), name
+        fit = routes.read_fit(data)
+        result = analysis.analyse(fit["points"], pauses=fit["pauses"], lengths=fit["lengths"],
+                                  session=fit["session"], meter=fit["meter"], sports=fit["sports"])
+        return routes.process_track(fit["points"], fit["pauses"]), result, name
+
+    try:
+        try:
+            with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                member = next((m for m in z.namelist() if m.lower().endswith((".fit", ".gpx"))), None)
+                return read(member, z.read(member)) if member else (None, None, None)
+        except zipfile.BadZipFile:
+            return read("activity.fit", blob)           # some downloads are a bare FIT file
+    except Exception as exc:  # noqa: BLE001 - logged, never fatal
+        LOG.warning("route %s unreadable: %s", activity_id, exc)
+        return None, None, None
+
+
+def save_download(conn, activity_id: int, blob: bytes, counts: Counter, keep: bool = True) -> bool:
+    """Work out and save everything from one activity's file. Returns whether it could be read."""
+    track, result, name = read_download(activity_id, blob)
+    if keep and name:
+        keep_original(conn, activity_id, blob)
+    routes.store_route(conn, activity_id, "garmin", name, track)
+    analysis.store(conn, activity_id, "garmin", name, result)
+    counts["routes:mapped" if track else "routes:no_gps"] += 1
+    counts["workouts:analysed" if result else "workouts:nothing to analyse"] += 1
+    return bool(name)
+
+
+def to_redo(conn) -> list[int]:
+    """Garmin activities whose sensors haven't been worked out by this version.
+    Newest first. Apple's (negative ids) come from its export instead."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='activity_analysis'").fetchone():
+        return [r[0] for r in conn.execute("SELECT activity_id FROM activities WHERE activity_id > 0 ORDER BY start_time_local DESC")]
+    return [r[0] for r in conn.execute(
+        "SELECT a.activity_id FROM activities a LEFT JOIN activity_analysis x ON x.activity_id = a.activity_id"
+        " WHERE a.activity_id > 0 AND (x.calc_version IS NULL OR x.calc_version < ?)"
+        " ORDER BY a.start_time_local DESC", (analysis.CALC_VERSION,))]
+
+
+def redo_workouts(conn, client, throttle: "Throttle", counts: Counter) -> None:
+    """Work out old activities again, using the kept file or downloading it.
+
+    It's only run when someone asks, a batch at a time. Each one is saved as it
+    finishes, so it can be stopped and carried on later. One that can't be
+    downloaded keeps its old values and is tried again next time."""
+    todo = to_redo(conn)
+    for n, activity_id in enumerate(todo[:MAX_ROUTE_DOWNLOADS], 1):
+        blob = kept_original(conn, activity_id)
+        fetched = blob is None
+        if fetched:
+            try:
+                blob = throttle.call(lambda: client.download_activity(activity_id))
+            except (HttpError, GarminPersonalApiError) as exc:
+                LOG.warning("workout %s -> %s", activity_id, exc)
+                counts["workouts:error"] += 1
+                continue
+        save_download(conn, activity_id, blob, counts, keep=fetched)
+        conn.commit()
+        LOG.info("workout %d of %d", n, min(len(todo), MAX_ROUTE_DOWNLOADS))
+        if fetched:
+            throttle.wait()
+    counts["workouts:still to do"] = len(to_redo(conn))
+
+
 def pull_routes(conn, client, run_at: str, throttle: "Throttle", counts: Counter) -> None:
-    """Fetch GPS tracks for Garmin activities that don't have one yet."""
+    """Fetch the recording of each Garmin activity that doesn't have one yet."""
     todo = [r[0] for r in conn.execute(
         "SELECT a.activity_id FROM activities a"
         " LEFT JOIN routes r ON r.activity_id = a.activity_id"
@@ -816,29 +919,7 @@ def pull_routes(conn, client, run_at: str, throttle: "Throttle", counts: Counter
             LOG.warning("route %s -> %s", activity_id, exc)
             counts["routes:error"] += 1
             continue
-        computed, name = None, None
-        try:
-            with zipfile.ZipFile(io.BytesIO(blob)) as z:
-                for member in z.namelist():
-                    low = member.lower()
-                    if low.endswith(".fit"):
-                        computed = routes.process_track(routes.parse_fit(z.read(member)))
-                    elif low.endswith(".gpx"):
-                        computed = routes.process_track(routes.parse_gpx(z.read(member)))
-                    else:
-                        continue
-                    name = member
-                    break
-        except zipfile.BadZipFile:
-            # Some downloads are a bare FIT file rather than a zip.
-            try:
-                computed, name = routes.process_track(routes.parse_fit(blob)), "activity.fit"
-            except Exception as exc:  # noqa: BLE001 - logged, never fatal
-                LOG.warning("route %s unreadable: %s", activity_id, exc)
-        except Exception as exc:  # noqa: BLE001
-            LOG.warning("route %s unreadable: %s", activity_id, exc)
-        routes.store_route(conn, activity_id, "garmin", name, computed)
-        counts["routes:mapped" if computed else "routes:no_gps"] += 1
+        save_download(conn, activity_id, blob, counts)
 
         # Full activity record (splits, measurements) and any structured
         # workout performed during it. Kept verbatim in raw_json.
@@ -937,6 +1018,9 @@ def parse_args(argv=None):
                         help="Comma-separated metrics to exclude")
     parser.add_argument("--no-activities", action="store_true",
                         help="Skip the activity list")
+    parser.add_argument("--redo-workouts", action="store_true",
+                        help="Only work out old activities again, up to "
+                             f"{MAX_ROUTE_DOWNLOADS} at a time, downloading those that weren't kept")
     parser.add_argument("--max-activities", type=int, default=500,
                         help="Cap on activities fetched")
     parser.add_argument("--rate-per-minute", type=float,
@@ -1003,7 +1087,10 @@ def main(argv=None) -> int:
             "    chmod 600 ~/.config/garmin/connect-personal-api-key\n"
         )
 
-    LOG.info("Pulling %s .. %s into %s", start, end, args.db)
+    if args.redo_workouts:
+        LOG.info("Working out old workouts again in %s", args.db)
+    else:
+        LOG.info("Pulling %s .. %s into %s", start, end, args.db)
 
     try:
         with PersonalApiAuthenticator() as authenticator:
@@ -1023,9 +1110,12 @@ def main(argv=None) -> int:
         throttle = Throttle(args.pause, limiter)
         order = {"once": 0, "range": 1, "daily": 2}
         with GarminPersonalApiClient(token.access_token) as client:
+            if args.redo_workouts:
+                redo_workouts(conn, client, throttle, counts)
+                selected = []
             for metric in sorted(selected, key=lambda m: order[m.kind]):
                 pull_metric(conn, client, metric, start, end, run_at, throttle, counts)
-            if not args.no_activities:
+            if not args.no_activities and not args.redo_workouts:
                 pull_activities(conn, client, start, end, run_at,
                                 args.max_activities, throttle, counts)
                 pull_routes(conn, client, run_at, throttle, counts)

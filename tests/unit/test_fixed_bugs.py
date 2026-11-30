@@ -312,7 +312,7 @@ class BikeSensors(OnAFixedDay):
         ride, run = server.workout_detail(self.conn, 1)["route"], server.workout_detail(self.conn, 2)["route"]
         self.assertEqual((ride["sensors"], "cadence" in ride["series"][0], "cadence" in ride["splits"][0]), ({}, False, False))
         self.assertIn("cadence", run["sensors"])
-        self.assertEqual(import_apple_health.streams_for("cycling"), {"power"})
+        self.assertEqual(import_apple_health.streams_for("cycling"), {"power", "bike_cadence"})
         self.assertIn("cadence", import_apple_health.streams_for("running"))
 
     def test_old_power_averages_are_hidden_until_recalculated(self):

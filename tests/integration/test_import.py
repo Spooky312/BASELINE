@@ -207,6 +207,33 @@ class OlderExports(ImportTest):
                                  [("Watch", 60)])
 
 
+class WorkoutsWithoutGps(ImportTest):
+    """Only workouts with a map kept their heart rate and power."""
+
+    def test_an_indoor_ride(self):
+        ride = (f'<Workout workoutActivityType="HKWorkoutActivityTypeCycling" {WATCH} duration="20" durationUnit="min" '
+                f'startDate="{at("2026-03-05 07:00")}" endDate="{at("2026-03-05 07:20")}"/>')
+
+        def every_5s(kind, unit, value):
+            return [(f'<Record type="{Q}{kind}" {WATCH} unit="{unit}" startDate="2026-03-05 07:{s // 60:02d}:{s % 60:02d} {TZ}" '
+                     f'endDate="2026-03-05 07:{s // 60:02d}:{s % 60:02d} {TZ}" value="{value(s)}"/>') for s in range(0, 1200, 5)]
+
+        path = self.export(ride, *every_5s("HeartRate", "count/min", lambda s: 140), *every_5s("CyclingCadence", "count/min", lambda s: 88),
+                           *every_5s("CyclingPower", "W", lambda s: 200 if s % 10 else 0), *every_5s("StepCount", "count", lambda s: 1))
+        for _ in range(2):                                   # importing it again changes nothing
+            self.load(path)
+            (info, hist, power, grid, routes), = self.rows(
+                "SELECT info, hr_hist, power, grid, (SELECT COUNT(*) FROM routes) FROM activity_analysis")
+            self.assertEqual((json.loads(info)["gps"], routes), (False, 0))
+            self.assertEqual(json.loads(hist), {"140": 1195.0})
+            self.assertAlmostEqual(json.loads(power)["avg"], 100, delta=1)
+            self.assertEqual(set(json.loads(grid)["cadence"]), {88}, "pedalling, not steps")
+
+    def test_a_workout_with_no_readings_is_only_looked_at_once(self):
+        self.load(self.export(workout("2026-03-05 07:00", "2026-03-05 07:10")))
+        self.assertEqual(self.rows("SELECT info, hr_hist, calc_version > 0 FROM activity_analysis"), [(None, None, 1)])
+
+
 class Reimporting(ImportTest):
     def test_the_same_export_changes_nothing(self):
         path = self.export(*RECORDS, *WORKOUTS)

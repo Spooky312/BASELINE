@@ -216,6 +216,31 @@ class PageTest(Pages):
         for label in ("Long-term load", "Short-term load", "Balance"):
             self.assertTrue(page.get_by_text(label, exact=True).count(), label)
 
+    def test_one_click_never_starts_a_download(self):
+        """Updating old workouts downloads them from Garmin, so it asks first."""
+        page = self.page(390, 844)
+        sent = []
+
+        def outdated(route):
+            r = route.fetch()
+            d = r.json()
+            d.update(key_present=True, redo={"garmin": 90, "kept": 10, "apple": 0, "batch": 40})
+            route.fulfill(response=r, json=d)
+
+        page.route("**/api/state*", outdated)
+        page.route("**/api/redo-workouts", lambda r: (sent.append(1), r.fulfill(json={"ok": True, "message": "started"})))
+        page.goto(self.srv.base + "/#/sources")
+        page.get_by_text("90 Garmin workouts can be updated").wait_for()
+        page.get_by_text("80 need downloading again").wait_for()
+        page.get_by_role("button", name="Update 40").click()
+        page.get_by_role("button", name="Cancel").click()
+        self.assertEqual(sent, [])
+        page.get_by_role("button", name="Update 40").click()
+        self.assertEqual(sent, [], "it must ask first")
+        page.get_by_role("button", name="Yes, update 40").click()
+        page.get_by_text("Started. Follow it in the sync log.").wait_for()
+        self.assertEqual(sent, [1])
+
 
 class ChartTest(Pages):
     """Charts were confusing when the period changed, and hard to use on a phone."""

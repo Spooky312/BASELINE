@@ -43,6 +43,7 @@ class FakeGarmin:
         self.hold = threading.Event()               # clear it to keep a sync waiting
         self.hold.set()
         self.steps = 8000
+        self.file: bytes | None = None              # what a download returns, instead of the short run
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -76,7 +77,7 @@ class FakeGarmin:
                             return self.connection.shutdown(socket.SHUT_RDWR)
                         return self.reply(200, b"<html>") if bad == "garbage" else self.reply(bad, b"no")
                 if url.path.startswith("/download-service/"):
-                    return self.reply(200, route_zip(), "application/zip")
+                    return self.reply(200, fake.file or route_zip(), "application/zip")
                 data = fake.answer(url.path, fake.requests[-1][1])
                 self.reply(200 if data is not None else 204, json.dumps(data).encode() if data is not None else b"")
 

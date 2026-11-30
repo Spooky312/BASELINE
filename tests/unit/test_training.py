@@ -136,6 +136,21 @@ class EachMinuteOnce(unittest.TestCase):
         self.assertEqual((got[1]["points"], got[1]["how"], got[1]["counted_s"]), (None, "left out", 0))
         self.assertEqual((got[2]["points"], got[2]["counted_s"]), (162, 3240))
 
+    def test_the_gym_session_borrows_no_heart_rate_from_the_run_inside_it(self):
+        """Reading samples for workouts without GPS would have brought the 10-hour bug back."""
+        run = session(2, "2026-03-01 20:23:10", 54, hist={"145": 3240})
+        for hist in ({"145": 3240}, {"145": 3240, "80": 30_000}):           # only during the run, or all along
+            got = scored(session(1, "2026-03-01 18:56:10", 600, "strength_training", avg_hr=121, hist=hist), run)
+            self.assertEqual((got[1]["how"], got[2]["points"]), ("left out", 162))
+
+    def test_samples_must_cover_half_the_session(self):
+        half, less = ({"150": secs} for secs in (1800, 1799))
+        self.assertEqual((lambda s: (s["how"], s["points"]))(scored(session(1, hist=half, avg_hr=130))[1]), ("samples", 90))
+        self.assertEqual((lambda s: (s["how"], s["points"]))(scored(session(1, hist=less, avg_hr=130))[1]), ("average", 120))
+        self.assertEqual(scored(session(1, hist=less))[1]["how"], "no heart rate")
+        long = session(1, minutes=600, kind="yoga", hist={"150": 3600})
+        self.assertEqual(scored(long)[1]["how"], "left out", "a few samples don't make it look real")
+
     def test_the_person_has_the_last_word(self):
         gym = session(1, minutes=600, kind="strength_training", avg_hr=121)
         self.assertEqual(scored(gym, choices={1: "include"})[1]["points"], 1200)
@@ -169,13 +184,14 @@ class EachMinuteOnce(unittest.TestCase):
         self.assertEqual((got[1]["counted_s"], got[2]["counted_s"]), (19 * 3600, 3600))
 
     def test_missing_times_dont_stop_it(self):
-        got = scored(session(1, start=None, hist={"150": 600}), {"id": 2, "type": "running", "start": "2026-03-01 08:00:00"})
+        got = scored(session(1, start=None, minutes=10, hist={"150": 600}), {"id": 2, "type": "running", "start": "2026-03-01 08:00:00"})
         self.assertEqual((got[1]["points"], got[2]["how"]), (30, "no heart rate"))
         self.assertEqual(t.score([], MAX), [])
 
     def test_a_sports_own_maximum_is_used(self):
         max_hr = {**MAX, "swimming": {"bpm": 160}}
-        got = scored(session(1, kind="lap_swimming", hist={"144": 600}), session(2, "2026-03-02 08:00:00", hist={"144": 600}), max_hr=max_hr)
+        got = scored(session(1, minutes=10, kind="lap_swimming", hist={"144": 600}),
+                     session(2, "2026-03-02 08:00:00", 10, hist={"144": 600}), max_hr=max_hr)
         self.assertEqual((got[1]["points"], got[2]["points"], got[1]["max_hr_used"]), (50, 30, 160))
         unknown = scored(session(1, hist={"150": 600}), max_hr={"running": {"bpm": None}})
         self.assertEqual((unknown[1]["points"], unknown[1]["how"], unknown[1]["counted_s"]), (None, "no heart rate", 3600))
@@ -217,7 +233,7 @@ class Load(unittest.TestCase):
         self.assertEqual(t.load_series(t.daily_points([]), self.END), [])
 
     def test_daily_points(self):
-        got = t.daily_points(list(scored(session(1, hist={"150": 600}), session(2, "2026-03-01 19:00:00", hist={"150": 600}),
+        got = t.daily_points(list(scored(session(1, minutes=10, hist={"150": 600}), session(2, "2026-03-01 19:00:00", 10, hist={"150": 600}),
                                          session(3, "2026-03-02 08:00:00", kind="walking")).values()))
         self.assertEqual((dict(got["running"]), dict(got["other"])), ({"2026-03-01": 60}, {}))
 
@@ -242,7 +258,7 @@ class StillBuilding(unittest.TestCase):
         self.assertEqual(starts("2026-02-12"), ["2026-01-01", "2026-02-12"])         # 42 days
 
     def test_coverage_counts_every_session_once(self):
-        got = t.coverage(list(scored(session(1, hist={"150": 600}), session(2, "2026-03-02 08:00:00", avg_hr=150), session(3, "2026-03-03 08:00:00"),
+        got = t.coverage(list(scored(session(1, minutes=10, hist={"150": 600}), session(2, "2026-03-02 08:00:00", avg_hr=150), session(3, "2026-03-03 08:00:00"),
                                      session(4, "2026-03-04 08:00:00", 600, "yoga")).values()))
         self.assertEqual(got, {"sessions": 4, "samples": 1, "average": 1, "none": 1, "left_out": 1})
 

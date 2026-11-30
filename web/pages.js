@@ -584,6 +584,11 @@ function Workout({ id, nav }) {
     w.avg_hr && ["Avg heart rate", Math.round(w.avg_hr) + " bpm"], w.max_hr && ["Max heart rate", Math.round(w.max_hr) + " bpm"],
     sensors.cadence && ["Avg cadence", Math.round(sensors.cadence.avg) + (/cycl|bik|ride|bmx|mtb/.test(w.type) ? " rpm" : " spm")], sensors.power && ["Avg power", Math.round(sensors.power.avg) + " W"],
     w.effort?.points != null && ["Effort", `${nf(w.effort.points)}${w.effort.how === "average" ? " (estimate)" : ""}`],
+    !sensors.power && w.analysis?.power && ["Avg power", Math.round(w.analysis.power.avg) + " W"],
+    w.analysis?.power?.weighted && ["Weighted power", Math.round(w.analysis.power.weighted) + " W"],
+    w.analysis?.swim && ["Pool", `${w.analysis.swim.pool.group} · ${w.analysis.swim.lengths} lengths`],
+    w.analysis?.swim && ["Swimming pace", `${clock(w.analysis.swim.pace_100)} /100 ${w.analysis.swim.pool.unit}`],
+    w.analysis?.swim?.rest_s > 0 && ["Rest", hms(w.analysis.swim.rest_s)],
     sensors.stride && ["Avg stride", nf(sensors.stride.avg, 2) + " m"], fastest && ["Best km", clock(fastest) + " /km"],
     q?.distance_off && ["GPS distance", `${nf(r.distance_m / 1000, 2)} km: more than 2 % off your watch, so best efforts may be off too`],
     w.efficiency && ["Aerobic decoupling", `${w.efficiency.decoupling > 0 ? "+" : ""}${w.efficiency.decoupling} %`],
@@ -694,7 +699,7 @@ function Workout({ id, nav }) {
                 <div style=${{ height: "100%", width: `${z.pct}%`, background: ZONE_COLOR[z.zone], borderRadius: "5px", transition: "width .9s var(--ease)" }}></div></div>
             </div>`)}
           </div>
-          <div class="dim" style=${{ fontSize: "11.5px", marginTop: "14px" }}>${`Zones: ${w.zones.source}. Time is from every heart-rate sample matched onto this run.`}</div></div>`}
+          <div class="dim" style=${{ fontSize: "11.5px", marginTop: "14px" }}>${`Zones: ${w.zones.source}. Time is from every heart-rate sample in this workout.`}</div></div>`}
 
         ${active === "analysis" && r?.series && html`<div>
           <div style=${{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "10px", flexWrap: "wrap" }}>
@@ -920,6 +925,28 @@ function AutoSync({ a, keyPresent, onSettings }) {
   </div>`;
 }
 
+/* Old workouts, worked out again with the current methods. Only when asked. */
+function RedoWorkouts({ r, keyPresent, running }) {
+  const [sure, setSure] = useState(false);
+  const [reply, setReply] = useState(null);
+  if (!r || (!r.garmin && !r.apple)) return null;
+  const batch = Math.min(r.garmin, r.batch), download = Math.max(0, r.garmin - r.kept);
+  const start = async () => { setSure(false); const d = await postJson("/api/redo-workouts", {}); setReply(d.ok ? "Started. Follow it in the sync log." : d.message); };
+  return html`<div><div class="section"><h2>Older workouts</h2></div>
+    <div class="card pad" style=${{ fontSize: "13.5px", lineHeight: 1.5 }}>
+      ${r.garmin > 0 && html`<div>
+        <b>${`${nf(r.garmin)} Garmin workout${r.garmin === 1 ? "" : "s"} can be updated`}</b>
+        <div class="muted">${`This adds details such as heart rate for workouts without GPS, correct average power, and pool lengths. ${download ? `${nf(download)} need downloading again. ` : ""}It does up to ${r.batch} at a time, makes a backup first, and you can stop it and carry on later.`}</div>
+        ${!sure ? html`<button class="btn sm outline" style=${{ marginTop: "10px" }} disabled=${running || !keyPresent} onClick=${() => setSure(true)}>${keyPresent ? `Update ${batch}…` : "Add your Garmin key first"}</button>`
+          : html`<div style=${{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "10px", alignItems: "center" }}>
+            <span>${download ? "Download these from Garmin now?" : "Update these now?"}</span>
+            <button class="btn sm primary" disabled=${running} onClick=${start}>${`Yes, update ${batch}`}</button><button class="btn sm ghost" onClick=${() => setSure(false)}>Cancel</button></div>`}
+        ${reply && html`<div role="status" class="muted" style=${{ marginTop: "8px" }}>${reply}</div>`}</div>`}
+      ${r.apple > 0 && html`<div style=${{ marginTop: r.garmin ? "14px" : 0 }}><b>${`${nf(r.apple)} Apple workout${r.apple === 1 ? "" : "s"} can be updated`}</b>
+        <div class="muted">Import your Apple Health export again. Your data isn't duplicated, and your choices are kept.</div></div>`}
+    </div></div>`;
+}
+
 function Sources({ state, log, onImport, onBackup, onUpload, onSettings, running, prefs, setPrefs, openCustomise }) {
   const bk = state.backups || { count: 0, latest: [] };
   const apple = (state.summary?.sources || []).find(y => y.source === "apple_health");
@@ -965,6 +992,7 @@ function Sources({ state, log, onImport, onBackup, onUpload, onSettings, running
       </div>
     </div>
 
+    <${RedoWorkouts} r=${state.redo} keyPresent=${state.key_present} running=${running}/>
     <div class="section"><h2>Backups</h2><span class="dim" style=${{ fontSize: "12.5px" }}>${bk.count ? `${bk.count} kept · ${nf(bk.mb, 1)} MB` : "none yet"}</span></div>
     <div class="card pad">
       <div style=${{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
@@ -975,7 +1003,7 @@ function Sources({ state, log, onImport, onBackup, onUpload, onSettings, running
       </div>
       ${bk.latest.length > 0 && html`<div style=${{ marginTop: "10px" }}>${bk.latest.map(b => html`<div key=${b.name} class="row" style=${{ padding: "8px 0", borderTop: "1px solid var(--outline)" }}>
         <div class="row-main"><div class="num" style=${{ fontSize: "13px" }}>${new Date(b.made).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</div>
-          <div class="row-sub">${`${b.reason === "sync" ? "before a sync" : b.reason === "import" ? "before an import" : b.reason === "before_restore" ? "before a restore" : "by hand"} · ${nf(b.mb, 1)} MB`}</div></div></div>`)}</div>`}
+          <div class="row-sub">${`${b.reason === "sync" ? "before a sync" : b.reason === "import" ? "before an import" : b.reason === "before_restore" ? "before a restore" : b.reason === "redo" ? "before updating workouts" : "by hand"} · ${nf(b.mb, 1)} MB`}</div></div></div>`)}</div>`}
       ${(() => { const m = bk.mirror || {};
         const body = !m.configured ? html`<span class="muted">Off-machine copies aren't set up. Add <code>BACKUP_MIRROR</code> to <code>.env</code> (an iCloud Drive or external-disk folder) — see “Backups” in the README.</span>`
           : m.last_error && (!m.last_ok || m.last_error_at > m.last_ok) ? html`<span><b>Off-machine copy failed</b> ${ago(m.last_error_at)}: ${m.last_error} Local backups are unaffected.</span>`

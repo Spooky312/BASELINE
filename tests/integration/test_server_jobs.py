@@ -1,8 +1,11 @@
 """The real server running real jobs: syncs, imports, the daily sync and restoring."""
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
+import shutil
+import sqlite3
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -10,9 +13,78 @@ from datetime import datetime, timedelta, timezone
 from common import CommandTest, ServerTest
 from fake_garmin import KEY, FakeGarmin
 
+import fit_writer
+
 EXPORT = (b'<?xml version="1.0"?><HealthData><ExportDate value="2026-03-02 10:00:00 +0000"/>'
           b'<Record type="HKQuantityTypeIdentifierStepCount" sourceName="w" unit="count" value="%d" '
           b'startDate="2026-03-01 09:00:00 +0000" endDate="2026-03-01 10:00:00 +0000"/></HealthData>')
+
+
+class OlderWorkouts(ServerTest):
+    """A pool swim synced before the app could read one, then updated from the Sources page."""
+
+    def setUp(self):
+        self.garmin = FakeGarmin()
+        self.addCleanup(self.garmin.stop)
+        self.garmin.file = fit_writer.pool_swim([(25, 18, fit_writer.FREESTYLE)] * 8)
+        self.serve(**self.garmin.env, SYNC_COOLDOWN_SECONDS="0")
+        self.assertEqual(self.call("/api/redo-workouts", {})[1]["message"], "Every Garmin workout is already up to date.")
+        self.assertEqual(self.call("/api/sync", {"days": 1})[0], 200)
+        self.assertEqual(self.finished()["exit_code"], 0)
+
+    def swim(self):
+        return (self.call("/api/workout?id=101")[1]["analysis"] or {}).get("swim")
+
+    def downloads(self):
+        return len(self.garmin.paths("/download-service/"))
+
+    def test_only_when_asked_and_with_a_backup(self):
+        self.assertEqual((self.swim()["pool"]["group"], self.call("/api/state")[1]["redo"]["garmin"]), ("25 m", 0))
+        with contextlib.closing(sqlite3.connect(self.srv.db)) as db:         # as an earlier version left it
+            db.execute("DROP TABLE activity_analysis")
+            db.commit()
+        for file in (self.srv.tmp / "fit").iterdir():
+            file.unlink()
+        before = self.downloads()
+        self.assertIsNone(self.swim())
+        self.assertEqual(self.call("/api/sync", {"days": 1})[0], 200)
+        self.assertEqual(self.finished()["exit_code"], 0)
+        self.assertEqual((self.downloads(), self.call("/api/state")[1]["redo"]["garmin"]), (before, 1), "a sync never does it by itself")
+
+        self.assertEqual(self.call("/api/redo-workouts", {}, token=False)[0], 403)
+        self.assertEqual(self.call("/api/redo-workouts", {}), (200, {"ok": True, "message": "started"}))
+        job = self.finished()
+        self.assertEqual((job["exit_code"], job["trigger"], self.downloads()), (0, "redo", before + 1), job["lines"][-5:])
+        self.assertEqual((self.swim()["best"], self.call("/api/state")[1]["redo"]["garmin"]), ({"freestyle": {"50": 50, "100": 100, "200": 200}}, 0))
+        self.assertIn("redo", {b["reason"] for b in self.call("/api/state")[1]["backups"]["latest"]})
+        self.assertEqual([p.name for p in (self.srv.tmp / "fit").iterdir()], ["101.fit"])
+
+    def test_a_kept_file_needs_no_download(self):
+        with contextlib.closing(sqlite3.connect(self.srv.db)) as db:
+            db.execute("UPDATE activity_analysis SET calc_version = 0, swim = NULL")
+            db.commit()
+        before = self.downloads()
+        self.assertEqual(self.call("/api/state")[1]["redo"]["kept"], 1)
+        self.call("/api/redo-workouts", {})
+        self.assertEqual(self.finished()["exit_code"], 0)
+        self.assertEqual((self.swim()["lengths"], self.downloads()), (8, before))
+
+    def test_no_backup_means_no_changes(self):
+        with contextlib.closing(sqlite3.connect(self.srv.db)) as db:
+            db.execute("UPDATE activity_analysis SET calc_version = 0")
+            db.commit()
+        shutil.rmtree(self.srv.tmp / "backups", ignore_errors=True)
+        (self.srv.tmp / "backups").write_text("in the way")
+        code, reply = self.call("/api/redo-workouts", {})
+        self.assertEqual((code, reply["ok"]), (500, False))
+        self.assertIn("Nothing was changed", reply["message"])
+        self.assertEqual(self.call("/api/state")[1]["redo"]["garmin"], 1)
+
+
+class NoKey(ServerTest):
+    def test_updating_needs_a_garmin_key(self):
+        self.serve()
+        self.assertEqual(self.call("/api/redo-workouts", {}), (409, {"ok": False, "message": "Add your Garmin key first."}))
 
 
 class FirstRun(ServerTest):
