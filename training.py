@@ -129,6 +129,15 @@ def max_hr_by_sport(saved: dict, garmin: dict, sessions: list[dict]) -> dict[str
 
 # ------------------------------------------------- which time really counts
 
+HR_COVERAGE = 0.5                  # our choice: samples must cover at least half of a session to speak for it
+
+
+def has_samples(s: dict) -> bool:
+    """Whether heart-rate samples cover enough of a session. A watch left
+    running can pick up a few from something else, such as a run during it."""
+    return bool(s.get("hist")) and sum(s["hist"].values()) >= HR_COVERAGE * (s.get("seconds") or 0)
+
+
 LONG_IN_ONE_PLACE = 4 * 3600       # our choice
 LONG_WITHOUT_HR = 12 * 3600        # our choice
 EDGE = 60                          # seconds of slack when matching a multisport's parts
@@ -157,19 +166,17 @@ def check_session(s: dict, others: list[dict]) -> dict | None:
         inside = [o for o in others if o is not s and (b := _span(o)) and o.get("type") != MULTISPORT
                   and me[0] - EDGE <= b[0] and b[1] <= me[1] + EDGE]
         return {"reason": "Counted as its separate sports instead.", "left_out": True} if inside else None
-    if s.get("hist"):
-        return None
-    hours = (me[1] - me[0]) / 3600
+    hours, sampled = (me[1] - me[0]) / 3600, has_samples(s)
     if me[1] - me[0] > LONG_IN_ONE_PLACE and not s.get("meters"):
         during = any(o is not s and (b := _span(o)) and b[0] < me[1] and b[1] > me[0]
                      and (o.get("type") or "") not in (s.get("type") or "", MULTISPORT) for o in others)
         if during:
-            return {"reason": f"{hours:.0f} hours with no distance or heart-rate samples, and another sport was recorded "
-                              "during it. It was probably left running.", "left_out": True}
-        if (s.get("type") or "") in IN_ONE_PLACE:
+            return {"reason": f"{hours:.0f} hours with no distance, and another sport was recorded during it. "
+                              "It was probably left running.", "left_out": True}
+        if not sampled and (s.get("type") or "") in IN_ONE_PLACE:
             return {"reason": f"{hours:.0f} hours with no distance or heart-rate samples. It was probably left running.",
                     "left_out": True}
-    if me[1] - me[0] > LONG_WITHOUT_HR:
+    if not sampled and me[1] - me[0] > LONG_WITHOUT_HR:
         return {"reason": f"{hours:.0f} hours with no heart-rate samples. It still counts, but check it's right.",
                 "left_out": False}
     return None
@@ -213,6 +220,7 @@ def score(sessions: list[dict], max_hr: dict[str, dict], choices: dict | None = 
     Adds sport, counted_s, points, how, share, flag, included and max_hr_used."""
     choices = choices or {}
     out = []
+    sessions = [s if has_samples(s) else {**s, "hist": None} for s in sessions]
     order = sorted(sessions, key=lambda s: (_span(s) or (0, 0))[0])
     starts = [(_span(s) or (0, 0))[0] for s in order]
     longest = max((s.get("seconds") or 0 for s in order), default=0) + EDGE
