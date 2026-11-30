@@ -336,6 +336,26 @@ class PeopleTest(BrowserTest):
         self.assertEqual(problems, [])
         ctx.close()
 
+    def test_critical_swim_speed_shows_the_swims_it_used(self):
+        self.person("competitive_swimmer")
+        ctx, page, problems = self.open(VIEWS[1][1], "dark", reduced=True)
+        self.visit(page, "trends/swimming")
+        self.assertEqual(page.get_by_role("button", name="SWOLF: open graph").count(), 0, "Advanced starts closed")
+        page.get_by_text("Advanced", exact=True).click()
+        page.get_by_role("button", name="SWOLF: open graph").wait_for()
+        self.visit(page, "training/swimming/critical_swim_speed")
+        for text in ("More reliable", "about 1'12\" /100 m", "200 m in 2:08", "400 m in 4:32"):
+            page.get_by_text(text).first.wait_for()
+        page.get_by_role("button", name=re.compile("800 m in 9:20")).click()
+        page.wait_for_url("**/#/workout/*")
+        self.assertEqual(page.get_by_role("radio", name="All-out effort").get_attribute("aria-checked"), "true")
+        self.assertEqual(page.get_by_label("Official distance (km)").count(), 0, "a swim's lengths already give its distance")
+        self.visit(page, "training/swimming/stroke_rate")
+        page.get_by_role("button", name="Previous point").click()
+        page.get_by_text(" m a stroke").wait_for()
+        self.assertEqual(problems, [])
+        ctx.close()
+
     def test_a_graph_that_doesnt_exist(self):
         self.person("new_runner")
         ctx, page, problems = self.open(VIEWS[0][1], "light", reduced=True)
