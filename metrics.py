@@ -15,6 +15,7 @@ from datetime import date, timedelta
 
 import cycling
 import running
+import swimming
 import training
 
 SECTIONS = ("Overview", "Performance", "Training load", "Technique", "Advanced")
@@ -394,6 +395,29 @@ def build_pedalling(ctx: Context, by: str) -> dict | None:
     return grouped(points) if points else None
 
 
+# ----------------------------------------------------------------- swimming
+
+def build_best_swims(ctx: Context, by: str) -> dict | None:
+    rows, points, order = swimming.best_swims(ctx.sessions, ctx.today)
+    return ready(points, groups=order, rows=rows) if rows else None
+
+
+def build_critical_swim_speed(ctx: Context, by: str) -> dict | None:
+    """Shown once there's a pool swim with lengths. Open water doesn't have any."""
+    if not swimming.pool_swims(ctx.sessions):
+        return None
+    rows, points = swimming.critical_speeds(ctx.sessions, ctx.today), swimming.critical_speed_history(ctx.sessions, ctx.today)
+    order = list(dict.fromkeys([r["target"] for r in rows if r["value"]] + [p["group"] for p in reversed(points)]))
+    return ready(points, groups=order, rows=rows)
+
+
+def build_technique(key: str) -> Callable:
+    def build(ctx: Context, by: str) -> dict | None:
+        points = swimming.technique(ctx.sessions, key)
+        return grouped(points) if points else None
+    return build
+
+
 EDWARDS = ("Edwards' zones, as used in Shaw 2020", "https://www.frontiersin.org/journals/physiology/articles/10.3389/fphys.2020.00480/full")
 
 RIEGEL = ("Vickers & Vertosick 2016", "https://pmc.ncbi.nlm.nih.gov/articles/PMC5000509")
@@ -516,6 +540,26 @@ METRICS: list[Metric] = [
            + NO_EBIKES, build_power(weight_adjusted, whole_ride=False), ("session",),
            limits="It mostly matters on climbs, and a higher number isn't a reason to lose weight. If you're worried about your weight or "
                   "eating, talk to a health professional. " + SAME_METER, choices="Using a weight from the last 30 days."),
+    Metric("best_swims", "Best swims", "Performance", ("swimming",), "race_time",
+           "Your fastest swims in a pool, without stopping to rest.",
+           "Your fastest continuous 50, 100, 200, 400, 800 and 1500 in the pool's own units, if the pool can measure them. They can be "
+           "part of a longer swim. Drills aren't included. “Recent” means the last 16 weeks.", build_best_swims, ("session",),
+           limits="Watches can miscount lengths or mix up strokes, so check anything that looks too fast. Each pool length and stroke is "
+                  "kept separate. A swim that changes stroke counts as mixed strokes.",
+           choices="More than 3 seconds between two lengths counts as a rest."),
+    Metric("critical_swim_speed", "Critical swim speed", "Performance", ("swimming",), "pace_100",
+           "An estimate of the fastest pace you could hold for a longer swim.",
+           "The slope of a straight line through the distance and time of your 200, 400 and 800 swims. With only 200 and 400, it's the "
+           "extra distance ÷ the extra time. It uses one pool and one stroke, from the last 16 weeks. Swims marked as all-out must be "
+           "exactly those distances.", build_critical_swim_speed, ("session",),
+           studied="32 national-level swimmers, using 200 and 400 m. Their results were repeatable, but that doesn't mean they were "
+                   "accurate. In a study of 10 boys aged about 11 and 10 adolescents aged about 16, it was close to their lab measure on average, but "
+                   "not everyone could hold it for 30 minutes. We found no study of new adult swimmers.",
+           limits="It isn't a lactate threshold. Using only 200 and 400 usually makes it too fast, and adding an 800 should make it more "
+                  "accurate. The studies used metres, so yard pools always stay rough. Watches can also miscount lengths.",
+           choices="Using 16 weeks, and only “more reliable” with marked, all-out 200, 400 and 800 m swims.",
+           sources=(("Critical speed in 32 national-level swimmers", "https://pmc.ncbi.nlm.nih.gov/articles/PMC10875687"),
+                    ("Critical speed in young swimmers, 2019", "https://pmc.ncbi.nlm.nih.gov/articles/PMC6359490"))),
     Metric("effort", "Effort", "Training load", ("running", "cycling", "swimming", "other"), "points",
            "How hard your heart worked, combining time and intensity.",
            "Minutes in each heart-rate zone (50, 60, 70, 80 and 90 % of your maximum) × the zone number. It uses heart-rate samples "
@@ -551,6 +595,21 @@ METRICS: list[Metric] = [
            limits="There's no target, because no one number suits everyone. That study doesn't show that changing cadence prevents injuries.",
            choices="At least 130 steps a minute counts as running, for at least 5 minutes in all.",
            sources=(("Heiderscheit 2011", "https://pubmed.ncbi.nlm.nih.gov/20581720/"),)),
+    Metric("stroke_rate", "Stroke rate", "Technique", ("swimming",), "strokes_min", "How many strokes you take each minute.",
+           "Strokes ÷ swimming time, without rests or drills. Each point also shows your distance per stroke, because they work together.",
+           build_technique("rate"), ("session",),
+           studied="In 38 young sprint swimmers, the link between stroke rate, stroke length and speed was different for girls and boys.",
+           limits="There's no single best rate. Brands may count strokes differently, such as both arms or only one, so each brand, "
+                  "stroke and pool length is kept separate.",
+           choices="At least 4 lengths of a stroke in one swim.",
+           sources=(("Stroke rate and length in young swimmers", "https://pmc.ncbi.nlm.nih.gov/articles/PMC9094697"),)),
+    Metric("stroke_distance", "Distance per stroke", "Technique", ("swimming",), "per_stroke", "How far each stroke takes you.",
+           "Pool distance ÷ strokes, without drills. Each point also shows your stroke rate. It includes pushing off the wall, so it's "
+           "higher in shorter pools.", build_technique("per_stroke"), ("session",),
+           studied="In 38 young sprint swimmers, the link between stroke rate, stroke length and speed was different for girls and boys.",
+           limits="Longer strokes aren't always better: you can glide further and swim slower. Height matters too. Each brand, stroke and "
+                  "pool length is kept separate.", choices="At least 4 lengths of a stroke in one swim.",
+           sources=(("Stroke rate and length in young swimmers", "https://pmc.ncbi.nlm.nih.gov/articles/PMC9094697"),)),
     Metric("cadence", "Pedal cadence", "Technique", ("cycling",), "rpm", "How fast you turn the pedals.",
            "Your average pedal turns a minute while pedalling. Coasting isn't counted. E-bike rides are included.", build_pedalling,
            ("session",), limits="There's no target, because what works best depends on you, your effort, your bike and the road. Each brand "
@@ -568,6 +627,13 @@ METRICS: list[Metric] = [
            "The average of your device's readings during the run.", sensor("vosc")),
           ("stride", "Stride length", "metres", "How far you travel with each step.",
            "The average of your device's readings during the run.", sensor("stride")))),
+    Metric("swolf", "SWOLF", "Advanced", ("swimming",), "swolf", "The time and strokes for one length, added together.",
+           "Average seconds + average strokes for each length, without rests or drills.", build_technique("swolf"), ("session",),
+           studied="This is a coaching measure. We found no study showing that it measures how efficiently you swim.",
+           limits="A lower score isn't always better. It depends on your height, stroke, pool length and how your device counts strokes. "
+                  "Don't compare it with anyone else's. Each brand, stroke and pool length is kept separate.",
+           choices="At least 4 lengths of a stroke in one swim.",
+           sources=(("SWOLF's limits (a coaching site)", "https://www.swimsmooth.com/free-resources/2017/09/is-swolf-or-swim-golf-really-true.html"),)),
     Metric("decoupling", "Aerobic decoupling", "Advanced", ("running",), "percent",
            "How much harder your heart worked in the second half of a steady run.",
            "How much your efficiency fell from the first half to the second, after the first 10 minutes. It only uses steady runs.",

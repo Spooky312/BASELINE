@@ -204,6 +204,16 @@ class Swimming(unittest.TestCase):
         self.assertEqual(list(self.best(*[self.length()] * 6, pool=33.33)["freestyle"]), ["100", "200"])
         self.assertEqual(self.best(), {})
 
+    def test_a_whole_swim_is_exactly_that_long(self):
+        def whole(*lengths):
+            return analysis.best_swims(list(lengths), 25, whole=True)
+
+        a, rest = self.length(), self.length(active=False)
+        self.assertEqual(whole(*[a] * 8), {"freestyle": {"200": 240}}, "the 50 and 100 inside it weren't swum on their own")
+        self.assertEqual(whole(*[a] * 4, rest, *[a] * 2), {"freestyle": {"100": 120, "50": 60}})
+        self.assertEqual(whole(*[a] * 5), {}, "125 m isn't one of the distances")
+        self.assertEqual(whole(*[self.length(28)] * 4, rest, *[a] * 4), {"freestyle": {"100": 112}}, "the faster of two")
+
     def test_the_fastest_part_of_a_longer_swim(self):
         self.assertEqual(self.best(*[self.length(s) for s in (30, 25, 24, 40)])["freestyle"]["50"], 49)
 

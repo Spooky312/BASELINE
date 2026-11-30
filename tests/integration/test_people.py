@@ -219,6 +219,47 @@ class CyclistsOfEveryKind(PersonTest):
         self.assertEqual(self.graph("cycling", "threshold")["rows"][0]["state"], "reliable")
 
 
+class SwimmersOfEveryKind(PersonTest):
+    def speeds(self):
+        return {r["target"]: r for r in self.graph("swimming", "critical_swim_speed", days=0)["rows"]}
+
+    def test_a_new_swimmer_in_a_yard_pool(self):
+        self.person("new_swimmer")
+        self.assertEqual({r["state"] for r in self.speeds().values()}, {"not_enough"})
+        self.assertTrue(all(r["value"] is None for r in self.speeds().values()))
+        best = self.graph("swimming", "best_swims", days=0)["rows"]
+        self.assertEqual({r["target"].split(" · ", 1)[1] for r in best}, {"Freestyle · 25 yd pool"}, "drills aren't swims")
+        self.assertIn("200 yd · Freestyle · 25 yd pool", {r["target"] for r in best})
+        self.assertEqual(self.graph("swimming", "stroke_distance", days=0)["points"][0]["unit"], "yd")
+
+    def test_a_competitive_swimmer(self):
+        self.person("competitive_swimmer")
+        free = self.speeds()["Freestyle · 25 m pool"]
+        self.assertEqual((free["state"], [(u["distance"], u["seconds"]) for u in free["used"]]),
+                         ("reliable", [(200, 128), (400, 272), (800, 560)]))
+        self.assertEqual(free["value"], 72)
+        groups = set(self.graph("swimming", "best_swims", days=0)["groups"])
+        self.assertIn("100 m · Freestyle · 50 m pool", groups)
+        self.assertIn("100 m · Backstroke · 25 m pool", groups)
+        self.assertEqual({p["group"] for p in self.graph("swimming", "swolf", days=0)["points"]},
+                         {"Freestyle · 25 m pool · Garmin", "Backstroke · 25 m pool · Garmin", "Freestyle · 50 m pool · Garmin"})
+
+    def test_only_open_water(self):
+        self.person("open_water_swimmer")
+        cards = self.cards("swimming")
+        self.assertEqual(self.graph("swimming", "swim_pace", days=0)["groups"], ["open water"])
+        for name in ("best_swims", "critical_swim_speed", "stroke_rate", "stroke_distance", "swolf"):
+            self.assertNotIn(name, cards)
+
+    def test_marking_a_long_swim_doesnt_mark_the_shorter_ones_inside_it(self):
+        self.person("triathlete")
+        before = self.speeds()["Freestyle · 25 m pool"]
+        self.assertEqual((before["state"], {u["marked"] for u in before["used"]}), ("not_enough", set()), "an even pace can't be all-out")
+        swim = self.graph("swimming", "best_swims", days=0)["rows"][0]["id"]
+        self.assertEqual(self.call("/api/activity-note", {"id": swim, "effort": "all_out"})[0], 200)
+        self.assertEqual(self.speeds()["Freestyle · 25 m pool"]["state"], "not_enough")
+
+
 class WrongChoices(PersonTest):
     def test_metrics_that_dont_apply_are_refused(self):
         self.person("triathlete")

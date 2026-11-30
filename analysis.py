@@ -236,15 +236,14 @@ def swim_summary(lengths: list[dict], session: dict) -> dict | None:
     return {"pool": pool, "lengths": len(active), "distance": round(len(active) * pool["length"], 1),
             "swim_s": round(swum, 1), "pace_100": round(swum / (len(active) * pool["length"]) * 100, 1),
             "rest_s": round(sum(x["seconds"] or 0 for x in lengths if not x.get("active")), 1),
-            "strokes": strokes, "best": best_swims(lengths, pool["length"])}
+            "strokes": strokes, "best": best_swims(lengths, pool["length"]), "whole": best_swims(lengths, pool["length"], whole=True)}
 
 
 REST_GAP_S = 3              # our choice: more than this between two lengths is a rest
 
 
-def best_swims(lengths: list[dict], pool_length: float) -> dict[str, dict[str, float]]:
-    """{stroke: {distance: seconds}}, for swims without a rest. A swim that
-    changes stroke, or has a length the watch couldn't name, is "mixed"."""
+def continuous(lengths: list[dict]) -> list[list[dict]]:
+    """Lengths swum one after another, without a rest or a drill."""
     runs: list[list[dict]] = [[]]
     for x in lengths:
         good = x.get("active") and x.get("seconds") and x.get("stroke") != "drill"
@@ -255,12 +254,24 @@ def best_swims(lengths: list[dict], pool_length: float) -> dict[str, dict[str, f
             runs.append([])
         if good:
             runs[-1].append(x)
+    return [run for run in runs if run]
+
+
+def best_swims(lengths: list[dict], pool_length: float, whole: bool = False) -> dict[str, dict[str, float]]:
+    """{stroke: {distance: seconds}}, for swims without a rest. A swim that
+    changes stroke, or has a length the watch couldn't name, is "mixed".
+
+    With `whole`, only swims of exactly that distance count. The first 200 m of
+    an all-out 800 m isn't an all-out 200 m."""
+    runs = continuous(lengths)
     out: dict[str, dict[str, float]] = {}
     for distance in SWIM_BESTS:
         n = round(distance / pool_length)
         if not n or abs(n * pool_length - distance) > distance * 0.005:
             continue                                  # this pool can't measure it
         for run in runs:
+            if whole and len(run) != n:
+                continue
             for i in range(len(run) - n + 1):
                 part = run[i:i + n]
                 kinds = {x.get("stroke") for x in part}

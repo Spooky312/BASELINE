@@ -162,6 +162,12 @@ class BrowserTest(unittest.TestCase):
             ctx.close()
 
 
+# Chart text that runs past the edge of its chart, so part of it can't be read.
+CUT_OFF = """els => els.filter(e => {
+    const t = e.getBoundingClientRect(), c = e.ownerSVGElement.getBoundingClientRect();
+    return t.width && (t.left < c.left - 1 || t.right > c.right + 1); }).map(e => e.textContent)"""
+
+
 class PeopleTest(BrowserTest):
     """Trends for made-up people (tests/people.py), from a first run to a professional."""
 
@@ -213,6 +219,7 @@ class PeopleTest(BrowserTest):
                                 for bad in ("NaN", "undefined", "Infinity", "[object"):
                                     self.assertNotIn(bad, text)
                                 self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 1)
+                                self.assertEqual(page.eval_on_selector_all("svg.chart text", CUT_OFF), [], "cut-off chart labels")
                                 self.assertEqual(problems, [])
                             except Exception as e:
                                 keep_evidence(page, f"{who} {name} {route}", problems, e)
@@ -333,6 +340,26 @@ class PeopleTest(BrowserTest):
         page.wait_for_url("**group=Power+meter+2")
         page.get_by_text("How this works").click()
         page.get_by_text("riders lasted about 34 minutes").wait_for()
+        self.assertEqual(problems, [])
+        ctx.close()
+
+    def test_critical_swim_speed_shows_the_swims_it_used(self):
+        self.person("competitive_swimmer")
+        ctx, page, problems = self.open(VIEWS[1][1], "dark", reduced=True)
+        self.visit(page, "trends/swimming")
+        self.assertEqual(page.get_by_role("button", name="SWOLF: open graph").count(), 0, "Advanced starts closed")
+        page.get_by_text("Advanced", exact=True).click()
+        page.get_by_role("button", name="SWOLF: open graph").wait_for()
+        self.visit(page, "training/swimming/critical_swim_speed")
+        for text in ("More reliable", "about 1'12\" /100 m", "200 m in 2:08", "400 m in 4:32"):
+            page.get_by_text(text).first.wait_for()
+        page.get_by_role("button", name=re.compile("800 m in 9:20")).click()
+        page.wait_for_url("**/#/workout/*")
+        self.assertEqual(page.get_by_role("radio", name="All-out effort").get_attribute("aria-checked"), "true")
+        self.assertEqual(page.get_by_label("Official distance (km)").count(), 0, "a swim's lengths already give its distance")
+        self.visit(page, "training/swimming/stroke_rate")
+        page.get_by_role("button", name="Previous point").click()
+        page.get_by_text(" m a stroke").wait_for()
         self.assertEqual(problems, [])
         ctx.close()
 
