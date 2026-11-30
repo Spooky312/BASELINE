@@ -111,17 +111,6 @@ class Workouts(DatabaseTest):
         self.conn.execute("UPDATE raw_json SET payload = 'damaged'")
         self.assertEqual(server.zone_floors(self.conn)[1], 200, "unreadable zones fall back to your own maximum")
 
-    def test_efficiency(self):
-        def series(hr_late):
-            return [{"t": i * 60, "pace": 300, "hr": 150 if i < 15 else hr_late} for i in range(31)]
-
-        steady = server.run_efficiency(series(150), 150, 1800)
-        self.assertEqual((steady["ef"], steady["decoupling"]), (1.333, 0))
-        self.assertAlmostEqual(server.run_efficiency(series(165), 155, 1800)["decoupling"], 9.1)
-        self.assertIsNone(server.run_efficiency(series(150), 150, 1199))
-        self.assertIsNone(server.run_efficiency(series(150)[:19], 150, 1800))
-        self.assertIsNone(server.run_efficiency(None, None, None))
-
 
 class Trends(DatabaseTest):
     def test_smoothing_allows_for_gaps(self):

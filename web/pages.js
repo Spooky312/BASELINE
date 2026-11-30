@@ -607,7 +607,8 @@ function Workout({ id, nav }) {
     w.analysis?.swim?.rest_s > 0 && ["Rest", hms(w.analysis.swim.rest_s)],
     sensors.stride && ["Avg stride", nf(sensors.stride.avg, 2) + " m"], fastest && ["Best km", clock(fastest) + " /km"],
     q?.distance_off && ["GPS distance", `${nf(r.distance_m / 1000, 2)} km: more than 2 % off your watch, so best efforts may be off too`],
-    w.efficiency && ["Aerobic decoupling", `${w.efficiency.decoupling > 0 ? "+" : ""}${w.efficiency.decoupling} %`],
+    w.efficiency && ["Running efficiency", nf(w.efficiency.ef, 2)],
+    w.efficiency?.decoupling != null && ["Aerobic decoupling", `${w.efficiency.decoupling > 0 ? "+" : ""}${w.efficiency.decoupling} %`],
     w.temp_c != null && ["Temperature", nf(w.temp_c, 0) + " °C"],
   ].filter(Boolean);
   const tabs = [["splits", "Splits", splits.length], ["efforts", "Best efforts", efforts.length], ["zones", "Zones", w.zones],
@@ -660,6 +661,7 @@ function Workout({ id, nav }) {
               <div style=${{ color: "var(--dim)" }}><${Icon} name=${q?.kind === "stationary" ? "home" : "map"} size=${32} stroke=${1.7}/></div>
               <div class="muted" style=${{ marginTop: "6px", fontSize: "14px" }}>${q?.kind === "stationary" ? q.note : "No GPS route was recorded for this workout."}</div></div>`}</div>
         ${q?.kind === "partial" && html`<div class="note" style=${{ marginTop: "10px" }}>${q.note}</div>`}
+        <${window.Training.EffortMark} key=${w.id} w=${w} onSaved=${() => setVersion(v => v + 1)}/>
         ${(w.effort?.flag || w.effort?.choice) && html`<div class="note" style=${{ marginTop: "10px" }}>
           <b>${w.effort.included ? "Counted in your training" : "Left out of your training totals and load"}</b>
           <${window.Views.CountChoice} s=${w.effort} onSaved=${() => setVersion(v => v + 1)}/></div>`}

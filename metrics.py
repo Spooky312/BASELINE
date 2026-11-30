@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
+import running
 import training
 
 SECTIONS = ("Overview", "Performance", "Training load", "Technique", "Advanced")
@@ -257,7 +258,111 @@ def build_zones(ctx: Context, by: str) -> dict | None:
     return ready(weeks, floors=[round(f) for f in floors], zones_from=ctx.zones[2])
 
 
+# ------------------------------------------------------------------ running
+
+def build_race_times(ctx: Context, by: str) -> dict | None:
+    """Always shown to runners, because everyone can work towards them."""
+    return ready(running.race_time_history(ctx.sessions, ctx.today), groups=[name for name, _ in running.TARGETS],
+                 rows=running.race_times(ctx.sessions, ctx.today)) if ctx.sessions else None
+
+
+def build_best_efforts(ctx: Context, by: str) -> dict | None:
+    rows, points = running.best_efforts(ctx.sessions, ctx.today)
+    return ready(points, groups=[r["target"] for r in rows], rows=rows) if rows else None
+
+
+def build_long_run(ctx: Context, by: str) -> dict | None:
+    if not any(s["meters"] for s in ctx.sessions):
+        return None
+    points = running.long_runs(ctx.sessions)
+    if not points:
+        history = (ctx.today - date.fromisoformat(ctx.sessions[0]["start"][:10])).days
+        if history < running.LONG_RUN_DAYS:
+            return not_enough("It needs 30 days of running history.", history, running.LONG_RUN_DAYS)
+        return not_enough("It needs a run with a distance, and at least one other run in the 30 days before it. Every run in those "
+                          "30 days needs a distance.")
+    return ready(points, refs=[{"value": 10, "label": "10 %: the cut-off in the study"}])
+
+
+def from_timelines(ctx: Context, value: Callable, what: str, **extra) -> dict | None:
+    """One point for each outdoor run with good GPS, worked out from its timeline."""
+    runs = [s for s in counted(ctx) if running.good_track(s)]
+    if not runs:
+        return None
+    points = per_session(runs, lambda s: value(ctx.grid(s["id"])) if s["analysed"] else None, **extra)
+    if points:
+        return ready(points)
+    old = sum(not s["analysed"] for s in runs)
+    return not_enough(what + (f" {old} of your runs need updating first. You can do that in Sources, under Older workouts." if old else ""))
+
+
+def build_gap(ctx: Context, by: str) -> dict | None:
+    return from_timelines(ctx, running.adjusted_pace, "It needs an outdoor run with GPS and altitude.")
+
+
+def build_efficiency(ctx: Context, by: str) -> dict | None:
+    return from_timelines(ctx, running.efficiency, "It needs an outdoor run with GPS, altitude and heart rate, lasting at least 30 minutes.")
+
+
+def build_decoupling(ctx: Context, by: str) -> dict | None:
+    return from_timelines(ctx, running.decoupling, "It needs a steady outdoor run with GPS, altitude and heart rate throughout, "
+                                                   "lasting at least 40 minutes.")
+
+
+def build_steady_pace(ctx: Context, by: str) -> dict | None:
+    runs = [s for s in counted(ctx) if running.good_track(s)]
+    if not runs or not any(s["hist"] or s["avg_hr"] for s in runs):
+        return None
+    limit = (ctx.max_hr or {}).get("bpm")
+    if not limit:
+        return not_enough("It needs your maximum heart rate. You can add it in Sources.")
+    points = []
+    grids = {s["id"]: ctx.grid(s["id"]) for s in runs if s["analysed"]}
+    for band in running.BANDS:
+        points += [{**p, "group": band} for p in per_session(runs, lambda s, b=band: running.pace_in_band(grids.get(s["id"]), limit, b))]
+    if not points:
+        return from_timelines(ctx, lambda _grid: None, "It needs at least 5 minutes in one heart-rate range, after the first 10 minutes of a run.")
+    return ready(sorted(points, key=lambda p: p["start"]), groups=list(running.BANDS))
+
+
+def build_cadence(ctx: Context, by: str) -> dict | None:
+    """Doesn't need GPS, so treadmill runs count too."""
+    found = {s["id"]: running.cadence(ctx.grid(s["id"])) for s in counted(ctx) if s["analysed"]}
+    points = per_session(counted(ctx), lambda s: (found.get(s["id"]) or (None,))[0], pace=lambda s: found[s["id"]][1], group=device)
+    return grouped(points) if points else None
+
+
+def device(s: dict) -> str:
+    return "Apple" if s["source"] == "apple" else "Garmin"
+
+
+FORM_RUNS = 5                          # our choice
+
+
+def build_form(read: Callable) -> Callable:
+    """Running form and power: each device on its own, after FORM_RUNS runs."""
+    def build(ctx: Context, by: str) -> dict | None:
+        points = per_session(counted(ctx), read, group=device)
+        if not points:
+            return None
+        enough = {g for g in {p["group"] for p in points} if sum(p["group"] == g for p in points) >= FORM_RUNS}
+        if not enough:
+            most = max(sum(p["group"] == g for p in points) for g in {p["group"] for p in points})
+            return not_enough("It needs a few more runs recorded by the same device.", most, FORM_RUNS)
+        return grouped([p for p in points if p["group"] in enough])
+    return build
+
+
+def sensor(key: str) -> Callable:
+    return lambda s: (s["sensors"].get(key) or {}).get("avg")
+
+
 EDWARDS = ("Edwards' zones, as used in Shaw 2020", "https://www.frontiersin.org/journals/physiology/articles/10.3389/fphys.2020.00480/full")
+
+RIEGEL = ("Vickers & Vertosick 2016", "https://pmc.ncbi.nlm.nih.gov/articles/PMC5000509")
+MINETTI = ("Minetti 2002", "https://pubmed.ncbi.nlm.nih.gov/12183501/")
+HILLS = ("Hills are adjusted with a curve from 10 runners on a treadmill, which is least reliable on downhills. It may suit newer "
+         "runners less well.")
 
 METRICS: list[Metric] = [
     Metric("distance", "Distance", "Overview", ("running", "cycling"), "distance", "How far you went outdoors.",
@@ -292,6 +397,46 @@ METRICS: list[Metric] = [
     Metric("climb", "Climb", "Overview", ("running", "cycling"), "climb", "How much you climbed.",
            "Your watch's elevation gain, or GPS elevation if it doesn't record any, added up.", build_climb,
            limits="Devices measure climb differently, and GPS elevation can be well out on flat ground."),
+    Metric("race_times", "Race times", "Performance", ("running",), "race_time",
+           "What you might run for 5K, 10K, a half marathon and a marathon today.",
+           "Riegel's formula: your time × (new distance ÷ your distance) ^ 1.07. The range uses 1.05 to 1.08. It shows how much the "
+           "formula varies, and isn't the chance of a result. It uses your closest race, all-out effort or test from the last 16 "
+           "weeks. If you haven't marked one, it uses your best training effort. Mark one on its workout page, and add the official "
+           "distance and time if you have them.", build_race_times, ("session",),
+           studied="2,303 recreational runners in an online survey. It was well calibrated on average for 10K and the half marathon, "
+                   "but too fast for the marathon. The 1.05–1.08 range comes from elite runners and recreational men aged "
+                   "40–70. The parts we read give no separate figure for women, new runners or other groups.",
+           limits="These are estimates, not promises. Heat, hills, pacing and how you feel on the day aren't included. A training run "
+                  "may not have been all-out, which makes the estimate too slow.",
+           choices="Efforts must be at least 1.6 km, with GPS within 2 % of your watch, or have an official result. Nothing is "
+                   "estimated past 4.5 times an effort's distance, or under 1/4.5 of it. “More reliable” needs a marked effort between "
+                   "0.45 and 2.2 times as far as the race. Using 16 weeks is also our choice; it's from a study of a different measure.",
+           sources=(RIEGEL,)),
+    Metric("best_efforts", "Best efforts", "Performance", ("running",), "race_time", "Your fastest times, found inside your outdoor runs.",
+           "The fastest continuous stretch at each distance, by the clock, so stops count. “Recent” means the last 16 weeks.",
+           build_best_efforts, ("session",),
+           limits="GPS isn't exact. Treadmill runs are left out, and so are runs where GPS is more than 2 % off your watch.",
+           choices="The 2 % limit and 16 weeks are our choice."),
+    Metric("gap", "Grade-adjusted pace", "Performance", ("running",), "pace", "What your pace would have been on flat ground.",
+           "Each part of a run is adjusted for how steep it was, while you were moving. Paused time is left out.", build_gap, ("session",),
+           studied="10 runners on a treadmill, on slopes from −45 % to +45 %.",
+           limits="It's least reliable on downhills, where the study predicted faster speeds than people reach in races. Its runners used "
+                  "about 40 % less energy downhill than published figures for sedentary people, so it may suit newer runners less "
+                  "well. Your watch may use a different method.", sources=(MINETTI,)),
+    Metric("steady_pace", "Pace at a steady heart rate", "Performance", ("running",), "pace",
+           "How fast you run when your heart is working equally hard.",
+           "Your average grade-adjusted pace while your heart rate is in one range, after the first 10 minutes. Getting faster in the same "
+           "range often means you're getting fitter. Choose a range you often run in.", build_steady_pace, ("session",),
+           studied="This is this app's own measure. It's based on a field test that found speed at 90 % of maximum heart rate was the most "
+                   "sensitive sign of endurance gains. These are everyday runs at lower heart rates, so it isn't that test.",
+           limits="Heat, tiredness, caffeine and heart-rate sensor errors also change it. " + HILLS,
+           choices="The ranges, the 10-minute warm-up, and at least 5 minutes in the range.",
+           sources=(("Vesterinen, field running test", "https://jyx.jyu.fi/jyx/Record/jyx_123456789_49827"), MINETTI)),
+    Metric("efficiency", "Running efficiency", "Performance", ("running",), "ratio", "How far you go for each heartbeat.",
+           "Grade-adjusted metres a minute ÷ average heart rate, after the first 10 minutes, while you're moving.", build_efficiency, ("session",),
+           studied="This is a common coaching measure. It isn't from one study, so compare it only with your own similar runs.",
+           limits="How hard you run changes it, so compare runs with a similar effort. Heat and sensor errors change it too. " + HILLS,
+           choices="The 10-minute warm-up, and at least 20 minutes after it.", sources=(MINETTI,)),
     Metric("effort", "Effort", "Training load", ("running", "cycling", "swimming", "other"), "points",
            "How hard your heart worked, combining time and intensity.",
            "Minutes in each heart-rate zone (50, 60, 70, 80 and 90 % of your maximum) × the zone number. It uses heart-rate samples "
@@ -302,12 +447,53 @@ METRICS: list[Metric] = [
            limits="Heart rate misses much of what makes strength training and sprints hard. It's also less certain in water, and an hour "
                   "of each sport affects your body differently. Workouts without heart rate add nothing, which doesn't mean they were easy.",
            choices="Samples must cover at least half of a workout. Time below 50 % of your maximum scores 0.", sources=(EDWARDS,)),
+    Metric("long_run", "Long run vs the last 30 days", "Training load", ("running",), "change",
+           "How each run compares with your longest run in the 30 days before it.",
+           "This run's distance ÷ the longest earlier run in the previous 30 days, as a % change. Treadmill runs count.",
+           build_long_run, ("session",),
+           studied="5,205 adult runners (average age 45.8, 22 % women) over 18 months. Overuse injuries were more common after runs more "
+                   "than 10 % longer. Compared with smaller changes, the rate was 1.64 times as high for 10–30 % longer, 1.52 times for "
+                   "30–100 %, and 2.28 times for more than 100 %.",
+           limits="This isn't an injury prediction, and the study can't prove that longer runs cause injuries. The injuries were "
+                  "self-reported, and the authors want other studies to confirm the result. Most runs over 10 % don't end in an injury, "
+                  "and shorter ones aren't always safe. If something hurts, talk to a health professional.",
+           sources=(("Schuster Brandt Frandsen 2025", "https://pure.au.dk/portal/en/publications/how-much-running-is-too-much-identifying-high-risk-running-sessio/"),)),
     Metric("zones", "Time in heart-rate zones", "Training load", WORKOUT_SPORTS, "zones", "How long you spent at each intensity.",
            "Minutes in each zone, from heart-rate samples. It uses this sport's Garmin zones, then your general Garmin zones, then 50, 60, "
            "70, 80 and 90 % of your maximum.", build_zones,
            limits="It's only as good as your zones, which can be wrong for anyone. There's no target mix: studies disagree on what's best, "
                   "and these zones aren't the ones most studies use. Heart rate is also less certain in water.",
            sources=(("Intensity mix, 2024 review", "https://link.springer.com/content/pdf/10.1007/s40279-024-02034-z.pdf"),)),
+    Metric("cadence", "Cadence", "Technique", ("running",), "spm", "How many steps you take each minute while running.",
+           "Your average steps a minute, counting only the parts where you were running. Each point also shows your pace, because faster "
+           "running usually means more steps.", build_cadence, ("session",),
+           studied="45 healthy recreational runners on a treadmill. Running 5–10 % above each person's own usual cadence reduced the "
+                   "energy absorbed at the knee.",
+           limits="There's no target, because no one number suits everyone. That study doesn't show that changing cadence prevents injuries.",
+           choices="At least 130 steps a minute counts as running, for at least 5 minutes in all.",
+           sources=(("Heiderscheit 2011", "https://pubmed.ncbi.nlm.nih.gov/20581720/"),)),
+    *(Metric(name, label, "Technique", ("running",), fmt, what, how, build_form(read), ("session",),
+             limits="Devices measure this differently, so each brand is kept separate. There's no target: pace, height and shoes all "
+                    "change it, and higher or lower isn't simply better.",
+             choices="At least 5 runs recorded by the same brand of device.")
+      for name, label, fmt, what, how, read in (
+          ("run_power", "Running power", "watts", "Your watch's estimate of how hard you're pushing.",
+           "Average power, including time at 0 W.", lambda s: (s["power"] or {}).get("avg")),
+          ("ground_contact", "Ground contact time", "ms", "How long each foot stays on the ground.",
+           "The average of your device's readings during the run.", sensor("gct")),
+          ("vertical_oscillation", "Vertical oscillation", "cm", "How much you move up and down with each step.",
+           "The average of your device's readings during the run.", sensor("vosc")),
+          ("stride", "Stride length", "metres", "How far you travel with each step.",
+           "The average of your device's readings during the run.", sensor("stride")))),
+    Metric("decoupling", "Aerobic decoupling", "Advanced", ("running",), "percent",
+           "How much harder your heart worked in the second half of a steady run.",
+           "How much your efficiency fell from the first half to the second, after the first 10 minutes. It only uses steady runs.",
+           build_decoupling, ("session",),
+           studied="In 82,303 recreational marathon runners, a similar measure was compared with each runner's own 5–10 km. Less change "
+                   "went with better results. This is a different measure, on shorter runs.",
+           limits="Coaches often use 5 % as a rough guide, but that isn't a proven cut-off. Heat and dehydration raise it. " + HILLS,
+           choices="The 10-minute warm-up, at least 30 minutes after it, and a speed that varies by 10 % or less from minute to minute.",
+           sources=(("Smyth 2022", "https://uhra.herts.ac.uk/handle/2299/26897"), MINETTI)),
 ]
 
 

@@ -165,7 +165,7 @@ class BrowserTest(unittest.TestCase):
 class PeopleTest(BrowserTest):
     """Trends for made-up people (tests/people.py), from a first run to a professional."""
 
-    WHO = ("new_runner", "pro_cyclist", "competitive_swimmer", "triathlete", "adaptive_athletes", "no_devices", "nothing_yet")
+    WHO = ("new_runner", "pro_cyclist", "competitive_swimmer", "amateur_runner", "triathlete", "adaptive_athletes", "no_devices", "nothing_yet")
     test_every_page = test_interactions = test_reduced_motion = None       # those are tested above
 
     @classmethod
@@ -292,6 +292,32 @@ class PeopleTest(BrowserTest):
         page.wait_for_url("**/#/workout/*")
         page.go_back()
         page.wait_for_url("**/#/training/cycling/distance*")
+        self.assertEqual(problems, [])
+        ctx.close()
+
+    def test_race_times_and_marking_a_run(self):
+        self.person("triathlete")
+        ctx, page, problems = self.open(VIEWS[1][1], "dark", reduced=True)
+        self.visit(page, "training/running/race_times")
+        rows = page.locator(".card").first
+        self.assertEqual([rows.get_by_text(level, exact=True).count() for level in ("Rough", "Not enough data")], [3, 1],
+                         "training runs only, and none long enough for a marathon")
+        page.get_by_text("At least 9.4 km is needed").wait_for()
+        rows.get_by_role("button", name=re.compile("^Based on")).first.click()
+        page.wait_for_url("**/#/workout/*")
+        page.get_by_role("radio", name="Race", exact=True).click()
+        page.get_by_text("Marked as: race.").wait_for()
+        page.get_by_label("Official distance (km)").fill("5")
+        page.get_by_label("Official time").fill("25:99")
+        page.get_by_role("button", name="Save result").click()
+        page.get_by_text("Enter the time like 25:00 or 1:56:40.").wait_for()
+        page.get_by_label("Official time").fill("25:00")
+        page.get_by_role("button", name="Save result").click()
+        page.get_by_text("Official result saved.").wait_for()
+        self.visit(page, "training/running/race_times")
+        for text in ("Your result", "More reliable", "about 52:29", "51:46–52:51"):
+            page.get_by_text(text).first.wait_for()
+        page.get_by_role("slider").first.wait_for()
         self.assertEqual(problems, [])
         ctx.close()
 

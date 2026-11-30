@@ -92,7 +92,7 @@ def lengths(n, seconds=30, strokes=20, stroke=fw.FREESTYLE):
 def new_runner(p: Person):
     """Three short walk-runs, no heart rate, and no settings."""
     for ago in (9, 5, 2):
-        p.run(ago, 1.2, pace=lambda t: 420 if t // 60 % 2 else 720, hr=None, cadence=70)
+        p.run(ago, 0.9, pace=lambda t: 420 if t // 60 % 2 else 720, hr=None, cadence=70)      # about 1.2 km
 
 
 def amateur_runner(p: Person):

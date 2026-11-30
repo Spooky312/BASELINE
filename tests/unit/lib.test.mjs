@@ -193,6 +193,14 @@ test("distances, paces and speeds follow the chosen units, but pool swims don't"
   for (const missing of [null, undefined, NaN]) assert.equal(show("pace", missing), "—", "missing is never 0");
 });
 
+test("race times are written and read like a race clock", () => {
+  const { raceClock, readClock, show } = load().H;
+  for (const [s, text] of [[59, "0:59"], [1500, "25:00"], [3599.6, "1:00:00"], [7000, "1:56:40"], [36000, "10:00:00"]]) assert.equal(raceClock(s), text);
+  for (const [text, s] of [["25:00", 1500], [" 1:56:40 ", 7000], ["90:05", 5405], ["0:59", 59]]) assert.equal(readClock(text), s, text);
+  for (const bad of ["", "25", "25:60", "1:60:00", "abc", "25:0", "-5:00", "1:2:3:4", null]) assert.equal(readClock(bad), null, String(bad));
+  assert.deepEqual([show("change", 20), show("change", -5.2), show("change", -0.2)], ["+20 %", "-5 %", "0 %"]);
+});
+
 test("every activity gets its sport's colour", () => {
   const { sportOf } = load().H;
   const want = { running: ["treadmill_running", "ultra_run", "canicross", "virtual_run", "obstacle_run"],

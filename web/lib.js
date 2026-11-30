@@ -208,7 +208,20 @@ const setUnits = u => { units = u === "imperial" ? "imperial" : "metric"; };
 const unitsNow = () => units;
 const kmOrMiles = (m, d = 1) => units === "imperial" ? `${nf(m / MILE, d)} mi` : `${nf(m / 1000, d)} km`;
 const paceText = s => s == null ? "—" : units === "imperial" ? `${clock(s * MILE / 1000)} /mi` : `${clock(s)} /km`;
+/* 25:00 or 1:56:40, as on a race clock. */
+const raceClock = s => {
+  const t = Math.round(s), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), x = String(t % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`;
+};
+/* "25:00" or "1:56:40" as seconds. null if it isn't a time. */
+const readClock = text => {
+  const m = /^(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)$/.exec(String(text).trim());
+  if (!m || (m[1] != null && Number(m[2]) > 59)) return null;
+  return Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+};
 const SHOW = {
+  race_time: v => raceClock(v), ratio: v => nf(v, 2), percent: v => `${nf(v, 1)} %`, change: v => `${signed(v)} %`,
+  spm: v => `${nf(v)} steps/min`, watts: v => `${nf(v)} W`, ms: v => `${nf(v)} ms`, cm: v => `${nf(v, 1)} cm`, metres: v => `${nf(v, 2)} m`,
   distance: v => kmOrMiles(v), distance_m: v => units === "imperial" ? `${nf(v / 0.9144)} yd` : `${nf(v)} m`,
   duration: v => dur(v), count: v => nf(v), kcal: v => `${nf(v)} kcal`, points: v => nf(v), zones: v => dur(v * 60),
   pace: paceText, speed: v => units === "imperial" ? `${nf(v * 3600 / MILE, 1)} mph` : `${nf(v * 3.6, 1)} km/h`,
@@ -835,6 +848,6 @@ window.H = { html, useState, useEffect, useRef, useMemo, useCallback, reduced,
   nf, signed, dur, clock, ago, dayLabel, isoDay, dayMonth, mondayOf, timeOf, pretty, esc, M, metaOf, fmtVal, unitOf,
   useCountUp, CountUp, useFetch, postJson, useMounted, useWidth, isDark, press, Readout,
   Icon, Badge, Arc, Ring, Dial, RangeBar, BrandMark, Sparkline, LineChart, Bars, Donut,
-  SHOW, show, setUnits, unitsNow, kmOrMiles, paceText, MILE, timeOfPoint, segments, nearest, usePicker, sliderProps, PickBar,
+  SHOW, show, raceClock, readClock, setUnits, unitsNow, kmOrMiles, paceText, MILE, timeOfPoint, segments, nearest, usePicker, sliderProps, PickBar,
   SPORT_COLOR, sportOf, typeColor, typeIcon, RouteThumb, RouteMap, MapModal, Skel, Delta, SourceChip, haversine };
 })();
