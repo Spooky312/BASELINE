@@ -2,7 +2,7 @@
    time-of-day rhythm of a metric, a year as a calendar, and sleep timing. */
 (function () {
 const { html, useState, useEffect, useMemo, useRef, useWidth, nf, signed, dur, clock, dayLabel, isoDay, mondayOf, timeOf, pretty,
-  metaOf, fmtVal, unitOf, useFetch, postJson, press, Icon, Badge, Skel, typeColor, typeIcon, Readout,
+  metaOf, fmtVal, unitOf, useFetch, postJson, kmOrMiles, press, Icon, Badge, Skel, typeColor, typeIcon, Readout,
   LineChart, nearest, usePicker, sliderProps, PickBar, SPORT_COLOR } = window.H;
 
 const hhmm = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
@@ -127,7 +127,7 @@ function DayView({ date, nav }) {
     ${d.workouts.length > 0 && html`<div class="section"><h2>Workouts</h2></div>
       <div class="card">${d.workouts.map(w => html`<button class="row" key=${w.id} onClick=${() => nav("workout/" + w.id)}>
         <${Badge} name=${typeIcon(w.type)} color=${typeColor(w.type)} size=${30}/>
-        <div class="row-main"><div style=${{ fontWeight: 600 }}>${pretty(w.type)}</div><div class="row-sub">${`${timeOf(w.start)} · ${dur(w.duration_s)}${w.distance_m ? ` · ${nf(w.distance_m / 1000, 2)} km` : ""}`}</div></div>
+        <div class="row-main"><div style=${{ fontWeight: 600 }}>${pretty(w.type)}</div><div class="row-sub">${`${timeOf(w.start)} · ${dur(w.duration_s)}${w.distance_m ? ` · ${kmOrMiles(w.distance_m, 2)}` : ""}`}</div></div>
         <${Icon} name="chevR" size=${16}/></button>`)}</div>`}
   </div>`;
 }
@@ -306,7 +306,7 @@ function WeekView({ start, nav }) {
       <div class="card">${d.workouts.map(w => html`<button class="row" key=${w.id} onClick=${() => nav("workout/" + w.id)}>
         <${Badge} name=${typeIcon(w.type)} color=${typeColor(w.type)} size=${30}/>
         <div class="row-main"><div style=${{ fontWeight: 600 }}>${pretty(w.type)}</div>
-          <div class="row-sub">${`${new Date(w.start.replace(" ", "T")).toLocaleDateString(undefined, { weekday: "short" })} ${timeOf(w.start)} · ${dur(w.duration_s)}${w.left_out ? " (left out of totals)" : ""}${w.distance_m ? ` · ${nf(w.distance_m / 1000, 2)} km` : ""}${w.avg_hr ? ` · ${Math.round(w.avg_hr)} bpm` : ""}`}</div></div>
+          <div class="row-sub">${`${new Date(w.start.replace(" ", "T")).toLocaleDateString(undefined, { weekday: "short" })} ${timeOf(w.start)} · ${dur(w.duration_s)}${w.left_out ? " (left out of totals)" : ""}${w.distance_m ? ` · ${kmOrMiles(w.distance_m, 2)}` : ""}${w.avg_hr ? ` · ${Math.round(w.avg_hr)} bpm` : ""}`}</div></div>
         <${Icon} name="chevR" size=${16}/></button>`)}</div>`}
     ${d.sleep && html`<div class="section"><h2>Sleep timing</h2></div>
       <div class="card pad rise"><div class="stats">${[["Bedtime", sleepClock(d.sleep.bed), "average"], ["Wake", sleepClock(d.sleep.wake), "average"],

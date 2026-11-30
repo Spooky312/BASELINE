@@ -180,3 +180,29 @@ test("charts use real time, so a month without readings takes up a month", () =>
   assert.equal(Math.round((c - b) / (b - a)), 30);
   assert.ok(timeOfPoint({ date: "2026-01-01", start: "2026-01-01 18:30:00" }) > a, "two workouts on one day are separate points");
 });
+
+test("distances, paces and speeds follow the chosen units, but pool swims don't", () => {
+  const { show, setUnits } = load().H;
+  const all = () => [show("distance", 10000), show("pace", 300), show("speed", 10), show("climb", 100), show("distance_m", 1500),
+    show("pace_100", 110, { unit: "yd" }), show("pace_100", 110, { unit: "m" })];
+  assert.deepEqual(all(), ["10.0 km", `5'00" /km`, "36.0 km/h", "100 m", "1,500 m", `1'50" /100 yd`, `1'50" /100 m`]);
+  setUnits("imperial");
+  assert.deepEqual(all(), ["6.2 mi", `8'03" /mi`, "22.4 mph", "328 ft", "1,640 yd", `1'50" /100 yd`, `1'50" /100 m`]);
+  setUnits("something else");
+  assert.equal(show("distance", 1000), "1.0 km");
+  for (const missing of [null, undefined, NaN]) assert.equal(show("pace", missing), "—", "missing is never 0");
+});
+
+test("every activity gets its sport's colour", () => {
+  const { sportOf } = load().H;
+  const want = { running: ["treadmill_running", "ultra_run", "canicross", "virtual_run", "obstacle_run"],
+    cycling: ["road_biking", "virtual_ride", "e_enduro_mtb", "bmx", "cyclocross", "hand_cycling", "e_bike_fitness"],
+    swimming: ["lap_swimming", "open_water_swimming"],
+    other: ["walking", "strength_training", "wheelchair_push_run", "multi_sport", "motorcycling_v2", "swimToBikeTransition_v2", "bikeToRunTransition_v2", "", null] };
+  for (const [sport, types] of Object.entries(want)) for (const t of types) assert.equal(sportOf(t), sport, String(t));
+  // The server's own list, so the two can't drift apart.
+  const py = readFileSync(new URL("../../training.py", import.meta.url), "utf8").match(/SPORT_TYPES = \{([\s\S]*?)\n\}/)[1];
+  const listed = [...py.matchAll(/"(\w+)": \{([^}]*)\}/g)];
+  assert.equal(listed.length, 3);
+  for (const [, sport, types] of listed) for (const [, t] of types.matchAll(/"(\w+)"/g)) assert.equal(sportOf(t), sport, t);
+});

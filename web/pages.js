@@ -3,7 +3,7 @@
    session) · Data (curiosity) · Sources (setup, kept out of the way). */
 (function () {
 const { html, useState, useEffect, useMemo, useRef, useWidth, nf, dur, clock, ago, dayLabel, isoDay, mondayOf, timeOf, pretty, esc,
-  metaOf, fmtVal, unitOf, CountUp, useFetch, postJson, press, Readout, Icon, Badge, Dial, RangeBar, Sparkline, LineChart,
+  metaOf, fmtVal, unitOf, CountUp, useFetch, postJson, kmOrMiles, paceText, unitsNow, MILE, press, Readout, Icon, Badge, Dial, RangeBar, Sparkline, LineChart,
   Bars, Donut, typeColor, typeIcon, RouteThumb, RouteMap, MapModal, Skel, Delta, SourceChip } = window.H;
 
 const BODY = ["sleep_seconds", "hrv", "resting_hr", "walking_hr", "respiration", "vo2max", "body_battery", "stress", "spo2", "weight"];
@@ -140,9 +140,9 @@ function WorkoutCard({ w, onOpen, i = 0, note }) {
       </div>
       <div class="muted" style=${{ fontSize: "12.5px" }}>${`${dayLabel(w.start)} · ${timeOf(w.start)}`}</div>
       <div class="num" style=${{ display: "flex", gap: "14px", marginTop: "5px", fontSize: "13.5px", fontWeight: 600, alignItems: "center", flexWrap: "wrap" }}>
-        ${w.distance_m ? html`<span>${nf(w.distance_m / 1000, 2)} <span class="dim">km</span></span>` : ""}
+        ${w.distance_m ? html`<span>${kmOrMiles(w.distance_m, 2)}</span>` : ""}
         <span>${dur(w.duration_s)}</span>
-        ${pace ? html`<span>${clock(pace)} <span class="dim">/km</span></span>` : w.calories ? html`<span>${nf(w.calories)} <span class="dim">kcal</span></span>` : ""}
+        ${pace ? html`<span>${paceText(pace)}</span>` : w.calories ? html`<span>${nf(w.calories)} <span class="dim">kcal</span></span>` : ""}
         ${w.avg_hr ? html`<span style=${{ color: "var(--red-ink)", display: "inline-flex", alignItems: "center", gap: "3px" }}><${Icon} name="heart" size=${13} stroke=${2.4}/>${Math.round(w.avg_hr)}</span>` : ""}
       </div>
       ${note && html`<div style=${{ fontSize: "12.5px", marginTop: "5px", color: "var(--teal-ink)", fontWeight: 600 }}>${note}</div>`}
@@ -247,13 +247,13 @@ function Highlight({ h, nav, i }) {
   </div>`;
 }
 
-/* Weekly volume as time, effort or distance. Effort is Edwards' training load:
+/* Weekly volume as time or effort. Distance is on each sport's own page, because
+   adding running and cycling kilometres together doesn't mean anything. Effort is Edwards' training load:
    minutes in each heart-rate zone x the zone number, so intensity counts. */
 const VOLUME_KEY = "baseline.volume";
 const VOLUME = {
   time:     { label: "Time",     unit: "hours",          v: w => w.seconds / 3600, fmt: v => nf(v, 1) + " h", color: "var(--c-blue)" },
   effort:   { label: "Effort",   unit: "training load",  v: w => w.effort || 0,    fmt: v => nf(v),          color: "var(--c-red)" },
-  distance: { label: "Distance", unit: "km",             v: w => w.meters / 1000,  fmt: v => nf(v, 1) + " km", color: "var(--c-green)" },
 };
 function WeeklyVolume({ t, nav }) {
   const [mode, setModeRaw] = useState(() => { try { return VOLUME[localStorage.getItem(VOLUME_KEY)] ? localStorage.getItem(VOLUME_KEY) : "time"; } catch { return "time"; } });
@@ -269,7 +269,7 @@ function WeeklyVolume({ t, nav }) {
     <div class="dim" style=${{ fontSize: "12px", marginTop: "6px" }}>${`${M.unit} · dashed = average of finished weeks`}</div>
     <div style=${{ marginTop: "8px" }}><${Bars} key=${mode} data=${weeks} value=${M.v} label=${w => w.label}
        color=${M.color} fmt=${M.fmt} hint="Tap a week for details" unfinished=${true}
-       detail=${w => html`<strong style=${{ color: "var(--text)" }}>${`Week of ${w.label}${w === weeks[weeks.length - 1] ? " (so far)" : ""}`}</strong>${` · ${dur(w.seconds)} · ${w.sessions} session${w.sessions === 1 ? "" : "s"} · ${nf(w.meters / 1000, 1)} km · effort ${nf(w.effort || 0)}`
+       detail=${w => html`<strong style=${{ color: "var(--text)" }}>${`Week of ${w.label}${w === weeks[weeks.length - 1] ? " (so far)" : ""}`}</strong>${` · ${dur(w.seconds)} · ${w.sessions} session${w.sessions === 1 ? "" : "s"} · ${kmOrMiles(w.meters)} · effort ${nf(w.effort || 0)}`
          + (mode === "effort" && (w.no_hr || w.estimated) ? ` (${[w.estimated && `${w.estimated} from average HR`, w.no_hr && `${w.no_hr} without heart rate`].filter(Boolean).join(", ")})` : "")}`}
        action=${w => w.sessions ? { label: "View workouts", onClick: () => nav(`workouts?${qs({ from: w.start, to: w.end })}`) } : null}/></div>
     ${mode === "effort" && html`<div class="dim" style=${{ fontSize: "11.5px", marginTop: "8px", lineHeight: 1.45 }}>
@@ -278,31 +278,49 @@ function WeeklyVolume({ t, nav }) {
   </div>`;
 }
 
-function Trends({ state, nav, prefs, openCustomise }) {
-  const s = state.summary || {}, series = s.series || {}, t = s.training || {};
-  const [heatDay, setHeatDay] = useState(null);
-  const hidden = prefs.trends?.hidden || [];
-  const tiles = [...ACTIVITY, ...BODY].filter(k => series[k]?.count > 0 && !hidden.includes(k));
-  const wk = t.this_week || {}, lw = t.last_week_so_far || {};      // the same days of both weeks
-  const monday = mondayOf(new Date());
+function Trends({ state, nav, prefs, openCustomise, arg }) {
+  const T = window.Training, sports = state.summary?.sports || [];
+  const saved = T.savedTab(), ok = k => k === "overview" || k === "health" || sports.includes(k);
+  const tab = T.TABS[arg] ? arg : !arg && ok(saved) ? saved : "overview";
   return html`<div class="page">
     <div style=${{ display: "flex", alignItems: "flex-end", gap: "12px" }}>
       <div style=${{ flex: 1 }}><div class="hello">Your review</div><h1 class="page-title">Trends</h1></div>
       <button class="btn outline sm" onClick=${() => nav("week")} style=${{ marginBottom: "4px" }}><${Icon} name="calendar" size=${14}/>Last week</button>
-      <button class="btn outline sm" onClick=${() => openCustomise("trends")} style=${{ marginBottom: "4px" }}><${Icon} name="grid" size=${14}/>Customise</button>
+      ${tab === "health" && html`<button class="btn outline sm" onClick=${() => openCustomise("trends")} style=${{ marginBottom: "4px" }}><${Icon} name="grid" size=${14}/>Customise</button>`}
     </div>
-    <div class="page-sub">${`${nf(s.counts?.days)} days of history across ${(s.sources || []).length} source${(s.sources || []).length === 1 ? "" : "s"}`}</div>
+    <${T.TrendTabs} tab=${tab} sports=${sports} nav=${nav}/>
+    ${tab === "overview" ? html`<${TrendsOverview} state=${state} nav=${nav}/>`
+      : tab === "health" ? html`<${TrendsHealth} state=${state} nav=${nav} prefs=${prefs}/>`
+      : html`<${T.SportPage} key=${tab} sport=${tab} nav=${nav}/>`}
+  </div>`;
+}
 
+/* Whole days and your body. None of this can be split between sports. */
+function TrendsHealth({ state, nav, prefs }) {
+  const s = state.summary || {}, series = s.series || {}, hidden = prefs.trends?.hidden || [];
+  const tiles = [...ACTIVITY, ...BODY].filter(k => series[k]?.count > 0 && !hidden.includes(k));
+  return html`<div>
+    <div class="page-sub">${`Your whole day and your body, so these can't be split by sport · ${nf(s.counts?.days)} days of history`}</div>
     <${Section} title="Highlights" sub="Your last 30 days against the 90 before them">
       ${(s.highlights || []).length > 0
         ? html`<div class="grid g3 stack">${s.highlights.slice(0, 6).map((h, i) => html`<${Highlight} key=${h.metric} h=${h} nav=${nav} i=${i}/>`)}</div>`
         : html`<div class="card pad dim" style=${{ fontSize: "13px" }}>No highlights right now. Each one needs 10 days in the last 30 and 30 in the 90 before, all from the same device (so a new device isn't mistaken for a change in you), and a change of at least 5 %.</div>`}<//>
+    ${tiles.length > 0 && html`<${Section} title="Every metric" sub="30-day trend, latest reading and change against the week before">
+      <div class="grid g4">${tiles.map((k, i) => html`<${MetricTile} key=${k} k=${k} s=${series[k]} i=${i} onOpen=${x => nav("metric/" + x)}/>`)}</div><//>`}
+  </div>`;
+}
 
-    <${Section} title="Training" action="All workouts" onAction=${() => nav("workouts")}>
+function TrendsOverview({ state, nav }) {
+  const s = state.summary || {}, t = s.training || {};
+  const [heatDay, setHeatDay] = useState(null);
+  const wk = t.this_week || {}, lw = t.last_week_so_far || {};      // the same days of both weeks
+  const monday = mondayOf(new Date());
+  return html`<div>
+    <${window.Training.WeekBySport} nav=${nav}/>
+    <${Section} title="Training" sub="Every sport together" action="All workouts" onAction=${() => nav("workouts")}>
       <div class="stats rise">
         ${[["Time", dur(wk.seconds), wk.seconds, lw.seconds, dur], ["Sessions", nf(wk.sessions), wk.sessions, lw.sessions, nf],
-           ["Distance", nf((wk.meters || 0) / 1000, 1) + " km", wk.meters, lw.meters, v => nf(v / 1000, 1) + " km"],
-           ["Energy", nf(wk.calories) + " kcal", wk.calories, lw.calories, nf],
+           ["Energy", wk.calories == null ? "—" : nf(wk.calories) + " kcal", wk.calories, wk.calories == null ? null : lw.calories, nf],
            ["Streak", (t.streak || 0) + (t.streak === 1 ? " day" : " days")]].map(([k, v, cur, prev, f]) => html`
           <div class="stat" key=${k} ...${press(() => nav(`workouts?${qs({ from: monday })}`), `${k} this week: view workouts`)}>
             <div class="k">${k} · this week</div><div class="v">${v}</div>
@@ -328,13 +346,10 @@ function Trends({ state, nav, prefs, openCustomise }) {
       </div>
     <//>
 
-    <${Section} title="Load and efficiency" sub="What your training is adding up to">
-      <div class="grid g2 stack"><${window.Views.LoadChart} nav=${nav}/><${window.Views.EfficiencyChart} nav=${nav}/></div><//>
+    <${Section} title="Training load" sub="Every sport together, and each one's share">
+      <${window.Views.LoadChart} nav=${nav}/><//>
 
-    ${tiles.length > 0 && html`<${Section} title="Every metric" sub="30-day trend, latest reading and change against last week">
-      <div class="grid g4">${tiles.map((k, i) => html`<${MetricTile} key=${k} k=${k} s=${series[k]} i=${i} onOpen=${x => nav("metric/" + x)}/>`)}</div><//>`}
-
-    <${Section} title="Consistency">
+    <${Section} title="Consistency" sub="Every sport">
       <div class="card pad rise"><${Heat} perDay=${t.per_day || {}} sel=${heatDay} onSelect=${setHeatDay} nav=${nav}/></div><//>
   </div>`;
 }
@@ -361,7 +376,7 @@ function Heat({ perDay, sel, onSelect, nav }) {
     </div></div>
     <${Readout} hint="Each square is a day; brighter means more training"
       action=${sel ? { label: "Open day", onClick: () => nav("day/" + sel) } : null}>
-      ${sel && html`<strong style=${{ color: "var(--text)" }}>${fmtDay(sel)}</strong>${rec ? ` · ${dur(rec.seconds)} · ${rec.sessions} session${rec.sessions === 1 ? "" : "s"}${rec.meters ? ` · ${nf(rec.meters / 1000, 1)} km` : ""}` : " · rest day"}`}
+      ${sel && html`<strong style=${{ color: "var(--text)" }}>${fmtDay(sel)}</strong>${rec ? ` · ${dur(rec.seconds)} · ${rec.sessions} session${rec.sessions === 1 ? "" : "s"}${rec.meters ? ` · ${kmOrMiles(rec.meters)}` : ""}` : " · rest day"}`}
     <//>
   </div>`;
 }
@@ -399,8 +414,8 @@ function Workouts({ nav, query = {} }) {
         <span style=${{ color: typeColor(x.type) }}><${Icon} name=${typeIcon(x.type)} size=${15}/></span>${`${pretty(x.type)} ${x.n}`}</button>`)}
     </div>
     ${t && html`<div class="stats rise" style=${{ marginTop: "10px" }}>
-      ${[["Time", dur(t.seconds)], ["Distance", nf(t.meters / 1000, 1) + " km"], ["Energy", nf(t.calories) + " kcal"],
-         ["Average", dur(t.avg_seconds)], ["Longest", dur(t.longest_seconds)], ["Furthest", nf(t.furthest_meters / 1000, 2) + " km"]]
+      ${[["Time", dur(t.seconds)], ["Distance", kmOrMiles(t.meters)], ["Energy", nf(t.calories) + " kcal"],
+         ["Average", dur(t.avg_seconds)], ["Longest", dur(t.longest_seconds)], ["Furthest", kmOrMiles(t.furthest_meters, 2)]]
         .map(([k, v]) => html`<div class="stat" key=${k}><div class="k">${k}</div><div class="v">${v}</div></div>`)}
     </div>`}
     ${data?.duplicates_hidden > 0 && html`<div class="note info" style=${{ marginTop: "12px", display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
@@ -575,11 +590,12 @@ function Workout({ id, nav }) {
   const pick = d => setPin(pin != null && Math.abs(pin - d) < 1e-9 ? null : d);
 
   const hero = w.distance_m
-    ? [["Distance", nf(w.distance_m / 1000, 2), "km"], [pace ? "Pace" : "Speed", pace ? clock(pace) : nf(w.distance_m / w.duration_s * 3.6, 1), pace ? "/km" : "km/h"],
+    ? [["Distance", ...kmOrMiles(w.distance_m, 2).split(" ")], [pace ? "Pace" : "Speed", ...(pace ? paceText(pace).split(" ")
+        : unitsNow() === "imperial" ? [nf(w.distance_m / w.duration_s * 3600 / MILE, 1), "mph"] : [nf(w.distance_m / w.duration_s * 3.6, 1), "km/h"])],
        [w.moving_s && !narrow ? "Moving time" : "Time", hms(w.moving_s || w.duration_s), ""]]
     : [["Time", hms(w.duration_s), ""], ["Energy", w.calories ? nf(w.calories) : "—", "kcal"], ["Avg HR", w.avg_hr ? Math.round(w.avg_hr) : "—", "bpm"]];
   const more = [
-    ["Elapsed time", hms(w.elapsed_s || r?.elapsed_s || w.duration_s)], r?.gap_pace && ["Grade-adjusted pace", clock(r.gap_pace) + " /km"],
+    ["Elapsed time", hms(w.elapsed_s || r?.elapsed_s || w.duration_s)], r?.gap_pace && ["Grade-adjusted pace", paceText(r.gap_pace)],
     elev != null && ["Elevation gain", nf(elev) + " m"], w.calories && ["Active energy", nf(w.calories) + " kcal"],
     w.avg_hr && ["Avg heart rate", Math.round(w.avg_hr) + " bpm"], w.max_hr && ["Max heart rate", Math.round(w.max_hr) + " bpm"],
     sensors.cadence && ["Avg cadence", Math.round(sensors.cadence.avg) + (/cycl|bik|ride|bmx|mtb/.test(w.type) ? " rpm" : " spm")], sensors.power && ["Avg power", Math.round(sensors.power.avg) + " W"],
@@ -947,7 +963,7 @@ function RedoWorkouts({ r, keyPresent, running }) {
     </div></div>`;
 }
 
-function Sources({ state, log, onImport, onBackup, onUpload, onSettings, running, prefs, setPrefs, openCustomise }) {
+function Sources({ state, log, onUnits, onImport, onBackup, onUpload, onSettings, running, prefs, setPrefs, openCustomise }) {
   const bk = state.backups || { count: 0, latest: [] };
   const apple = (state.summary?.sources || []).find(y => y.source === "apple_health");
   const appleAge = apple ? Math.round((Date.now() - new Date(apple.last + "T12:00")) / 864e5) : null;
@@ -992,6 +1008,7 @@ function Sources({ state, log, onImport, onBackup, onUpload, onSettings, running
       </div>
     </div>
 
+    <${window.Training.TrainingSettings} onUnits=${onUnits}/>
     <${RedoWorkouts} r=${state.redo} keyPresent=${state.key_present} running=${running}/>
     <div class="section"><h2>Backups</h2><span class="dim" style=${{ fontSize: "12.5px" }}>${bk.count ? `${bk.count} kept · ${nf(bk.mb, 1)} MB` : "none yet"}</span></div>
     <div class="card pad">

@@ -40,6 +40,7 @@ import backup as backup_mod  # noqa: E402
 import pull as pull_mod  # noqa: E402
 import autosync  # noqa: E402
 import analysis as analysis_mod  # noqa: E402
+import metrics as metrics_mod  # noqa: E402
 import training  # noqa: E402
 from training import session_effort, zone_of  # noqa: E402, F401 - the same rules, under their old names
 WEB_DIR = PROJECT_DIR / "web"
@@ -895,15 +896,7 @@ def save_note(conn, activity_id: int, changes: dict) -> None:
 
 def training_settings(conn) -> dict:
     """Units and maximum heart rates: what was chosen, and what's used."""
-    saved = user_settings(conn)
-    units = saved.get("units")
-    if not units:
-        row = conn.execute("SELECT payload FROM raw_json WHERE metric = 'profile_settings' LIMIT 1").fetchone()
-        try:
-            system = str((json.loads(row[0]).get("userData") or {}).get("measurementSystem") or "") if row else ""
-        except (ValueError, AttributeError):
-            system = ""
-        units = "imperial" if system.startswith("statute") else "metric"
+    saved, units = user_settings(conn), units_in_use(conn)
     return {"units": units, "units_chosen": "units" in saved, "max_hr": max_heart_rates(conn),
             "max_hr_chosen": {k.removeprefix("max_hr."): v for k, v in saved.items() if k.startswith("max_hr.")}}
 
@@ -972,6 +965,97 @@ def scored_sessions(conn, since: str | None = None) -> list[dict]:
     choices = {i: n["counting"] for i, n in user_notes(conn).items() if n["counting"]}
     out = training.score(list(main.values()), max_heart_rates(conn), choices)
     return [s for s in out if not since or s["start"][:10] >= since]
+
+
+def units_in_use(conn) -> str:
+    saved = user_settings(conn).get("units")
+    if saved:
+        return saved
+    row = conn.execute("SELECT payload FROM raw_json WHERE metric = 'profile_settings' LIMIT 1").fetchone()
+    try:
+        system = str((json.loads(row[0]).get("userData") or {}).get("measurementSystem") or "") if row else ""
+    except (ValueError, AttributeError):
+        system = ""
+    return "imperial" if system.startswith("statute") else "metric"
+
+
+INDOOR_SUB_SPORTS = {"treadmill", "indoor_running", "indoor_cycling", "spin", "virtual_activity"}
+
+
+def training_context(conn, sport: str, scored: list[dict] | None = None) -> metrics_mod.Context:
+    """One sport's workouts, with everything its metrics can use."""
+    rows = [s for s in (scored_sessions(conn) if scored is None else scored) if s["sport"] == sport]
+    has_routes, has_analysis = _has_table(conn, "routes"), _has_table(conn, "activity_analysis")
+    notes = user_notes(conn)
+    extra = {r[0]: r[1:] for r in conn.execute(
+        "SELECT activity_id, source, elevation_gain_m, CASE WHEN json_valid(payload) THEN json_extract(payload, '$.indoor') END,"
+        " CASE WHEN json_valid(payload) THEN json_extract(payload, '$.meta.SwimmingLocationType') END FROM activities")}
+    found = {r[0]: [json.loads(v) if v else None for v in r[1:]] for r in conn.execute(
+        "SELECT activity_id, info, power, swim FROM activity_analysis WHERE info IS NOT NULL")} if has_analysis else {}
+    tracks = {r[0]: r[1:] for r in conn.execute(
+        "SELECT activity_id, distance_m, elapsed_s, bounds, gain_m, efforts FROM routes WHERE n_points > 0")} if has_routes else {}
+    for s in rows:
+        source, climb, indoor, where = extra.get(s["id"], (None, None, None, None))
+        info, power, swim = found.get(s["id"]) or (None, None, None)
+        sub = (info or {}).get("sub_sport")
+        metres, elapsed, bounds, gain, efforts = tracks.get(s["id"], (None,) * 5)
+        quality = route_quality({"distance_m": metres, "elapsed_s": elapsed, "bounds": json.loads(bounds)},
+                                s["seconds"], s["meters"]) if bounds else None
+        if swim and sport == "swimming":
+            s["meters"] = round(swim["distance"] * (analysis_mod.YARD if swim["pool"]["unit"] == "yd" else 1), 1)
+        s.update(
+            source="apple" if source == "apple_health" else "garmin", power=power, swim=swim, note=notes.get(s["id"]),
+            # GPS that never moved means a treadmill, whatever the workout was called.
+            indoor=bool((s["type"] or "") in training.INDOOR_DISTANCE or indoor or sub in INDOOR_SUB_SPORTS
+                        or (quality and quality["kind"] == "stationary")),
+            open_water=(s["type"] == "open_water_swimming" or sub == "open_water" or str(where) == "2"),
+            climb=climb if climb is not None else gain, gps=quality, analysed=info is not None,
+            efforts=json.loads(efforts or "[]") if quality and quality["kind"] == "ok" else [])
+
+    def grid(activity_id: int) -> dict | None:
+        row = conn.execute("SELECT grid FROM activity_analysis WHERE activity_id = ?", (activity_id,)).fetchone() if has_analysis else None
+        return json.loads(row[0]) if row and row[0] else None
+
+    return metrics_mod.Context(
+        sport=sport, sessions=rows, today=local_today(), zones=zone_floors(conn, sport), max_hr=max_heart_rates(conn)[sport],
+        weights=[(d, v) for d, v, *_ in _combined(conn, SERIES["weight"])], grid=grid)
+
+
+def trends_page(conn, sport: str) -> dict:
+    """What the Trends page shows for one sport, or for all of them together."""
+    scored = scored_sessions(conn)
+    out = {"sport": sport, "units": units_in_use(conn), "tabs": [s for s in training.SPORTS if any(x["sport"] == s for x in scored)]}
+    if sport == "overview":
+        start = metrics_mod.monday(local_today())
+        week = [x for x in scored if x["start"][:10] >= start.isoformat()]
+        out["week"] = [{"sport": s, "sessions": sum(x["sport"] == s for x in week),
+                        "seconds": sum(x["counted_s"] for x in week if x["sport"] == s),
+                        "points": round(sum(x["points"] or 0 for x in week if x["sport"] == s)),
+                        "with_hr": sum(x["sport"] == s and x["points"] is not None for x in week)} for s in out["tabs"]]
+        return out
+    ctx = training_context(conn, sport, scored)
+    out["sections"] = metrics_mod.page(ctx)
+    if sport == "other":
+        since = (local_today() - timedelta(days=89)).isoformat()
+        kinds: dict[str, dict] = {}
+        for s in ctx.sessions:
+            if s["start"][:10] >= since:
+                k = kinds.setdefault(s["type"] or "other", {"type": s["type"] or "other", "sessions": 0, "seconds": 0, "meters": 0, "points": 0})
+                k["sessions"] += 1
+                k["seconds"] += s["counted_s"]
+                k["meters"] += (s["meters"] or 0) if s["included"] else 0
+                k["points"] += s["points"] or 0
+        out["types"] = sorted(kinds.values(), key=lambda k: -k["seconds"])
+    return out
+
+
+def derived(conn, name: str, sport: str, by: str | None, days: int | None) -> dict | None:
+    """One calculated metric's graph. None means there's no such graph."""
+    m = metrics_mod.find(name, sport)
+    if not m or (by and by not in m.by):
+        return None
+    got = metrics_mod.detail(m, training_context(conn, sport), by or m.by[0], days)
+    return {**(got or {**metrics_mod.describe(m), "sport": sport, "state": "hidden", "points": []}), "units": units_in_use(conn)}
 
 
 def session_summary(s: dict) -> dict:
@@ -1527,16 +1611,20 @@ def build_training(conn) -> dict:
         weeks.append({"start": start.isoformat(),
                       "end": (start + timedelta(days=6)).isoformat(),
                       "label": start.strftime("%-d %b"), **total})
+    # Weeks before someone's first workout aren't weeks off.
+    first = min((s["start"][:10] for s in everything), default="9999")
+    weeks = [w for w in weeks if w["end"] >= first]
 
     def total(start: date | None = None, end: date | None = None) -> dict:
-        out = {"sessions": 0, "seconds": 0, "meters": 0, "calories": 0}
+        out = {"sessions": 0, "seconds": 0, "meters": 0, "calories": None}        # None: nothing recorded any
         for s in scored:
             if (start is None or s["start"][:10] >= start.isoformat()) and (end is None or s["start"][:10] <= end.isoformat()):
                 out["sessions"] += 1
                 out["seconds"] += s["counted_s"]
                 if s["included"]:
                     out["meters"] += s["meters"] or 0
-                    out["calories"] += s["calories"] or 0
+                    if s["calories"]:
+                        out["calories"] = (out["calories"] or 0) + s["calories"]
         return out
 
     def mix(rows: list[dict]) -> list:
@@ -2382,6 +2470,9 @@ def build_summary() -> dict:
             "rings": build_rings(conn),
             "highlights": highlights(conn),
             "training": build_training(conn),
+            "units": units_in_use(conn),
+            "sports": sorted({training.sport_of(r[0]) for r in conn.execute(
+                "SELECT DISTINCT type FROM activities WHERE duplicate_of IS NULL")}, key=training.SPORTS.index),
             "recent": recent,
             "sources": [
                 {"source": row[0], "days": row[1], "first": row[2], "last": row[3]}
@@ -2558,7 +2649,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path in ("/api/metric", "/api/activities", "/api/workouts", "/api/workout",
                     "/api/catalog", "/api/day", "/api/rhythm", "/api/sleep", "/api/load",
-                    "/api/load/day", "/api/training-settings", "/api/efficiency", "/api/correlate", "/api/group", "/api/week"):
+                    "/api/load/day", "/api/trends", "/api/derived", "/api/training-settings", "/api/efficiency", "/api/correlate", "/api/group", "/api/week"):
             q = parse_qs(route.query)
             arg = lambda k, d="": (q.get(k) or [d])[0]
             try:
@@ -2599,6 +2690,16 @@ class Handler(BaseHTTPRequestHandler):
                         self._json(400, {"error": "date must look like 2026-03-01"})
                         return
                     payload = load_day(conn, arg("date"), arg("sport") or None)
+                elif path == "/api/trends":
+                    if arg("sport", "overview") not in ("overview", *training.SPORTS):
+                        self._json(400, {"error": f"sport must be overview, {', '.join(training.SPORTS)}"})
+                        return
+                    payload = trends_page(conn, arg("sport", "overview"))
+                elif path == "/api/derived":
+                    payload = derived(conn, arg("name"), arg("sport"), arg("by") or None, days)
+                    if payload is None:
+                        self._json(400, {"error": "There's no such metric for that sport."})
+                        return
                 elif path == "/api/training-settings":
                     payload = training_settings(conn)
                 elif path == "/api/week":
