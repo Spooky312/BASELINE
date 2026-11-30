@@ -32,7 +32,7 @@ class Metric:
     what: str                        # one plain sentence
     how: str                         # how it's worked out
     build: Callable                  # (Context, by) -> result, or None to hide it
-    by: tuple[str, ...] = ("week",)  # the first is the default
+    by: tuple[str, ...] = ("week",)  # "week", "session" or "day"; the first is the default
     studied: str = "This is added up from your own workouts, so it doesn't depend on a study."
     limits: str = ""
     choices: str = ""                # limits that are this app's own choice
@@ -418,12 +418,54 @@ def build_technique(key: str) -> Callable:
     return build
 
 
+# --------------------------------------------------------------------- ACWR
+
+ACWR_WARNING = ("Not an injury predictor. This only compares how much you did in the last 7 days with your weekly average over the 21 days "
+                "before. Research hasn't shown that changing this number prevents injuries, and in one study of 5,205 runners, higher "
+                "ratios went with fewer injuries. Don't use it to decide whether it's safe to train. If something hurts, talk to a "
+                "health professional.")
+NOT_RUNNING = " That study was of runners, not this sport."
+
+
+def build_acwr(amount: Callable, counts: Callable, amount_fmt: str) -> Callable:
+    """Up to yesterday, because today isn't over. The warning is always part of
+    the result, so it can't be shown without it."""
+    def build(ctx: Context, by: str) -> dict | None:
+        rows = [s for s in counted(ctx) if counts(s)]
+        if not any(amount(s) for s in rows):
+            return None
+        warning = ACWR_WARNING + ("" if ctx.sport == "running" else NOT_RUNNING)
+        days: dict[str, float] = {}
+        for s in rows:
+            days[s["start"][:10]] = days.get(s["start"][:10], 0.0) + (amount(s) or 0)
+        yesterday, first = ctx.today - timedelta(days=1), rows[0]["start"][:10]
+        points = training.acwr(days, {s["start"][:10] for s in rows if not amount(s)}, first, yesterday)
+        if points and points[-1]["date"] == yesterday.isoformat():
+            return ready(points, warning=warning, amount_fmt=amount_fmt)
+        need = training.ACUTE_DAYS + training.EARLIER_DAYS
+        history = (yesterday - date.fromisoformat(first)).days + 1
+        if history < need:
+            return not_enough("It needs 28 full days of history.", history, need, warning=warning)
+        return not_enough("It needs some training in the 21 days before the last 7, and every workout in all 28 days needs a value.",
+                          warning=warning)
+    return build
+
+
 EDWARDS = ("Edwards' zones, as used in Shaw 2020", "https://www.frontiersin.org/journals/physiology/articles/10.3389/fphys.2020.00480/full")
 
 RIEGEL = ("Vickers & Vertosick 2016", "https://pmc.ncbi.nlm.nih.gov/articles/PMC5000509")
 MINETTI = ("Minetti 2002", "https://pubmed.ncbi.nlm.nih.gov/12183501/")
 HILLS = ("Hills are adjusted with a curve from 10 runners on a treadmill, which is least reliable on downhills. It may suit newer "
          "runners less well.")
+
+ACWR_STUDIED = ("In 5,205 runners, higher ratios went with fewer injuries. That doesn't prove they protect you. A 2020 review found no "
+                "evidence for using this ratio to plan training to reduce injuries.")
+ACWR_LIMITS = ("It can't tell you whether training is safe. There's no “safe” range, because the research doesn't support one. Dividing "
+               "two numbers also adds noise, especially after easy weeks.")
+ACWR_SOURCES = (("Schuster Brandt Frandsen 2025", "https://pure.au.dk/portal/en/publications/how-much-running-is-too-much-identifying-high-risk-running-sessio/"),
+                ("Impellizzeri 2020", "https://pubmed.ncbi.nlm.nih.gov/32502973/"))
+ACWR_HOW = ("The last 7 full days ÷ the weekly average of the 21 days before them. The two periods don't overlap, and today isn't included. "
+            "It's left out if any workout in those 28 days has no value.")
 
 SAME_METER = "Power meters don't all read the same, so each one is kept separate. Handcycles and recumbents are also kept separate."
 NO_EBIKES = "E-bike, downhill, enduro and BMX rides are left out."
@@ -627,6 +669,16 @@ METRICS: list[Metric] = [
            "The average of your device's readings during the run.", sensor("vosc")),
           ("stride", "Stride length", "metres", "How far you travel with each step.",
            "The average of your device's readings during the run.", sensor("stride")))),
+    *(Metric("acwr", "Acute:chronic workload ratio (ACWR)", "Advanced", (sport,), "times",
+             f"How your last 7 days of {what} compare with the 3 weeks before. It doesn't predict injuries.",
+             f"{ACWR_HOW} It uses {which}.", build_acwr(amount, counts, amount_fmt), ("day",),
+             studied=ACWR_STUDIED + ("" if sport == "running" else " We didn't look for injury research in this sport."),
+             limits=ACWR_LIMITS + more, sources=ACWR_SOURCES)
+      for sport, what, which, amount, counts, amount_fmt, more in (
+          ("running", "running distance", "outdoor distance", lambda s: s["meters"], lambda s: not s["indoor"], "distance",
+           " Treadmill runs aren't included, so switching between the treadmill and outdoors changes it."),
+          ("cycling", "cycling time", "time, so indoor rides count too", lambda s: s["counted_s"], lambda s: True, "duration", ""),
+          ("swimming", "swimming distance", "pool and open water distance", lambda s: s["meters"], lambda s: True, "distance_m", ""))),
     Metric("swolf", "SWOLF", "Advanced", ("swimming",), "swolf", "The time and strokes for one length, added together.",
            "Average seconds + average strokes for each length, without rests or drills.", build_technique("swolf"), ("session",),
            studied="This is a coaching measure. We found no study showing that it measures how efficiently you swim.",
