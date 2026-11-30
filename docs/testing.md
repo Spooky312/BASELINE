@@ -38,12 +38,13 @@ Before you push, run the rest.
 |---|---|---|---|
 | `tests/unit/` | One function at a time, including limits, time zones and damaged input | – | 1 s |
 | `tests/unit/lib.test.mjs` | The real `web/lib.js`: map tiles, distances, how numbers are shown | Node | 1 s |
+| `tests/unit/test_training.py`, `test_metrics.py`, `test_running.py`, `test_cycling.py`, `test_swimming.py`, `test_analysis.py` | Every training rule, mostly just inside, on and just outside its limits, with answers worked out by hand | – | 1 s |
 | `selftest.py` | The main calculations and storage, start to finish | – | 1 s |
-| `tests/integration/` | Real commands and a real server working together | `FIXTURE_DIR` for some | 1 min |
+| `tests/integration/` | Real commands and a real server working together, and every made-up person | `FIXTURE_DIR` for some | 2 min |
 | `tests/test_api.py` | Every API page, and who may read and write | `FIXTURE_DIR` | 1 s |
-| `tests/test_browser.py` | Every page on desktop and phone, in light and dark mode | `FIXTURE_DIR`, a browser | 40 s |
+| `tests/test_browser.py` | Every page on desktop and phone, in light and dark mode, and the sport pages for eight made-up people | `FIXTURE_DIR`, a browser | 5 min |
 | `tests/test_maps.py` | Map tiles on the phone and the laptop | `FIXTURE_DIR`, a browser | 10 s |
-| `tests/test_regressions.py` | Page bugs fixed before, and that only `web/` files are served | `FIXTURE_DIR`, a browser | 10 s |
+| `tests/test_regressions.py` | Page bugs fixed before, picking points on charts, and that only `web/` files are served | `FIXTURE_DIR`, a browser | 30 s |
 
 Tests that don't have what they need are **skipped**, so look for `skipped` in
 the last line.
@@ -73,6 +74,19 @@ To run just some tests, give the file and part of their names (capitals matter):
 .venv/bin/python -m unittest discover -s tests/unit -p 'test_backup.py' -k Mirror -v
 ```
 
+### The made-up people
+
+`tests/people.py` has 15 made-up people, including new, amateur, professional,
+ultra, adaptive, older and returning athletes, a triathlete, people with no devices
+and someone with no workouts. Most of their workouts are **real FIT files** made by
+`tests/fit_writer.py`, so the app's actual FIT reader is tested.
+
+The app has no skill levels, so each person should see only what their own data
+supports. If you add a metric, `test_people.py` checks it for everyone. If it's new
+to a sport, add tests for who should and shouldn't see it.
+
+**Never put real data in these files, or use one person's data to set a limit.**
+
 ### What the integration tests cover
 
 - **Imports:** a small, hand-written Apple Health export with every result
@@ -93,6 +107,11 @@ To run just some tests, give the file and part of their names (capitals matter):
 - Integration tests run commands in a temporary folder, with a temporary home
   folder and your Garmin settings removed. Only the stand-in Garmin is used.
 - `tests/support.py` starts the server on a copy of the sample database.
+- The server only looks for Apple Health exports in the project's folders if its
+  database is there too, so test servers can't find a real one. **Tests must
+  import the exact file they uploaded**, never the first one in the list. An early
+  version of one test picked the first, and could import a real export into its
+  temporary database.
 
 ## Coverage
 
@@ -103,11 +122,14 @@ Coverage shows which code the tests run. It counts **branches** (both ways an
 |---|---|---|
 | `autosync.py` | 97% | 100% |
 | `routes.py` | 77% | 98% |
-| `pull.py` | 58% | 97% |
+| `pull.py` | 58% | 98% |
 | `backup.py` | 75% | 96% |
 | `import_apple_health.py` | 42% | 95% |
-| `server.py` | 81% | 91% |
-| **Total** | **68%** | **94%** |
+| `server.py` | 81% | 94% |
+| `training.py`, `swimming.py` | new | 100% |
+| `analysis.py`, `metrics.py` | new | 99% |
+| `running.py`, `cycling.py` | new | 98% |
+| **Total** | **68%** | **96%** |
 
 The "before" figures didn't count the importer building the sample database, so
 some of its gain comes from measuring that too.
@@ -126,7 +148,7 @@ coverage run -m unittest tests/test_api.py &&
 coverage combine -q && coverage report
 ```
 
-94% of the code being run doesn't mean 94% of the bugs are caught, and it only
+96% of the code being run doesn't mean 96% of the bugs are caught, and it only
 covers Python. The pages in `web/` are tested in Node and a real browser, but
 not measured. Check a new test the way described below.
 
@@ -135,6 +157,7 @@ not measured. Check a new test the way described below.
 | You changed | Add it to |
 |---|---|
 | A calculation, or how something is read or stored | `tests/unit/test_<file>.py` |
+| A training metric | `metrics.py` for what it needs and its explanation, then the unit tests for its sport |
 | How numbers are shown, or the map tiles | `tests/unit/lib.test.mjs` |
 | A command, a sync, an import or a server job | `tests/integration/` |
 | Who may read or write | `tests/unit/test_server.py` and `tests/test_api.py` |
@@ -153,7 +176,7 @@ its `401` was also a real image.
 
 ## Bugs these tests found
 
-All six are fixed, with tests that failed first.
+These six were fixed first, with tests that failed beforehand.
 
 | Bug | Now |
 |---|---|
@@ -167,3 +190,21 @@ All six are fixed, with tests that failed first.
 **Why a lost connection stops the sync:** each sync starts from the newest day
 that worked for each kind of data. Skipping a day and carrying on would move
 that point past the gap, and the missing day would never be fetched.
+
+### Training metrics
+
+Found while splitting Trends by sport, by checking each calculation, testing with
+the made-up people or looking at the pages. All are fixed.
+
+| Bug | Now |
+|---|---|
+| A workout left running for hours added to training load, and a run during it counted twice | Sessions probably left running are left out, with the reason and a **Count it** button. Each minute counts once |
+| Workouts without heart rate counted as rest | They're unknown, and the app says so |
+| A workout with heart rate for only part of it could be scored as if it had all of it | Heart rate must cover at least half of it |
+| Average cycling power left out coasting | Coasting counts as zero |
+| A change of device could join two unrelated readings with a line | The line breaks |
+| Unknown values could show as 0, and tiny negative ones as "-0" | Unknown stays unknown, and "-0" shows as 0 |
+| Today crashed when there was too little of the day to compare | It shows "so far" |
+| Some chart labels were cut off | They fit, and the browser tests check them |
+| A test could import a real Apple Health export from `data/` into its temporary database | Tests import only the file they uploaded, and test servers don't look in the project's folders |
+| No made-up runner could get a critical speed, so the end-to-end test only checked "not enough data" | One now has fast efforts, and the test checks the exact result |
