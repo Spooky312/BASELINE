@@ -1103,8 +1103,8 @@ def to_redo(conn) -> list[int]:
         return [r[0] for r in conn.execute("SELECT activity_id FROM activities WHERE activity_id > 0 ORDER BY start_time_local DESC")]
     return [r[0] for r in conn.execute(
         "SELECT a.activity_id FROM activities a LEFT JOIN activity_analysis x ON x.activity_id = a.activity_id"
-        " WHERE a.activity_id > 0 AND (x.calc_version IS NULL OR x.calc_version < ? OR (x.file IS NULL AND NOT EXISTS"
-        " (SELECT 1 FROM fetch_log l WHERE l.metric = ? AND l.date_key = 'id:' || a.activity_id AND l.status IN ('ok', 'empty'))))"
+        " WHERE a.activity_id > 0 AND (x.calc_version IS NULL OR x.calc_version < ? OR (x.file IS NULL AND 'id:' || a.activity_id"
+        " NOT IN (SELECT date_key FROM fetch_log WHERE metric = ? AND status IN ('ok', 'empty'))))"
         " ORDER BY a.start_time_local DESC", (analysis.CALC_VERSION, FILE))]
 
 

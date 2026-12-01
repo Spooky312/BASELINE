@@ -381,6 +381,23 @@ class TcxFiles(GapTest):
         pull.redo_workouts(self.conn, client, pull.Throttle(), self.counts)
         self.assertEqual(pull.to_redo(self.conn), [], "one that can't be read isn't offered for ever")
 
+    def test_the_whole_log_isnt_read_again_for_each_one(self):
+        """Sources checks this every time it refreshes, and the log only grows."""
+        def work(unreadable):
+            self.conn.execute("DELETE FROM activity_analysis")
+            for i in range(1, 41):
+                pull.store_activity(self.conn, activity(i))
+                analysis.store(self.conn, i, "garmin", None if i <= unreadable else "a.fit", None)
+            steps = []
+            self.conn.set_progress_handler(lambda: steps.append(1) and None, 100)
+            pull.to_redo(self.conn)
+            self.conn.set_progress_handler(None, 0)
+            return len(steps)
+
+        analysis.store(self.conn, 1, "garmin", None, None)                # makes the table
+        self.log(*[(at(TODAY), "activity_file", f"id:{i}", "empty") for i in range(1, 2001)])
+        self.assertLess(work(40), 2 * work(1))
+
 
 class OlderData(GapTest):
     """Syncs never went back more than 30 days, so older data was never fetched."""
