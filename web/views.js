@@ -1,8 +1,9 @@
 /* Views that show data at finer grain: a single day hour by hour, the
    time-of-day rhythm of a metric, a year as a calendar, and sleep timing. */
 (function () {
-const { html, useState, useEffect, useMemo, useRef, useWidth, nf, dur, clock, dayLabel, timeOf, pretty,
-  metaOf, fmtVal, unitOf, useFetch, press, Icon, Badge, Skel, typeColor, typeIcon, Readout } = window.H;
+const { html, useState, useEffect, useMemo, useRef, useWidth, nf, signed, dur, clock, dayLabel, isoDay, mondayOf, timeOf, pretty,
+  metaOf, fmtVal, unitOf, useFetch, postJson, kmOrMiles, press, Icon, Badge, Skel, typeColor, typeIcon, Readout,
+  LineChart, nearest, usePicker, sliderProps, PickBar, SPORT_COLOR } = window.H;
 
 const hhmm = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
 const sleepClock = m => hhmm(m + 1080);          // sleep minutes count from 18:00 the evening before
@@ -126,7 +127,7 @@ function DayView({ date, nav }) {
     ${d.workouts.length > 0 && html`<div class="section"><h2>Workouts</h2></div>
       <div class="card">${d.workouts.map(w => html`<button class="row" key=${w.id} onClick=${() => nav("workout/" + w.id)}>
         <${Badge} name=${typeIcon(w.type)} color=${typeColor(w.type)} size=${30}/>
-        <div class="row-main"><div style=${{ fontWeight: 600 }}>${pretty(w.type)}</div><div class="row-sub">${`${timeOf(w.start)} · ${dur(w.duration_s)}${w.distance_m ? ` · ${nf(w.distance_m / 1000, 2)} km` : ""}`}</div></div>
+        <div class="row-main"><div style=${{ fontWeight: 600 }}>${pretty(w.type)}</div><div class="row-sub">${`${timeOf(w.start)} · ${dur(w.duration_s)}${w.distance_m ? ` · ${kmOrMiles(w.distance_m, 2)}` : ""}`}</div></div>
         <${Icon} name="chevR" size=${16}/></button>`)}</div>`}
   </div>`;
 }
@@ -149,7 +150,7 @@ function CalendarHeat({ name, nav }) {
       <div style=${{ display: "grid", gridTemplateColumns: "repeat(53, 1fr)", fontSize: "10.5px", color: "var(--dim)", marginBottom: "4px" }}>
         ${days.filter((_, i) => i % 7 === 0).map((d, i) => html`<span key=${i}>${months.includes(d) ? d.toLocaleDateString(undefined, { month: "short" }) : ""}</span>`)}</div>
       <div class="heat">${days.map((d, i) => {
-        const key = d.toISOString().slice(0, 10), v = byDay[key], future = d > today;
+        const key = isoDay(d), v = byDay[key], future = d > today;
         return html`<i key=${key} class=${future ? "" : "hit" + (sel === key ? " on" : "")} title=${v != null ? `${key}: ${fmt(v)}` : key}
           ...${future ? {} : { onClick: () => setSel(sel === key ? null : key) }}
           style=${{ background: future ? "transparent" : v != null ? tint(m.color, Math.min(1, v / hi)) : undefined, animationDelay: `${Math.floor(i / 7) * 6}ms` }}></i>`;
@@ -209,7 +210,7 @@ function SleepTiming({ nav }) {
     <div class="stats" style=${{ marginTop: "12px" }}>
       ${[["Bedtime", data.bed && sleepClock(data.bed.mean), sd(data.bed)], ["Wake", data.wake && sleepClock(data.wake.mean), sd(data.wake)],
          ["Midpoint", data.midpoint && sleepClock(data.midpoint.mean), sd(data.midpoint)], ["In bed", data.in_bed && dur(data.in_bed.mean * 60), sd(data.in_bed)],
-         ["Regularity", r ? `${r.sri}` : "—", r ? `${r.pairs} night pairs` : "needs 5+ consecutive nights"]].map(([k, v, s]) => html`<div class="stat" key=${k}>
+         [r?.basis ? "Bedtime regularity" : "Regularity", r ? `${r.sri}` : "—", r?.basis ? `${r.pairs} night pairs, from time in bed` : r ? `${r.pairs} night pairs` : "needs 5+ consecutive nights"]].map(([k, v, s]) => html`<div class="stat" key=${k}>
         <div class="k">${k}</div><div class="v" style=${{ fontSize: "19px" }}>${v || "—"}</div><div class="d muted">${s}</div></div>`)}
     </div>
     <div ref=${box} style=${{ marginTop: "12px" }}><svg viewBox=${`0 0 ${W} ${H}`} style=${{ width: "100%", height: H + "px", display: "block" }} onPointerLeave=${() => setHover(null)}>
@@ -293,8 +294,8 @@ function WeekView({ start, nav }) {
     <div class="grid g3" style=${{ marginTop: "12px" }}>${d.metrics.map((m, i) => html`<${WeekTile} key=${m.key} m=${m} days=${d.days} nav=${nav} i=${i}/>`)}</div>
     ${L && html`<div class="section"><h2>Training</h2></div>
       <div class="card pad rise">
-        <div class="stats">${[["Effort", nf(L.effort), "zone minutes × zone"], ["Fitness", nf(L.fitness, 1), L.fitness_change != null ? `${L.fitness_change >= 0 ? "+" : ""}${nf(L.fitness_change, 1)} this week` : ""],
-            ["Fatigue", nf(L.fatigue, 1), "7-day load"], ["Form", nf(L.form, 1), L.form < -10 ? "carrying fatigue" : L.form > 5 ? "fresh" : "balanced"]].map(([k, v, sub]) => html`<div class="stat" key=${k}>
+        <div class="stats">${[["Effort", nf(L.effort), "zone minutes × zone"], ["Long-term load", nf(L.fitness, 1), L.fitness_change != null ? `${L.fitness_change >= 0 ? "+" : ""}${nf(L.fitness_change, 1)} this week` : ""],
+            ["Short-term load", nf(L.fatigue, 1), "7-day average"], ["Balance", signed(L.form, 1), "before the last day's training"]].map(([k, v, sub]) => html`<div class="stat" key=${k}>
           <div class="k">${k}</div><div class="v" style=${{ fontSize: "19px" }}>${v}</div><div class="d muted">${sub}</div></div>`)}</div>
         <div style=${{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: "6px", alignItems: "end", height: "60px", marginTop: "14px" }}>
           ${L.daily.map((v, j) => html`<i key=${j} class="grow" title=${`${WD[j]}: effort ${v ?? 0}`} style=${{ display: "block", height: `${v ? Math.max(8, v / maxLoad * 100) : 4}%`,
@@ -305,7 +306,7 @@ function WeekView({ start, nav }) {
       <div class="card">${d.workouts.map(w => html`<button class="row" key=${w.id} onClick=${() => nav("workout/" + w.id)}>
         <${Badge} name=${typeIcon(w.type)} color=${typeColor(w.type)} size=${30}/>
         <div class="row-main"><div style=${{ fontWeight: 600 }}>${pretty(w.type)}</div>
-          <div class="row-sub">${`${new Date(w.start.replace(" ", "T")).toLocaleDateString(undefined, { weekday: "short" })} ${timeOf(w.start)} · ${dur(w.duration_s)}${w.distance_m ? ` · ${nf(w.distance_m / 1000, 2)} km` : ""}${w.avg_hr ? ` · ${Math.round(w.avg_hr)} bpm` : ""}`}</div></div>
+          <div class="row-sub">${`${new Date(w.start.replace(" ", "T")).toLocaleDateString(undefined, { weekday: "short" })} ${timeOf(w.start)} · ${dur(w.duration_s)}${w.left_out ? " (left out of totals)" : ""}${w.distance_m ? ` · ${kmOrMiles(w.distance_m, 2)}` : ""}${w.avg_hr ? ` · ${Math.round(w.avg_hr)} bpm` : ""}`}</div></div>
         <${Icon} name="chevR" size=${16}/></button>`)}</div>`}
     ${d.sleep && html`<div class="section"><h2>Sleep timing</h2></div>
       <div class="card pad rise"><div class="stats">${[["Bedtime", sleepClock(d.sleep.bed), "average"], ["Wake", sleepClock(d.sleep.wake), "average"],
@@ -392,15 +393,16 @@ const median = xs => { const a = [...xs].sort((p, q) => p - q), m = a.length >> 
 
 function HrvWeekly({ weekly }) {
   const [span, setSpan] = useState(365);
-  const [sel, setSel] = useState(null);
   const [box, W] = useWidth();
+  const from = span ? isoDay(new Date(Date.now() - span * 864e5)) : "0000";
+  const picker = usePicker((weekly || []).filter(w => w.week >= from).length, { resetKey: span });
   if (!weekly || weekly.length < 4) return null;
-  const now = new Date(), monday = new Date(now); monday.setHours(12, 0, 0, 0); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-  const thisWeek = monday.toISOString().slice(0, 10);
-  const cut = span ? new Date(now - span * 864e5).toISOString().slice(0, 10) : "0000";
-  const wk = weekly.filter(w => w.week >= cut);
+  const sel = picker.shown;
+  const now = new Date(), thisWeek = mondayOf(now);
+  const wk = weekly.filter(w => w.week >= from);
   if (wk.length < 2) return null;
-  const done = weekly.filter(w => w.week < thisWeek), base = done.slice(-27, -1);
+  // "Usual" only uses weeks from the same device as the last full week.
+  const full = weekly.filter(w => w.week < thisWeek), done = full.filter(w => w.src === full[full.length - 1].src), base = done.slice(-27, -1);
   const usualMean = median(base.map(w => w.mean)), usualCv = median(base.map(w => w.cv));
   const t = iso => new Date(iso + "T12:00").getTime(), t0 = t(wk[0].week), t1 = Math.max(t(wk[wk.length - 1].week), t0 + 864e5);
   const L = 40, R = 10, T1 = 22, H1 = 110, gapY = 24, H2 = 70, B = 20, H = T1 + H1 + gapY + H2 + B;
@@ -408,9 +410,11 @@ function HrvWeekly({ weekly }) {
   const lo = Math.min(...wk.map(w => w.mean)) * .9, hi = Math.max(...wk.map(w => w.mean)) * 1.05, cvHi = Math.max(...wk.map(w => w.cv), usualCv || 0) * 1.1;
   const y1 = v => T1 + H1 - ((v - lo) / (hi - lo)) * H1, top2 = T1 + H1 + gapY, y2 = v => top2 + H2 - (v / cvHi) * H2;
   const bw = Math.max(2, Math.min(12, (W - L - R) / ((t1 - t0) / (7 * 864e5) + 1) * .6));
-  const line = []; wk.forEach((w, i) => { const gap = i && t(w.week) - t(wk[i - 1].week) > 21 * 864e5; line.push(`${i && !gap ? "L" : "M"}${x(w.week).toFixed(1)},${y1(w.mean).toFixed(1)}`); });
+  const line = []; wk.forEach((w, i) => { const gap = i && (t(w.week) - t(wk[i - 1].week) > 21 * 864e5 || w.src !== wk[i - 1].src); line.push(`${i && !gap ? "L" : "M"}${x(w.week).toFixed(1)},${y1(w.mean).toFixed(1)}`); });
   const s = sel != null ? wk[sel] : null;
+  const xs = wk.map(w => x(w.week)), at = e => { const r = e.currentTarget.getBoundingClientRect(); return nearest(xs, (e.clientX - r.left) / r.width * W); };
   const short = iso => new Date(iso + "T12:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: span && span <= 365 ? undefined : "2-digit" });
+  const say = w => `Week of ${short(w.week)}${w.week >= thisWeek ? " (so far)" : ""} · average ${w.mean} ms · variation ${w.cv.toFixed(1)} % · ${w.n} readings · ${w.src === "garmin" ? "Garmin" : "Apple"}`;
   const last = done[done.length - 1];
   let read = null;
   if (last && usualMean && base.length >= 8) {
@@ -424,10 +428,11 @@ function HrvWeekly({ weekly }) {
   return html`<div class="card pad rise">
     <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
       <span class="label">Week by week</span>
-      <div class="seg">${[[182, "6M"], [365, "1Y"], [0, "All"]].map(([v, l]) => html`<button key=${l} class=${span === v ? "on" : ""} onClick=${() => { setSpan(v); setSel(null); }} style=${{ padding: "5px 12px" }}>${l}</button>`)}</div></div>
+      <div class="seg">${[[182, "6M"], [365, "1Y"], [0, "All"]].map(([v, l]) => html`<button key=${l} class=${span === v ? "on" : ""} onClick=${() => setSpan(v)} style=${{ padding: "5px 12px" }}>${l}</button>`)}</div></div>
     ${read && html`<div class="muted" style=${{ fontSize: "13px", marginTop: "8px", lineHeight: 1.5 }}>${read}</div>`}
-    <div ref=${box} style=${{ marginTop: "10px" }}><svg viewBox=${`0 0 ${W} ${H}`} style=${{ width: "100%", height: H + "px", display: "block", touchAction: "pan-y" }}
-        role="img" aria-label="Weekly HRV average and week-to-week variation">
+    <${PickBar} picker=${picker}>${s && say(s)}<//>
+    <div ref=${box}><svg viewBox=${`0 0 ${W} ${H}`} style=${{ height: H + "px", display: "block", touchAction: "pan-y" }}
+        class="chart hit" ...${sliderProps(picker, "Weekly HRV average and its variation. Arrow keys move one week.", say(wk[picker.sel ?? wk.length - 1]))} ...${picker.on(at)}>
       <text x=${L} y=${T1 - 10} font-size="10.5" fill="var(--c-blue-ink)">Weekly average · ms</text>
       ${[lo, (lo + hi) / 2, hi].map((v, i) => html`<g key=${"a" + i}><line x1=${L} x2=${W - R} y1=${y1(v)} y2=${y1(v)} stroke="var(--outline)"/>
         <text x=${L - 6} y=${y1(v) + 4} text-anchor="end" font-size="10.5" fill="var(--dim)">${Math.round(v)}</text></g>`)}
@@ -442,99 +447,133 @@ function HrvWeekly({ weekly }) {
           fill=${usualCv && w.n >= 4 && w.cv > usualCv * 1.5 ? "var(--c-red)" : "var(--c-lightblue)"} opacity=${sel == null || sel === i ? 1 : .45}
           style=${{ animationDelay: `${i * 8}ms`, transition: "opacity .15s" }}/>`)}
       ${[wk[0], wk[wk.length - 1]].map((w, i) => html`<text key=${"d" + i} x=${x(w.week)} y=${H - 4} text-anchor=${i ? "end" : "start"} font-size="10.5" fill="var(--dim)">${short(w.week)}</text>`)}
-      ${wk.map((w, i) => { const a = i ? (x(wk[i - 1].week) + x(w.week)) / 2 : L, b = i < wk.length - 1 ? (x(w.week) + x(wk[i + 1].week)) / 2 : W - R;
-        return html`<rect key=${"h" + w.week} x=${a} width=${Math.max(1, b - a)} y=${T1} height=${H1 + gapY + H2} fill="transparent" style=${{ cursor: "pointer" }}
-          onPointerEnter=${() => setSel(i)} onClick=${() => setSel(i)}/>`; })}
     </svg></div>
-    <${Readout} hint="Dashed lines: your usual (median of the previous 26 weeks with readings) · red bars: variation 1.5× your usual (weeks with 4+ readings) · hollow dot: this week so far">
-      ${s && html`<strong style=${{ color: "var(--text)" }}>${`Week of ${short(s.week)}${s.week >= thisWeek ? " (so far)" : ""}`}</strong>${` · average ${s.mean} ms · variation ${s.cv.toFixed(1)} % · ${s.n} readings`}`}<//>
-    <div class="dim" style=${{ fontSize: "12px", marginTop: "8px", lineHeight: 1.5 }}>Each week's HRV is averaged on a log scale and its variation is the coefficient of variation of those log values — the weekly pair sports scientists track (Plews et al. 2012, 2013). Apple Watch measures SDNN at varying times of day and Garmin measures overnight, so expect more noise than a fixed morning reading, and a step when you switch watches.</div>
+    <div class="dim" style=${{ fontSize: "12px", marginTop: "4px", lineHeight: 1.5 }}>Dashed lines: your usual (median of the previous 26 weeks with readings). Red bars: variation 1.5× your usual (weeks with 4+ readings). Hollow dot: this week so far.</div>
+    <div class="dim" style=${{ fontSize: "12px", marginTop: "8px", lineHeight: 1.5 }}>Each week's HRV is averaged on a log scale and its variation is the coefficient of variation of those log values — the weekly pair sports scientists track (Plews et al. 2012, 2013). That work used RMSSD. Garmin measures RMSSD overnight; Apple Watch measures SDNN at varying times of day, so expect more noise. The line breaks when you switch devices, and they're never compared. The 1.5× cut-off for red bars is this app's choice.</div>
   </div>`;
 }
 
-/* ------------------------------------------------- fitness, fatigue and form */
-function LoadChart({ nav }) {
+/* -------------------------------------------------------------- training load */
+const SPORT_LABEL = { running: "Running", cycling: "Cycling", swimming: "Swimming", other: "Other" };
+const HOW = { samples: "every heart-rate sample", average: "average heart rate (estimate)", "no heart rate": "no heart rate, so no effort", "left out": "left out" };
+
+/* Why a session looks wrong, and the person's choice about it. */
+function CountChoice({ s, onSaved }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const choose = async counting => {
+    setBusy(true); setError(null);
+    const r = await postJson("/api/activity-note", { id: s.id, counting });
+    setBusy(false);
+    if (r.ok) onSaved(); else setError(r.message);
+  };
+  return html`<div style=${{ marginTop: "6px" }}>
+    <div style=${{ fontSize: "12.5px", lineHeight: 1.45 }}>${s.choice === "include" ? "You chose to count this." : s.choice === "exclude" ? "You chose to leave this out." : s.flag?.reason}</div>
+    <div style=${{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "6px" }}>
+      <button class="btn outline sm" disabled=${busy} onClick=${() => choose(s.included ? "exclude" : "include")}>${s.included ? "Leave it out" : "Count it"}</button>
+      ${s.choice && html`<button class="btn ghost sm" disabled=${busy} onClick=${() => choose("auto")}>Undo my choice</button>`}
+    </div>
+    ${error && html`<div role="alert" style=${{ color: "var(--watch)", fontSize: "12.5px", marginTop: "4px" }}>${error}</div>`}
+  </div>`;
+}
+
+/* Each session's part in one day's effort. */
+function DayWorking({ date, sport, version, nav, onSaved }) {
+  const { data } = useFetch(`/api/load/day?date=${date}${sport ? `&sport=${sport}` : ""}&v=${version}`);
+  if (!data || data.date !== date) return html`<div class="muted" style=${{ fontSize: "13px", padding: "8px 0" }}>Loading…</div>`;
+  return html`<div style=${{ borderTop: "1px solid var(--outline)", marginTop: "8px", paddingTop: "8px" }}>
+    <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+      <strong style=${{ fontSize: "13.5px" }}>${`${dayLabel(date, true)}: effort ${nf(data.points)}`}</strong>
+      <button class="btn ghost sm" onClick=${() => nav("day/" + date)}>Open day</button></div>
+    ${!data.sessions.length && html`<div class="muted" style=${{ fontSize: "13px" }}>No workouts${sport ? " in this sport" : ""}.</div>`}
+    ${data.sessions.map(s => html`<div key=${s.id} style=${{ padding: "8px 0", fontSize: "13px" }}>
+      <div style=${{ display: "flex", gap: "8px", justifyContent: "space-between" }}>
+        <button class="linkish" style=${{ color: "var(--primary-ink)", fontWeight: 600, fontSize: "inherit", textAlign: "left" }} onClick=${() => nav("workout/" + s.id)}>${s.title}</button>
+        <span class="num" style=${{ fontWeight: 700 }}>${s.points == null ? "—" : nf(s.points)}</span></div>
+      <div class="muted" style=${{ fontSize: "12.5px" }}>${`${dur(s.seconds)} · ${HOW[s.how]}${s.overlap_s > 59 ? ` · ${dur(s.overlap_s)} already counted in another session` : ""}`}</div>
+      ${(s.flag || s.choice) && html`<${CountChoice} s=${s} onSaved=${onSaved}/>`}
+    </div>`)}
+  </div>`;
+}
+
+function LoadChart({ nav, sport }) {
   const [days, setDays] = useState(180);
-  const { data } = useFetch(`/api/load?days=${days}`);
+  const [version, setVersion] = useState(0);
+  const { data, loading } = useFetch(`/api/load?days=${days}${sport ? `&sport=${sport}` : ""}&v=${version}`);
   const [box, W] = useWidth();
-  const [hover, setHover] = useState(null);
-  if (!data?.found) return null;
-  const S = data.series, H = 230, L = 40, R = 10, T = 12, mid = 150, B = 22;
-  const top = Math.max(10, ...S.map(p => Math.max(p.fitness, p.fatigue)));
-  const fmax = Math.max(5, ...S.map(p => Math.abs(p.form)));
-  const x = i => L + i / Math.max(1, S.length - 1) * (W - L - R);
-  const y = v => T + (1 - v / top) * (mid - T - 8);
-  const yf = v => mid + 30 + (-v / fmax) * 26;
-  const line = k => S.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p[k]).toFixed(1)}`).join("");
-  const formPath = S.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${yf(p.form).toFixed(1)}`).join("") + `L${x(S.length - 1)},${yf(0)}L${x(0)},${yf(0)}Z`;
-  const last = S[S.length - 1], hp = hover != null ? S[hover] : last;
-  const onMove = e => { const r = e.currentTarget.getBoundingClientRect(); const i = Math.round(((e.clientX - r.left) / r.width * W - L) / (W - L - R) * (S.length - 1)); setHover(i >= 0 && i < S.length ? i : null); };
+  const [showFlagged, setShowFlagged] = useState(false);
+  const all = data?.series || [];
+  const picker = usePicker(all.length, { resetKey: `${sport}|${all[0]?.date}|${all.length}` });
+  if (!data || data.error) return null;
+  const c = data.coverage || {}, limits = data.max_hr || {}, limit = sport ? limits[sport] : limits.running;
+  const title = sport ? `${SPORT_LABEL[sport]} load` : "Training load";
+  if (!data.found) return html`<div class="card pad rise"><span class="label">${title}</span>
+    <div class="display" style=${{ fontSize: "17px", fontWeight: 600, margin: "8px 0 4px" }}>Not enough data</div>
+    <div class="muted" style=${{ fontSize: "13px", lineHeight: 1.5 }}>${!c.sessions ? "This appears after your first workout with heart rate."
+      : Object.values(limits).every(l => !l.bpm) ? "Load needs your maximum heart rate. It's used once Garmin Connect has it, or when two workouts reach nearly the same peak."
+      : "None of your workouts have heart rate yet."}</div></div>`;
+  const S = data.series, last = S[S.length - 1], idx = picker.shown, pin = picker.sel, p = idx != null ? S[idx] : last;
+  const L = 40, R = 10, T = 12, h1 = 130, y2 = T + h1 + 34, h2 = 44, y3 = y2 + h2 + 26, h3 = 46, H = y3 + h3 + 22;
+  const top = Math.max(10, ...S.map(q => Math.max(q.fitness, q.fatigue))), most = Math.max(1, ...S.map(q => q.load)), bal = Math.max(5, ...S.map(q => Math.abs(q.form)));
+  const x = i => L + i / Math.max(1, S.length - 1) * (W - L - R), y = v => T + (1 - v / top) * h1, yb = v => y2 + h2 / 2 - v / bal * h2 / 2, ye = v => y3 + h3 - v / most * h3;
+  const line = k => S.map((q, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(q[k]).toFixed(1)}`).join("");
+  const area = S.map((q, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${yb(q.form).toFixed(1)}`).join("") + `L${x(S.length - 1)},${yb(0)}L${x(0)},${yb(0)}Z`;
+  const xs = S.map((_, i) => x(i));                // one point a day, so this is a real time axis
+  const at = e => { const r = e.currentTarget.getBoundingClientRect(); return nearest(xs, (e.clientX - r.left) / r.width * W); };
+  const find = d => S.findIndex(q => q.date >= d);
+  const shades = (data.building || []).map(b => [Math.max(0, find(b.from)), b.until > last.date ? S.length - 1 : find(b.until)]).filter(([a, b]) => b > a);
+  const reload = () => setVersion(v => v + 1);
+  const flagged = data.flagged || [], out = flagged.filter(s => !s.included).length;
   return html`<div class="card pad rise">
     <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-      <span class="label">Fitness, fatigue and form</span>
-      <div class="seg">${[[90, "3M"], [180, "6M"], [365, "1Y"]].map(([v, l]) => html`<button key=${v} class=${days === v ? "on" : ""} onClick=${() => setDays(v)} style=${{ padding: "5px 12px" }}>${l}</button>`)}</div></div>
-    <div style=${{ display: "flex", gap: "18px", marginTop: "10px", flexWrap: "wrap" }}>
-      ${[["Fitness", hp.fitness, "var(--c-blue)"], ["Fatigue", hp.fatigue, "var(--c-red)"], ["Form", hp.form, hp.form >= 0 ? "var(--c-green)" : "var(--c-red)"]].map(([k, v, c]) => html`<div key=${k}>
-        <div class="muted" style=${{ fontSize: "11.5px", fontWeight: 650, display: "flex", alignItems: "center", gap: "5px" }}><i style=${{ width: "10px", height: "3px", borderRadius: "2px", background: c }}></i>${k}</div>
-        <div class="num" style=${{ fontSize: "22px", fontWeight: 700 }}>${(k === "Form" && v > 0 ? "+" : "") + nf(v)}</div></div>`)}
-      <div class="muted" style=${{ fontSize: "12.5px", alignSelf: "flex-end" }}>${hover != null ? `${dayLabel(hp.date, true)} · effort ${nf(hp.load)}` : "today"}</div>
+      <span class="label">${title}</span>
+      <div class="seg">${[[90, "3M"], [180, "6M"], [365, "1Y"]].map(([v, l]) => html`<button key=${v} class=${days === v ? "on" : ""} aria-pressed=${days === v} onClick=${() => setDays(v)} style=${{ padding: "5px 12px" }}>${l}</button>`)}</div></div>
+    <${PickBar} picker=${picker} hint=${loading ? "Loading…" : `Today · ${"drag, tap or use ‹ › to pick a day"}`}>${!loading && idx != null && html`<strong style=${{ color: "var(--text)" }}>${dayLabel(p.date, true)}</strong>`}<//>
+    <div style=${{ display: "flex", gap: "18px", marginTop: "4px", flexWrap: "wrap" }}>
+      ${[["Long-term load", nf(p.fitness), "var(--c-blue)"], ["Short-term load", nf(p.fatigue), "var(--c-red)"], ["Balance", signed(p.form), "var(--c-green)"], ["Effort", nf(p.load), "var(--dim)"]].map(([k, v, col]) => html`<div key=${k}>
+        <div class="muted" style=${{ fontSize: "11.5px", fontWeight: 650, display: "flex", alignItems: "center", gap: "5px" }}><i style=${{ width: "10px", height: "3px", borderRadius: "2px", background: col }}></i>${k}</div>
+        <div class="num" style=${{ fontSize: "21px", fontWeight: 700 }}>${v}</div></div>`)}
     </div>
-    <div ref=${box}><svg class="chart hit" viewBox=${`0 0 ${W} ${H}`} style=${{ height: H + "px", marginTop: "6px", touchAction: "pan-y" }}
-        onPointerMove=${onMove} onPointerLeave=${() => setHover(null)} onClick=${() => hover != null && nav("day/" + S[hover].date)}>
-      ${S.map((p, i) => p.load ? html`<rect key=${i} x=${x(i) - 1} width="2" y=${y(Math.min(top, p.load / 4))} height=${mid - 8 - y(Math.min(top, p.load / 4))} fill="var(--dim)" opacity=".25"/>` : "")}
-      <path class="draw" pathLength="1" d=${line("fatigue")} fill="none" stroke="var(--c-red)" stroke-width="1.8" opacity=".85"/>
-      <path class="draw" pathLength="1" d=${line("fitness")} fill="none" stroke="var(--c-blue)" stroke-width="2.6"/>
-      <line x1=${L} x2=${W - R} y1=${yf(0)} y2=${yf(0)} stroke="var(--outline-2)"/>
-      <clipPath id="fpos"><rect x="0" y="0" width=${W} height=${yf(0)}/></clipPath><clipPath id="fneg"><rect x="0" y=${yf(0)} width=${W} height=${H}/></clipPath>
-      <path d=${formPath} fill="var(--c-green)" opacity=".45" clip-path="url(#fpos)" style=${{ animation: "fade .9s ease both" }}/>
-      <path d=${formPath} fill="var(--c-red)" opacity=".45" clip-path="url(#fneg)" style=${{ animation: "fade .9s ease both" }}/>
-      <text x=${L - 6} y=${yf(0) + 4} text-anchor="end" font-size="10.5" fill="var(--dim)">form</text>
-      ${hover != null && html`<line x1=${x(hover)} x2=${x(hover)} y1=${T} y2=${H - B} stroke="var(--text)" stroke-opacity=".3" style=${{ pointerEvents: "none" }}/>`}
+    <div ref=${box} data-loading=${loading ? "true" : "false"}><svg class="chart hit" viewBox=${`0 0 ${W} ${H}`} style=${{ height: H + "px", marginTop: "8px", touchAction: "pan-y", opacity: loading ? .4 : 1 }}
+        ...${sliderProps(picker, `${title}: long-term and short-term load, balance, and daily effort. Arrow keys move one day.`,
+          (q => `${dayLabel(q.date, true)}: long-term ${nf(q.fitness)}, short-term ${nf(q.fatigue)}, balance ${signed(q.form)}, effort ${nf(q.load)}`)(S[pin ?? S.length - 1]))} ...${picker.on(at)}>
+      ${shades.map(([a, b], i) => html`<g key=${"s" + i}><rect x=${x(a)} width=${x(b) - x(a)} y=${T} height=${h1} fill="var(--dim)" opacity=".13"/>
+        <text x=${x(a) + 5} y=${T + 12} font-size="10.5" font-weight="600" fill="var(--muted)">still building</text></g>`)}
+      ${[0, top].map((v, i) => html`<g key=${"t" + i}><line x1=${L} x2=${W - R} y1=${y(v)} y2=${y(v)} stroke="var(--outline)"/>
+        <text x=${L - 6} y=${y(v) + 4} text-anchor="end" font-size="10.5" fill="var(--dim)">${nf(v)}</text></g>`)}
+      <path d=${line("fatigue")} fill="none" stroke="var(--c-red)" stroke-width="1.8"/>
+      <path d=${line("fitness")} fill="none" stroke="var(--c-blue)" stroke-width="2.6"/>
+      <text x=${L} y=${y2 - 8} font-size="10.5" fill="var(--muted)">Balance</text>
+      <line x1=${L} x2=${W - R} y1=${yb(0)} y2=${yb(0)} stroke="var(--outline-2)"/><text x=${L - 6} y=${yb(0) + 4} text-anchor="end" font-size="10.5" fill="var(--dim)">0</text>
+      <path d=${area} fill="var(--c-green)" opacity=".4"/>
+      <text x=${L} y=${y3 - 8} font-size="10.5" fill="var(--muted)">Effort each day</text>
+      <line x1=${L} x2=${W - R} y1=${y3 + h3} y2=${y3 + h3} stroke="var(--outline)"/>
+      <text x=${L - 6} y=${y3 + 8} text-anchor="end" font-size="10.5" fill="var(--dim)">${nf(most)}</text>
+      ${S.map((q, i) => q.load ? html`<rect key=${q.date} x=${x(i) - 1} width="2" y=${ye(q.load)} height=${y3 + h3 - ye(q.load)} fill="var(--muted)"/>` : "")}
+      ${idx != null && S[idx] && html`<line x1=${x(idx)} x2=${x(idx)} y1=${T} y2=${y3 + h3} stroke="var(--text)" stroke-opacity=".4" style=${{ pointerEvents: "none" }}/>`}
       <text x=${L} y=${H - 4} font-size="11" fill="var(--dim)">${dayLabel(S[0].date, true)}</text>
       <text x=${W - R} y=${H - 4} text-anchor="end" font-size="11" fill="var(--dim)">${dayLabel(last.date, true)}</text>
     </svg></div>
-    <div class="dim" style=${{ fontSize: "11.5px", lineHeight: 1.5 }}>${data.note} Positive form = fresher than your recent training; negative = carrying fatigue. Grey ticks are daily effort. Tap to open a day.</div>
+    ${pin != null ? html`<${DayWorking} date=${S[pin].date} sport=${sport} version=${version} nav=${nav} onSaved=${reload}/>`
+      : html`<div class="dim" style=${{ fontSize: "12.5px", textAlign: "center" }}>Pick a day to see how its effort was worked out</div>`}
+    ${!sport && html`<div style=${{ display: "flex", gap: "6px 14px", flexWrap: "wrap", marginTop: "10px", fontSize: "12.5px" }}>
+      <span class="muted">Long-term load by sport:</span>${Object.entries(p.by_sport).filter(([, v]) => v.fitness >= .05).map(([k, v]) => html`<span key=${k}><i style=${{ display: "inline-block", width: "9px", height: "9px", borderRadius: "3px", marginRight: "5px", background: SPORT_COLOR[k] }}></i>${SPORT_LABEL[k]} <b class="num">${nf(v.fitness, 1)}</b></span>`)}</div>
+      ${data.other_types?.length > 0 && html`<div class="dim" style=${{ fontSize: "12px", marginTop: "4px" }}>${`Effort in Other: ${data.other_types.map(o => `${pretty(o.type)} ${nf(o.points)}`).join(" · ")}`}</div>`}`}
+    <div class="muted" style=${{ fontSize: "12.5px", marginTop: "10px", lineHeight: 1.5 }}>
+      ${`Heart rate on ${c.samples + c.average} of ${c.sessions} sessions${c.average ? ` (${c.average} estimated from the average)` : ""}. Sessions without it add no effort, which doesn't mean they were easy.`}
+      ${limit?.bpm ? ` Maximum heart rate${sport ? "" : " for running"}: ${nf(limit.bpm)} bpm, from ${limit.source}${limit.estimated ? " (estimated)" : ""}.` : ""}
+      ${sport === "swimming" && limit && !limit.for_sport ? " That isn't a swimming maximum, so swim effort may be too low. Heart rate is also less certain in water." : ""}</div>
+    ${flagged.length > 0 && html`<div style=${{ marginTop: "8px" }}>
+      <button class="filter" aria-expanded=${showFlagged} onClick=${() => setShowFlagged(!showFlagged)}>${out ? `${out} session${out === 1 ? "" : "s"} left out` : `${flagged.length} session${flagged.length === 1 ? "" : "s"} to check`}<${Icon} name="chevR" size=${13}/></button>
+      ${showFlagged && flagged.map(s => html`<div key=${s.id} style=${{ padding: "10px 0", borderBottom: "1px solid var(--outline)" }}>
+        <button class="linkish" style=${{ color: "var(--primary-ink)", fontWeight: 600, fontSize: "13.5px" }} onClick=${() => nav("workout/" + s.id)}>${`${s.title} · ${dayLabel(s.start, true)}`}</button>
+        <${CountChoice} s=${s} onSaved=${reload}/></div>`)}</div>`}
+    <details style=${{ marginTop: "10px", fontSize: "12.5px" }}><summary style=${{ cursor: "pointer", fontWeight: 600 }}>How this works</summary>
+      <div class="muted" style=${{ lineHeight: 1.5, marginTop: "6px" }}>${data.note} ${"Shaded: the first 84 days with heart rate, while load is still filling up, so a rise there isn't all training. When sessions overlap, each minute counts once."}</div></details>
   </div>`;
 }
 
-/* --------------------------------------------------------- running efficiency */
-const decColor = d => d <= 5 ? "var(--c-green)" : d <= 10 ? "var(--c-blue)" : "var(--c-red)";
-function EfficiencyChart({ nav }) {
-  const { data } = useFetch(`/api/efficiency`);
-  const [box, W] = useWidth();
-  const [hover, setHover] = useState(null);
-  const cutoff = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
-  const all = data?.runs || [], recent = all.filter(r => r.start >= cutoff);
-  const runs = recent.length >= 5 ? recent : all;
-  if (runs.length < 3) return null;
-  const H = 170, L = 44, R = 10, T = 12, B = 22;
-  const ts = runs.map(r => new Date(r.start.replace(" ", "T")).getTime()), t0 = Math.min(...ts), t1 = Math.max(...ts);
-  const efs = runs.map(r => r.ef), lo = Math.min(...efs) * .97, hi = Math.max(...efs) * 1.03;
-  const x = t => L + (t - t0) / ((t1 - t0) || 1) * (W - L - R), y = v => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
-  const smooth = runs.map((_, i) => { const w = efs.slice(Math.max(0, i - 4), i + 1); return w.reduce((a, b) => a + b, 0) / w.length; });
-  const first = smooth[Math.min(4, smooth.length - 1)], lastS = smooth[smooth.length - 1];
-  const r = hover != null ? runs[hover] : null;
-  return html`<div class="card pad rise">
-    <span class="label">Running efficiency</span>
-    <div class="display" style=${{ fontSize: "18px", fontWeight: 600, margin: "6px 0 2px" }}>
-      ${`Efficiency ${lastS >= first ? "up" : "down"} ${Math.abs((lastS - first) / first * 100).toFixed(0)} %`}<span class="muted" style=${{ fontSize: "13px", fontWeight: 500 }}>${` across ${runs.length} runs of 20+ min${runs === recent ? " in the last year" : ""}`}</span></div>
-    <div ref=${box}><svg viewBox=${`0 0 ${W} ${H}`} style=${{ width: "100%", height: H + "px", display: "block" }} onPointerLeave=${() => setHover(null)}>
-      ${[lo + (hi - lo) * .2, hi - (hi - lo) * .2].map((v, i) => html`<g key=${i}><line x1=${L} x2=${W - R} y1=${y(v)} y2=${y(v)} stroke="var(--outline)"/>
-        <text x=${L - 6} y=${y(v) + 4} text-anchor="end" font-size="10.5" fill="var(--dim)">${v.toFixed(2)}</text></g>`)}
-      <path class="draw" pathLength="1" d=${smooth.map((v, i) => `${i ? "L" : "M"}${x(ts[i]).toFixed(1)},${y(v).toFixed(1)}`).join("")} fill="none" stroke="var(--c-blue)" stroke-width="2.4" opacity=".6"/>
-      ${runs.map((rn, i) => html`<circle key=${rn.id} cx=${x(ts[i])} cy=${y(rn.ef)} r=${hover === i ? 7 : 5} fill=${decColor(rn.decoupling)} stroke="var(--surface)" stroke-width="2"
-          style=${{ cursor: "pointer", transition: "r .15s", animation: "pop .4s var(--spring) both", animationDelay: `${i * 25}ms` }}
-          onPointerEnter=${() => setHover(i)} onClick=${() => nav("workout/" + rn.id)}/>`)}
-      <text x=${L} y=${H - 4} font-size="11" fill="var(--dim)">${dayLabel(runs[0].start, true)}</text>
-      <text x=${W - R} y=${H - 4} text-anchor="end" font-size="11" fill="var(--dim)">${dayLabel(runs[runs.length - 1].start, true)}</text>
-    </svg></div>
-    <${Readout} hint="Higher = more distance per heartbeat · dot colour = decoupling: green ≤ 5 %, blue 5–10 %, red > 10 %">
-      ${r && html`<strong style=${{ color: "var(--text)" }}>${dayLabel(r.start, true)}</strong>${` · efficiency ${r.ef} m/min per bpm · decoupling ${r.decoupling} %`}`}<//>
-    <div class="dim" style=${{ fontSize: "11.5px", lineHeight: 1.5 }}>Efficiency factor = average speed ÷ average heart rate. Decoupling = how much it fell from the first half to the second; ≤ 5 % on a steady run suggests sound aerobic endurance (Friel). Heat, hills and intervals all raise it — compare like with like.</div>
-  </div>`;
-}
-
-/* ------------------------------------------------------- relationship explorer */
+/* -------------------------------------------------- relationships between measures */
 const PAIRS = [["sleep_seconds", "hrv", 1, "Sleep → next-day HRV"], ["steps", "resting_hr", 0, "Steps and resting HR"],
                ["exercise_minutes", "hrv", 1, "Active minutes → next-day HRV"], ["active_energy", "sleep_seconds", 1, "Activity → that night's sleep"],
                ["stress", "body_battery", 0, "Stress and Body Battery"]];
@@ -562,8 +601,9 @@ function Correlate() {
       <div class="seg">${[[0, "same day"], [1, "next day"]].map(([v, l]) => html`<button key=${v} class=${lag === v ? "on" : ""} onClick=${() => setLag(v)} style=${{ padding: "5px 12px" }}>${l}</button>`)}</div>
     </div>
     ${data && html`<div class="display" style=${{ fontSize: "18px", fontWeight: 600, margin: "12px 0 2px" }}>${data.rho == null ? "Not enough days with both to compare."
+        : data.strength === "no clear" ? `No clear relationship (ρ ${data.rho > 0 ? "+" : ""}${data.rho})`
         : `${data.strength[0].toUpperCase() + data.strength.slice(1)} ${data.rho > 0 ? "positive" : "negative"} relationship (ρ ${data.rho > 0 ? "+" : ""}${data.rho})`}</div>
-      <div class=${few ? "" : "muted"} style=${{ fontSize: "12.5px", color: few ? "var(--watch)" : undefined, fontWeight: few ? 650 : 400 }}>${`${data.n} days with both${few ? " — too few to trust; treat as a hint" : ""}. `}<span class="dim" style=${{ fontWeight: 400 }}>Spearman rank correlation. An association in your data, not proof that one causes the other.</span></div>`}
+      <div class=${few ? "" : "muted"} style=${{ fontSize: "12.5px", color: few ? "var(--watch)" : undefined, fontWeight: few ? 650 : 400 }}>${`${data.n} days with both${few ? " — too few to trust; treat as a hint" : ""}${data.ci ? `, likely between ${data.ci[0]} and ${data.ci[1]}` : ""}. `}<span class="dim" style=${{ fontWeight: 400 }}>Spearman rank correlation, from one device for each. Nearby days aren't independent, so it's less certain than that range suggests. A link isn't proof that one causes the other.</span></div>`}
     <div ref=${box} style=${{ marginTop: "8px" }}>${pairs.length > 1 && html`<svg viewBox=${`0 0 ${W} ${H}`} style=${{ width: "100%", height: H + "px", display: "block" }}>
       <line x1=${L} x2=${W - R} y1=${H - B} y2=${H - B} stroke="var(--outline-2)"/><line x1=${L} x2=${L} y1=${T} y2=${H - B} stroke="var(--outline-2)"/>
       ${pairs.map((p, i) => html`<circle key=${p.date} cx=${x(p.a)} cy=${y(p.b)} r="3.6" fill="var(--c-blue)" opacity=".55"
@@ -722,5 +762,5 @@ function GroupLinks({ nav }) {
   </div>`;
 }
 
-window.Views = { GroupPage, GroupLinks, groupOf, DayView, WeekView, CalendarHeat, Rhythm, SleepTiming, SleepStages, HrvWeekly, LoadChart, EfficiencyChart, Correlate, RHYTHM, hhmm };
+window.Views = { GroupPage, GroupLinks, groupOf, DayView, WeekView, CalendarHeat, Rhythm, SleepTiming, SleepStages, HrvWeekly, LoadChart, CountChoice, Correlate, RHYTHM, hhmm };
 })();

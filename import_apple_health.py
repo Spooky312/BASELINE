@@ -33,6 +33,7 @@ from xml.etree import ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pull  # noqa: E402  (shares init_db / schema / helpers)
+import analysis  # noqa: E402
 import routes  # noqa: E402  (GPS route processing)
 
 SOURCE = "apple_health"
@@ -171,10 +172,40 @@ STREAM_TYPES = {
     "HKQuantityTypeIdentifierStepCount": "cadence",
     "HKQuantityTypeIdentifierRunningPower": "power",
     "HKQuantityTypeIdentifierCyclingPower": "power",
+    "HKQuantityTypeIdentifierCyclingCadence": "bike_cadence",
     "HKQuantityTypeIdentifierRunningStrideLength": "stride",
     "HKQuantityTypeIdentifierRunningGroundContactTime": "gct",
     "HKQuantityTypeIdentifierRunningVerticalOscillation": "vosc",
 }
+
+
+def streams_for(sport: str | None) -> set[str]:
+    """Which sensor streams belong to a sport. Step counts are cadence on foot,
+    but not when pedalling or swimming."""
+    if sport in ("cycling", "hand_cycling"):
+        return {"power", "bike_cadence"}
+    return set() if sport == "swimming" else set(STREAM_TYPES.values()) - {"bike_cadence"}
+
+
+def sensor_points(w: dict, hr: tuple, streams: dict) -> list[dict]:
+    """A workout's sensor readings as points in time, for workouts without GPS.
+
+    A workout that was never ended can finish hours or days after its recorded
+    time, so readings after twice that time are left alone (our choice)."""
+    start, end = w.get("start_epoch"), w.get("end_epoch")
+    if start is None or end is None or not w.get("seconds"):
+        return []
+    end = min(end, start + 2 * w["seconds"])
+    points: dict[float, dict] = {}
+    hr_t, hr_v = hr
+    for i in range(bisect_left(hr_t, start), bisect_right(hr_t, end)):
+        points.setdefault(hr_t[i], {"t": hr_t[i]})["hr"] = hr_v[i]
+    wanted = streams_for(w["type"]) & {"power", "bike_cadence"}
+    for key in wanted:
+        st, _, va = streams[key]
+        for i in range(bisect_left(st, start), bisect_right(st, end)):
+            points.setdefault(st[i], {"t": st[i]})["cadence" if key == "bike_cadence" else key] = va[i]
+    return [points[t] for t in sorted(points)]
 
 
 def rank_of(el) -> int:
@@ -899,6 +930,7 @@ def main(argv=None) -> int:
 
     # GPS routes live as GPX files inside the zip, referenced from each workout.
     mapped = no_gps = missing = mismatched = 0
+    analysed: set[int] = set()
     parsed: dict[str, list] = {}   # one parse per file, even when shared
     if path.suffix.lower() == ".zip" and not args.no_workouts:
         conn.executescript(routes.ROUTES_SCHEMA)
@@ -946,7 +978,7 @@ def main(argv=None) -> int:
                         if best is not None:
                             pt["hr"] = hr_v[best]
                 for key, (st, en, va) in streams.items():
-                    if not st or not pts:
+                    if not st or not pts or key not in streams_for(w["type"]):
                         continue
                     for pt in pts:
                         t = pt.get("t")
@@ -970,8 +1002,14 @@ def main(argv=None) -> int:
                             continue
                         i = bisect_left(st, t + 1e-6) - 1     # last sample starting at or before t
                         if i >= 0 and en[i] + 5 >= t and t - st[i] <= 120:
-                            pt[key] = va[i]
+                            pt["cadence" if key == "bike_cadence" else key] = va[i]
                 computed = routes.process_track(pts) if pts else None
+                if computed and "bike_cadence" in streams_for(w["type"]) and "cadence" in computed["sensors"]:
+                    computed["sensors"]["cadence"]["unit"] = "rpm"
+                result = analysis.analyse(pts) if pts else None
+                if result:
+                    analysis.store(conn, w["id"], SOURCE, member.rsplit("/", 1)[-1], result, observed_at=observed)
+                    analysed.add(w["id"])
                 routes.store_route(conn, w["id"], SOURCE, member.rsplit("/", 1)[-1], computed,
                                    observed_at=observed)
                 if computed:
@@ -979,6 +1017,14 @@ def main(argv=None) -> int:
                 else:
                     no_gps += 1
         conn.commit()
+
+    # Workouts without a usable track still have heart rate, and some have power.
+    for w in workouts:
+        if w["id"] in analysed or args.no_workouts or (args.since and w["start"][:10] < args.since):
+            continue
+        # Saved even when there's nothing, so the app knows it has been looked at.
+        analysis.store(conn, w["id"], SOURCE, None, analysis.analyse(sensor_points(w, (hr_t, hr_v), streams)), observed_at=observed)
+    conn.commit()
 
     pull.log_fetch(conn, run_at, SOURCE, "import", "ok",
                    f"{written} fields, {kept} workouts, {mapped} routes")

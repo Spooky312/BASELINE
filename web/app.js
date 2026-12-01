@@ -204,23 +204,25 @@ function App() {
     schedule(200);
   };
 
+  window.H.setUnits(state?.summary?.units);
   const running = !!state?.sync?.running;
-  const detail = ["workout", "metric", "field", "day", "group", "week"].includes(route.page);
-  const tab = route.page === "workout" ? "workouts" : route.page === "field" || route.page === "group" ? "data" : route.page === "metric" || route.page === "week" ? "trends" : route.page === "day" ? "" : route.page;
+  const detail = ["workout", "metric", "field", "day", "group", "week", "training"].includes(route.page);
+  const tab = route.page === "workout" ? "workouts" : route.page === "field" || route.page === "group" ? "data" : ["metric", "week", "training"].includes(route.page) ? "trends" : route.page === "day" ? "" : route.page;
   const common = { state, nav, prefs, openCustomise: setCustomise };
 
   let body;
   if (!state) body = html`<div class="page" style=${{ paddingTop: "20px" }}>${[60, 220, 160].map((h, i) => html`<div key=${i} class="skel" style=${{ height: h + "px", marginBottom: "12px" }}></div>`)}</div>`;
-  else if (route.page === "trends") body = html`<${Trends} ...${common}/>`;
+  else if (route.page === "trends") body = html`<${Trends} ...${common} arg=${route.arg}/>`;
   else if (route.page === "workouts") body = html`<${Workouts} key=${location.hash} nav=${nav} query=${route.query}/>`;
   else if (route.page === "workout") body = html`<${Workout} key=${route.arg} id=${route.arg} nav=${nav}/>`;
+  else if (route.page === "training") body = html`<${window.Training.TrainingMetric} key=${route.arg} arg=${route.arg} query=${route.query} nav=${nav}/>`;
   else if (route.page === "metric") body = html`<${Metric} key=${route.arg} name=${route.arg} nav=${nav}/>`;
   else if (route.page === "field") body = html`<${Metric} key=${route.arg} field=${decodeURIComponent(route.arg)} nav=${nav}/>`;
   else if (route.page === "data") body = html`<${Browse} nav=${nav}/>`;
   else if (route.page === "group") body = html`<${window.Views.GroupPage} key=${route.arg} name=${route.arg} nav=${nav}/>`;
   else if (route.page === "week") body = html`<${window.Views.WeekView} key=${route.arg || "last"} start=${route.arg} nav=${nav}/>`;
   else if (route.page === "day") body = html`<${window.Views.DayView} key=${route.arg} date=${route.arg} nav=${nav}/>`;
-  else if (route.page === "sources") body = html`<${Sources} ...${common} log=${log} onImport=${importFile} onBackup=${backupNow} onUpload=${uploadExport} onSettings=${saveSettings} running=${running} setPrefs=${setPrefs}/>`;
+  else if (route.page === "sources") body = html`<${Sources} ...${common} log=${log} onUnits=${() => schedule(0)} onImport=${importFile} onBackup=${backupNow} onUpload=${uploadExport} onSettings=${saveSettings} running=${running} setPrefs=${setPrefs}/>`;
   else body = html`<${Today} ...${common} onImport=${importFile} running=${running}/>`;
 
   const canSync = !!state?.key_present && !running && cooldown <= 0;

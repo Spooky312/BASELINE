@@ -11,7 +11,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 import unittest
 import urllib.request
 from pathlib import Path
@@ -58,7 +60,8 @@ class BrowserTest(unittest.TestCase):
         acts = json.loads(urllib.request.urlopen(cls.srv.base + "/api/activities?type=all&days=0").read())
         items = acts.get("activities") or acts.get("items") or []
         run = next(a for a in items if a.get("type") == "running")
-        cls.routes = ["", "trends", "workouts", "data", "sources", "week", "metric/steps", "metric/hrv",
+        cls.routes = ["", "trends", "trends/running", "trends/other", "trends/health", "trends/swimming", "training/running/distance",
+                      "training/running/pace", "training/running/zones", "workouts", "data", "sources", "week", "metric/steps", "metric/hrv",
                       "metric/sleep_seconds", "metric/resting_hr", "metric/weight", "metric/vo2max",
                       "field/hk.WalkingSpeed", "field/hk.HeartRateRecoveryOneMinute",
                       "group/mobility", "group/nutrition", "group/hearing", f"day/{last}", f"workout/{run['id']}"]
@@ -157,6 +160,263 @@ class BrowserTest(unittest.TestCase):
             self.assertEqual(problems, [])
         finally:
             ctx.close()
+
+
+# Chart text that runs past the edge of its chart, so part of it can't be read.
+CUT_OFF = """els => els.filter(e => {
+    const t = e.getBoundingClientRect(), c = e.ownerSVGElement.getBoundingClientRect();
+    return t.width && (t.left < c.left - 1 || t.right > c.right + 1); }).map(e => e.textContent)"""
+
+
+class PeopleTest(BrowserTest):
+    """Trends for made-up people (tests/people.py), from a first run to a professional."""
+
+    WHO = ("new_runner", "pro_cyclist", "competitive_swimmer", "amateur_runner", "triathlete", "adaptive_athletes", "no_devices", "nothing_yet")
+    test_every_page = test_interactions = test_reduced_motion = None       # those are tested above
+
+    @classmethod
+    def setUpClass(cls):
+        if sync_playwright is None:
+            raise unittest.SkipTest("needs playwright")
+        import people  # noqa: PLC0415 - only needed here
+
+        cls.tmp = Path(tempfile.mkdtemp())
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, ignore_errors=True)
+        for name in cls.WHO:
+            people.build(name, cls.tmp / name)
+        cls.pw = sync_playwright().start()
+        cls.addClassCleanup(cls.pw.stop)
+        cls.browser = cls.pw.chromium.launch(channel=os.environ.get("BROWSER_CHANNEL") or None)
+        cls.addClassCleanup(cls.browser.close)
+
+    @classmethod
+    def tearDownClass(cls):
+        pass
+
+    def person(self, name):
+        self.srv = LiveServer(self.tmp / name)
+        self.addCleanup(self.srv.stop)
+        return json.loads(urllib.request.urlopen(self.srv.base + "/api/trends").read())["tabs"]
+
+    def test_every_tab_and_graph(self):
+        for who in self.WHO:
+            tabs = self.person(who)
+            routes = ["", "sources", *(f"trends/{t}" for t in ("overview", *tabs, "health"))]
+            for sport in tabs:
+                page = json.loads(urllib.request.urlopen(f"{self.srv.base}/api/trends?sport={sport}").read())
+                routes += [f"training/{sport}/{c['name']}" for s in page["sections"] for c in s["cards"]]
+            for name, vp, scheme in VIEWS:
+                ctx, page, problems = self.open(vp, scheme, reduced=True)
+                try:
+                    for route in routes:
+                        with self.subTest(who=who, view=name, route=route):
+                            problems.clear()
+                            try:
+                                self.visit(page, route)
+                                for fold in page.locator("details > summary").all():
+                                    fold.click()
+                                text = page.inner_text(".page")
+                                for bad in ("NaN", "undefined", "Infinity", "[object"):
+                                    self.assertNotIn(bad, text)
+                                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 1)
+                                self.assertEqual(page.eval_on_selector_all("svg.chart text", CUT_OFF), [], "cut-off chart labels")
+                                self.assertEqual(problems, [])
+                            except Exception as e:
+                                keep_evidence(page, f"{who} {name} {route}", problems, e)
+                                raise
+                finally:
+                    ctx.close()
+
+    def test_tabs_show_only_what_fits(self):
+        for who, want in (("pro_cyclist", ["Overview", "Cycling", "Health"]), ("nothing_yet", ["Overview", "Health"]),
+                          ("triathlete", ["Overview", "Running", "Cycling", "Swimming", "Other", "Health"])):
+            self.person(who)
+            ctx, page, _ = self.open(VIEWS[1][1], "dark", reduced=True)
+            self.visit(page, "trends")
+            tabs = page.get_by_role("navigation", name="Trends by sport").get_by_role("button")
+            self.assertEqual([t.strip() for t in tabs.all_inner_texts()], want, who)
+            self.assertTrue(all(t.bounding_box()["height"] >= 44 for t in tabs.all()))
+            ctx.close()
+
+    def test_sport_and_health_pages_never_mix(self):
+        self.person("triathlete")
+        ctx, page, _ = self.open(VIEWS[0][1], "light", reduced=True)
+        for sport in ("running", "cycling", "swimming"):
+            self.visit(page, "trends/" + sport)
+            page.get_by_role("region", name="Overview").wait_for()
+            text = page.inner_text(".page")
+            for other in ("Resting HR", "HRV", "Steps", "Body Battery"):
+                self.assertNotIn(other, text, sport)
+            self.assertEqual("Average pace" in text, sport == "running")
+            self.assertEqual("Average speed" in text, sport == "cycling")
+            self.assertEqual("Pace per 100" in text, sport == "swimming")
+        self.visit(page, "trends/health")
+        self.assertEqual(page.get_by_text("can't be split by sport").count(), 1)
+        self.assertNotIn("Average pace", page.inner_text(".page"))
+        ctx.close()
+
+    def test_the_chosen_tab_is_in_view_on_a_phone(self):
+        self.person("triathlete")
+        ctx, page, _ = self.open(VIEWS[1][1], "dark", reduced=True)
+        for tab in ("Health", "Swimming", "Overview"):
+            self.visit(page, "trends/" + tab.lower())
+            box = page.get_by_role("navigation", name="Trends by sport").get_by_role("button", name=tab, exact=True).bounding_box()
+            self.assertGreaterEqual(box["x"], 0, tab)
+            self.assertLessEqual(box["x"] + box["width"], VIEWS[1][1]["width"], tab)
+        ctx.close()
+
+    def test_distances_from_different_sports_arent_added_together(self):
+        """Running and cycling kilometres were one total, which doesn't mean anything."""
+        self.person("triathlete")
+        ctx, page, _ = self.open(VIEWS[0][1], "light", reduced=True)
+        self.visit(page, "trends/overview")
+        self.assertEqual(page.get_by_role("radio", name="Distance").count(), 0)
+        self.assertEqual(page.get_by_text("Distance · this week").count(), 0)
+        self.assertEqual(page.get_by_text("0 kcal").count(), 0, "nobody recorded any energy")
+        self.visit(page, "training/running/distance")
+        self.assertEqual(page.get_by_text("Week of Yesterday").count() + page.get_by_text("Week of Today").count(), 0)
+        ctx.close()
+
+    def test_the_tab_and_graph_choices_are_kept(self):
+        self.person("triathlete")
+        ctx, page, problems = self.open(VIEWS[1][1], "dark", reduced=True)
+        self.visit(page, "trends")
+        page.get_by_role("button", name="Cycling", exact=True).click()
+        page.wait_for_url("**/#/trends/cycling")
+        self.visit(page, "workouts")
+        self.visit(page, "trends")
+        self.assertEqual(page.get_by_role("button", name="Cycling", exact=True).get_attribute("aria-current"), "page")
+        page.get_by_role("button", name="Distance: open graph").click()
+        page.get_by_role("button", name="Each workout").click()
+        page.get_by_role("button", name="3M", exact=True).click()
+        page.wait_for_url("**by=session&days=90")
+        page.reload()
+        page.get_by_role("slider").first.wait_for()
+        for choice in ("Each workout", "3M"):
+            self.assertEqual(page.get_by_role("button", name=choice, exact=True).get_attribute("aria-pressed"), "true", choice)
+        page.get_by_role("button", name="Previous point").click()
+        page.get_by_role("button", name="Open workout").click()
+        page.wait_for_url("**/#/workout/*")
+        page.go_back()
+        page.wait_for_url("**/#/training/cycling/distance*")
+        self.assertEqual(problems, [])
+        ctx.close()
+
+    def test_race_times_and_marking_a_run(self):
+        self.person("triathlete")
+        ctx, page, problems = self.open(VIEWS[1][1], "dark", reduced=True)
+        self.visit(page, "training/running/race_times")
+        rows = page.locator(".card").first
+        self.assertEqual([rows.get_by_text(level, exact=True).count() for level in ("Rough", "Not enough data")], [3, 1],
+                         "training runs only, and none long enough for a marathon")
+        page.get_by_text("At least 9.4 km is needed").wait_for()
+        rows.get_by_role("button", name=re.compile("^Based on")).first.click()
+        page.wait_for_url("**/#/workout/*")
+        page.get_by_role("radio", name="Race", exact=True).click()
+        page.get_by_text("Marked as: race.").wait_for()
+        page.get_by_label("Official distance (km)").fill("5")
+        page.get_by_label("Official time").fill("25:99")
+        page.get_by_role("button", name="Save result").click()
+        page.get_by_text("Enter the time like 25:00 or 1:56:40.").wait_for()
+        page.get_by_label("Official time").fill("25:00")
+        page.get_by_role("button", name="Save result").click()
+        page.get_by_text("Official result saved.").wait_for()
+        self.visit(page, "training/running/race_times")
+        for text in ("Your result", "More reliable", "about 52:29", "51:46–52:51"):
+            page.get_by_text(text).first.wait_for()
+        page.get_by_role("slider").first.wait_for()
+        self.assertEqual(problems, [])
+        ctx.close()
+
+    def test_cycling_power_is_clear_about_each_meter(self):
+        self.person("pro_cyclist")
+        ctx, page, problems = self.open(VIEWS[1][1], "dark", reduced=True)
+        self.visit(page, "trends/cycling")
+        self.assertEqual(page.get_by_role("region", name="Performance").count(), 1)
+        self.visit(page, "training/cycling/threshold")
+        for text in ("about 380 W", "about 247 W", "Based on 400 W for 20 minutes", "probably too low"):
+            page.get_by_text(text).first.wait_for()
+        page.get_by_role("group", name="Compare within").get_by_role("button", name="Power meter 2").click()
+        page.wait_for_url("**group=Power+meter+2")
+        page.get_by_text("How this works").click()
+        page.get_by_text("riders lasted about 34 minutes").wait_for()
+        self.assertEqual(problems, [])
+        ctx.close()
+
+    def test_critical_swim_speed_shows_the_swims_it_used(self):
+        self.person("competitive_swimmer")
+        ctx, page, problems = self.open(VIEWS[1][1], "dark", reduced=True)
+        self.visit(page, "trends/swimming")
+        self.assertEqual(page.get_by_role("button", name="SWOLF: open graph").count(), 0, "Advanced starts closed")
+        page.get_by_text("Advanced", exact=True).click()
+        page.get_by_role("button", name="SWOLF: open graph").wait_for()
+        self.visit(page, "training/swimming/critical_swim_speed")
+        for text in ("More reliable", "about 1'12\" /100 m", "200 m in 2:08", "400 m in 4:32"):
+            page.get_by_text(text).first.wait_for()
+        page.get_by_role("button", name=re.compile("800 m in 9:20")).click()
+        page.wait_for_url("**/#/workout/*")
+        self.assertEqual(page.get_by_role("radio", name="All-out effort").get_attribute("aria-checked"), "true")
+        self.assertEqual(page.get_by_label("Official distance (km)").count(), 0, "a swim's lengths already give its distance")
+        self.visit(page, "training/swimming/stroke_rate")
+        page.get_by_role("button", name="Previous point").click()
+        page.get_by_text(" m a stroke").wait_for()
+        self.assertEqual(problems, [])
+        ctx.close()
+
+    def test_the_acwr_warning_is_always_beside_the_number(self):
+        """It must never need a tap to see, and the number is never coloured."""
+        self.person("triathlete")
+        for view, vp, scheme in VIEWS:
+            ctx, page, problems = self.open(vp, scheme, reduced=True)
+            for sport in ("running", "cycling", "swimming"):
+                with self.subTest(view=view, sport=sport):
+                    self.visit(page, f"training/{sport}/acwr")
+                    note = page.get_by_role("note").first
+                    self.assertTrue(note.is_visible())
+                    self.assertIn("Not an injury predictor.", note.inner_text())
+                    self.assertEqual("not this sport" in note.inner_text(), sport != "running")
+                    number = page.locator(".card .big").first
+                    self.assertRegex(number.inner_text(), r"^\d+\.\d\d×$")
+                    self.assertEqual(number.evaluate("e => getComputedStyle(e).color"),
+                                     page.locator("h1").first.evaluate("e => getComputedStyle(e).color"))
+                    gap = note.bounding_box()["y"] - (number.bounding_box()["y"] + number.bounding_box()["height"])
+                    self.assertTrue(0 <= gap < 60, f"{gap}px from the number")
+                    page.get_by_text("a week before").first.wait_for()
+                    self.assertEqual(page.locator("svg.chart [data-band]").count(), 0)
+                    self.visit(page, "trends/" + sport)
+                    page.get_by_text("Advanced", exact=True).click()
+                    card = page.get_by_role("button", name=re.compile("workload ratio"))
+                    self.assertTrue(card.get_by_role("note").is_visible())
+            self.assertEqual(problems, [])
+            ctx.close()
+
+    def test_a_graph_that_doesnt_exist(self):
+        self.person("new_runner")
+        ctx, page, problems = self.open(VIEWS[0][1], "light", reduced=True)
+        for route in ("training/running/nonsense", "training/cycling/pace", "training/nonsense/time", "training"):
+            self.visit(page, route)
+            page.get_by_text("There's no such graph for that sport.").wait_for()
+        self.visit(page, "trends/cycling")
+        page.get_by_text("No cycling workouts yet").wait_for()
+        self.assertEqual([p for p in problems if "400" not in p], [], "the browser logs the refused requests, and nothing else")
+        ctx.close()
+
+    def test_settings(self):
+        self.person("no_devices")
+        ctx, page, problems = self.open(VIEWS[1][1], "light", reduced=True)
+        self.visit(page, "sources")
+        box = page.get_by_label("Swimming maximum heart rate")
+        box.fill("20")
+        page.get_by_role("button", name="Save heart rates").click()
+        page.get_by_text("maximum heart rate must be a number from 80 to 250").wait_for()
+        box.fill("171")
+        page.get_by_role("button", name="Save heart rates").click()
+        page.get_by_text("Using 171: the swimming maximum you set").wait_for()
+        page.get_by_role("button", name="Miles").click()
+        page.wait_for_function("() => window.H.unitsNow() === 'imperial'")
+        # The refused value is logged by the browser as a failed request, as it should be.
+        self.assertEqual([p for p in problems if "400" not in p], [])
+        ctx.close()
 
 
 if __name__ == "__main__":

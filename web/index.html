@@ -224,6 +224,15 @@
   /* ------------------------------------------------ data viz */
   svg { display: block; } svg text { font-family: var(--sans); }
   .chart { width: 100%; }
+  .sport-tabs { margin: 12px 0 2px; gap: 8px; position: relative; }
+  .sport-tabs .filter { min-height: 44px; flex: none; }
+  .section-fold { margin-top: 26px; }
+  .section-fold > summary { cursor: pointer; padding: 10px 0; }
+  .section-fold > summary h2 { display: inline; margin-right: 10px; }
+  .section-fold > summary .sub { color: var(--muted); font-size: 13px; }
+  .pickbar { display: flex; align-items: center; gap: 4px; min-height: 48px; margin: 4px -4px 2px; }
+  .iconbtn.pickbtn { width: 44px; height: 44px; min-width: 44px; flex: none; }
+  .iconbtn.pickbtn:disabled { opacity: .3; cursor: default; }
   .draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 1.2s var(--ease) forwards; }
   .grow { transform-box: fill-box; transform-origin: bottom; animation: grow .8s var(--ease) both; }
   .ring-arc { transition: stroke-dashoffset 1.3s var(--ease); }
@@ -342,6 +351,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" crossorigin></script>
 <script src="/static/lib.js"></script>
 <script src="/static/views.js"></script>
+<script src="/static/training.js"></script>
 <script src="/static/pages.js"></script>
 <script src="/static/app.js"></script>
 </body>

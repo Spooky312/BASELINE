@@ -6,6 +6,7 @@ function, so a run looks and measures the same whichever device recorded it.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import math
@@ -60,7 +61,7 @@ EFFORTS = [("400m", 400), ("1/2 mile", 804.67), ("1K", 1000), ("1 mile", 1609.34
            ("30K", 30000), ("Marathon", 42195), ("50K", 50000)]
 
 
-def best_efforts(dist: list[float], t: list[float]) -> list[dict]:
+def best_efforts(dist: list[float], t: list[float], distances: list | None = None) -> list[dict]:
     """Fastest elapsed time over each benchmark distance inside one track.
 
     Like a race clock, elapsed time is used: a stop in the middle counts.
@@ -69,7 +70,7 @@ def best_efforts(dist: list[float], t: list[float]) -> list[dict]:
     """
     out = []
     n = len(dist)
-    for name, metres in EFFORTS:
+    for name, metres in distances or EFFORTS:
         if dist[-1] < metres:
             break
         best = None
@@ -165,20 +166,17 @@ def parse_gpx(data: bytes) -> list[dict]:
     return points
 
 
-def parse_fit(data: bytes) -> list[dict]:
-    """Track points from a Garmin FIT activity file."""
+def read_fit(data: bytes) -> dict:
+    """Everything the app uses from a Garmin FIT file: track points, pool
+    lengths, pauses, the session, and which power meter was used."""
     import fitdecode  # imported lazily so GPX-only use needs no extra package
 
     semicircle = 180.0 / 2 ** 31
-    points = []
-    sport = None
+    points, lengths, pauses, session = [], [], [], {}
+    sport, sessions, meter, stopped = None, 0, None, None
     with fitdecode.FitReader(io.BytesIO(data)) as fit:
         for frame in fit:
             if not isinstance(frame, fitdecode.FitDataMessage):
-                continue
-            if frame.name in ("sport", "session") and frame.has_field("sport") and sport is None:
-                sport = str(frame.get_value("sport") or "").lower() or None
-            if frame.name != "record":
                 continue
 
             def get(*names):
@@ -189,27 +187,67 @@ def parse_fit(data: bytes) -> list[dict]:
                             return v
                 return None
 
+            def when(name):
+                v = get(name)
+                return v.timestamp() if hasattr(v, "timestamp") else None
+
+            if frame.name in ("sport", "session") and sport is None:
+                sport = str(get("sport") or "").lower() or None
+            if frame.name == "session":
+                sessions += 1
+                if sessions == 1:
+                    session = {k: get(k) for k in ("sport", "sub_sport", "pool_length", "pool_length_unit")}
+            elif frame.name == "event" and str(get("event")) == "timer":
+                kind, at = str(get("event_type")), when("timestamp")
+                if kind.startswith("stop") and at is not None and stopped is None:
+                    stopped = at
+                elif kind == "start" and stopped is not None:
+                    if at is not None and at > stopped:
+                        pauses.append((stopped, at))
+                    stopped = None
+            elif frame.name == "device_info":
+                kind = str(get("antplus_device_type", "ble_device_type", "local_device_type", "device_type")).lower()
+                serial = get("serial_number")
+                if "power" in kind and serial:
+                    # Only used to tell meters apart, so the serial number itself isn't kept.
+                    meter = hashlib.sha256(f"{get('manufacturer')}|{serial}".encode()).hexdigest()[:10]
+            elif frame.name == "length":
+                kind = str(get("length_type") or "").lower()
+                lengths.append({"start": when("start_time"), "seconds": get("total_elapsed_time", "total_timer_time"),
+                                "strokes": get("total_strokes"), "active": kind in ("active", "1"),
+                                "stroke": str(get("swim_stroke")).lower() if get("swim_stroke") is not None else None})
+            if frame.name != "record":
+                continue
+
             lat, lon = get("position_lat"), get("position_long")
-            ts = get("timestamp")
-            points.append({
+            cadence = get("cadence")
+            p = {
                 "lat": lat * semicircle if lat is not None else None,
                 "lon": lon * semicircle if lon is not None else None,
                 "ele": get("enhanced_altitude", "altitude"),
-                "t": ts.timestamp() if hasattr(ts, "timestamp") else None,
+                "t": when("timestamp"),
                 "speed": get("enhanced_speed", "speed"),
                 "hr": get("heart_rate"),
-                "cadence": (get("cadence") + (get("fractional_cadence") or 0)) if get("cadence") is not None else None,
+                "cadence": (cadence + (get("fractional_cadence") or 0)) if cadence is not None else None,
                 "power": get("power", "Power"),
                 "stride": get("step_length") / 1000.0 if get("step_length") is not None else None,
                 "gct": get("stance_time"),
                 "vosc": get("vertical_oscillation") / 10.0 if get("vertical_oscillation") is not None else None,
-            })
+            }
+            if get("distance") is not None:
+                p["dist"] = get("distance")
+            points.append(p)
     # Running cadence in FIT counts one foot (strides per minute); show steps.
     if sport in ("running", "walking", "hiking", "training"):
         for p in points:
             if p.get("cadence") is not None:
                 p["cadence"] *= 2
-    return points
+    return {"points": points, "lengths": lengths, "pauses": pauses, "session": session, "sports": max(1, sessions), "meter": meter}
+
+
+def parse_fit(data: bytes) -> list[dict]:
+    """Just the track points from a Garmin FIT activity file."""
+    return read_fit(data)["points"]
 
 
 # ------------------------------------------------------------- processing
@@ -229,8 +267,36 @@ def _sample(n: int, limit: int) -> list[int]:
     return sorted({round(i * step) for i in range(limit)})
 
 
-def process_track(raw: list[dict]) -> dict | None:
-    """Distance, pace, elevation, splits and map/chart geometry for one track."""
+def paused_between(a: float, b: float, pauses: list | None) -> float:
+    """Seconds between two moments when the watch was paused."""
+    return sum(max(0.0, min(b, end) - max(a, start)) for start, end in pauses or ())
+
+
+def hill_adjusted(pts: list[dict]) -> tuple[list[float], list[float]]:
+    """Distance so far at each point, and the same distance adjusted for hills:
+    each step is weighted by how hard its slope is to run.
+
+    Slopes come from smoothed elevation over about 100 m, so GPS jitter in
+    altitude doesn't read as hills."""
+    dist = [0.0]
+    for a, b in zip(pts, pts[1:]):
+        dist.append(dist[-1] + _haversine((a["lat"], a["lon"]), (b["lat"], b["lon"])))
+    ele = _smooth([p.get("ele") for p in pts], 7)
+    eq = [0.0]
+    back = 0
+    for i in range(1, len(pts)):
+        while back < i and dist[i] - dist[back] > 100:
+            back += 1
+        lo = max(0, back - 1)
+        run = dist[i] - dist[lo]
+        grade = ((ele[i] - ele[lo]) / run) if run > 30 and ele[i] is not None and ele[lo] is not None else 0.0
+        eq.append(eq[-1] + (dist[i] - dist[i - 1]) * grade_cost(grade))
+    return dist, eq
+
+
+def process_track(raw: list[dict], pauses: list | None = None) -> dict | None:
+    """Distance, pace, elevation, splits and map/chart geometry for one track.
+    Time while the watch was paused isn't moving time or time in a zone."""
     pts = [p for p in raw if p.get("lat") is not None and p.get("lon") is not None
            and -90 <= p["lat"] <= 90 and -180 <= p["lon"] <= 180]
     if len(pts) < 2:
@@ -239,9 +305,7 @@ def process_track(raw: list[dict]) -> dict | None:
         pts.sort(key=lambda p: p["t"])
 
     # cumulative distance and per-point speed
-    dist = [0.0]
-    for a, b in zip(pts, pts[1:]):
-        dist.append(dist[-1] + _haversine((a["lat"], a["lon"]), (b["lat"], b["lon"])))
+    dist, eq = hill_adjusted(pts)
     speeds = []
     for i, p in enumerate(pts):
         if p.get("speed") is not None and p["speed"] >= 0:
@@ -260,8 +324,9 @@ def process_track(raw: list[dict]) -> dict | None:
         moving = 0.0
         for i in range(1, len(pts)):
             dt = pts[i]["t"] - pts[i - 1]["t"]
-            if 0 < dt < 60 and (speed_s[i] or 0) >= MOVING_SPEED:
-                moving += dt
+            running = dt - paused_between(pts[i - 1]["t"], pts[i]["t"], pauses)
+            if 0 < dt < 60 and running > 0 and (speed_s[i] or 0) >= MOVING_SPEED:
+                moving += running
 
     # elevation gain / loss on a smoothed profile, with hysteresis
     ele_s = _smooth([p.get("ele") for p in pts], 7)
@@ -277,25 +342,13 @@ def process_track(raw: list[dict]) -> dict | None:
             loss += anchor - e
             anchor = e
 
-    # Grade-adjusted distance: each step weighted by how hard its slope is to run.
-    # Grades come from the smoothed elevation over ~100 m, so GPS jitter in
-    # altitude doesn't read as hills.
-    eq = [0.0]
-    back = 0
-    for i in range(1, len(pts)):
-        ds = dist[i] - dist[i - 1]
-        while back < i and dist[i] - dist[back] > 100:
-            back += 1
-        lo = max(0, back - 1)
-        run = dist[i] - dist[lo]
-        grade = ((ele_s[i] - ele_s[lo]) / run) if run > 30 and ele_s[i] is not None and ele_s[lo] is not None else 0.0
-        eq.append(eq[-1] + ds * grade_cost(grade))
-
     # extra sensor streams, lightly smoothed like speed
     sensor_s = {}
     sensors = {}
     for key, (label, unit) in SENSORS.items():
-        raw = [p.get(key) if p.get(key) not in (0, None) else None for p in pts]
+        # 0 W is real (coasting). For the others, 0 means nothing was measured:
+        # cadence, for example, is the rate while you're moving.
+        raw = [p.get(key) if key == "power" or p.get(key) != 0 else None for p in pts]
         have = [v for v in raw if v is not None]
         if len(have) < 10:
             continue
@@ -303,6 +356,8 @@ def process_track(raw: list[dict]) -> dict | None:
         sensors[key] = {"label": label, "unit": unit, "avg": round(sum(have) / len(have), 2),
                         "min": round(min(have), 2), "max": round(max(have), 2),
                         "samples": len(have), "coverage": round(len(have) / len(pts) * 100)}
+        if key == "power":
+            sensors[key]["zeros"] = True      # worked out since coasting started to count
 
     efforts, hr_hist, gap_pace = [], {}, None
     if timed:
@@ -310,7 +365,7 @@ def process_track(raw: list[dict]) -> dict | None:
         efforts = best_efforts(dist, ts)
         # seconds spent at each heart rate, for zones worked out at view time
         for i in range(1, len(pts)):
-            dt = ts[i] - ts[i - 1]
+            dt = ts[i] - ts[i - 1] - paused_between(ts[i - 1], ts[i], pauses)
             hr = pts[i].get("hr")
             if hr and 0 < dt <= 30:
                 k = str(int(round(hr)))
@@ -352,7 +407,8 @@ def process_track(raw: list[dict]) -> dict | None:
                     "gap": round(secs / ((q - prev_q) / 1000.0), 1) if q - prev_q > 0 else None,
                     "partial": last,
                     **{key: round(sum(v) / len(v), 1) for key in sensor_s
-                       for v in [[x for x in (p.get(key) for p in pts[prev_i:i + 1]) if x]] if v},
+                       for v in [[x for x in (p.get(key) for p in pts[prev_i:i + 1])
+                                  if x is not None and (x or key == "power")]] if v},
                 })
             if last:
                 break

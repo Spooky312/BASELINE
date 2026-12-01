@@ -9,6 +9,8 @@ garmin.db
 garmin.db-journal
 csv/
 activities/
+/fit/
+*.fit
 
 # Private notes
 /TODO.md

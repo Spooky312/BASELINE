@@ -130,3 +130,97 @@ test("unknown sports and metrics still get a colour and an icon", () => {
   const { typeColor, typeIcon, metaOf } = load().H;
   for (const value of [typeColor("chess"), typeIcon("chess"), metaOf("chess").icon, metaOf("chess").color]) assert.ok(value);
 });
+
+// Regression: toISOString() gave the UTC date, so Monday became Sunday before
+// 08:00 in UTC+8, and the wrong day every evening in the Americas.
+test("a date is your own calendar day, whatever the time zone", () => {
+  const was = process.env.TZ;
+  try {
+    for (const [tz, hour] of [["Asia/Singapore", 0], ["Asia/Singapore", 7], ["America/Los_Angeles", 23], ["Pacific/Auckland", 12], ["UTC", 0]]) {
+      process.env.TZ = tz;
+      const { isoDay, mondayOf } = load().H;
+      assert.equal(isoDay(new Date(2026, 2, 16, hour, 30)), "2026-03-16", tz);
+      assert.equal(mondayOf(new Date(2026, 2, 18, hour, 30)), "2026-03-16", tz);
+      assert.equal(mondayOf(new Date(2026, 2, 22, hour, 30)), "2026-03-16", `${tz}: Sunday belongs to the week before`);
+    }
+  } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; }
+});
+
+test("a balance near zero is 0, never -0", () => {
+  const { signed } = load().H;
+  assert.deepEqual([-0.4, 0.4, -0.6, 12.34, 0].map(n => signed(n)), ["0", "0", "-1", "+12", "0"]);
+  assert.equal(Number(signed(-0.04, 1)), 0);
+  assert.ok(!signed(-0.04, 1).includes("-"));
+});
+
+test("a chart's line breaks at long gaps and when the device changes", () => {
+  const { segments } = load().H;
+  const p = (date, src) => ({ date, value: 1, src });
+  const lengths = (...points) => segments(points).map(s => s.length).join();
+  assert.equal(lengths(p("2026-03-01"), p("2026-03-15")), "2", "exactly 14 days is joined");
+  assert.equal(lengths(p("2026-03-01"), p("2026-03-16")), "1,1");
+  assert.equal(lengths(p("2026-03-01", "apple"), p("2026-03-02", "apple"), p("2026-03-03", "garmin")), "2,1");
+  assert.equal(lengths(p("2026-03-28"), p("2026-04-11")), "2", "clocks changing doesn't add a day");
+  assert.equal(segments([]).length, 0);
+});
+
+test("the nearest point is picked, whatever the spacing", () => {
+  const { nearest } = load().H;
+  const xs = [0, 10, 100];
+  for (const [px, want] of [[-50, 0], [4, 0], [6, 1], [54, 1], [56, 2], [999, 2]]) assert.equal(nearest(xs, px), want, `${px}px`);
+  assert.equal(nearest([5], 80), 0);
+  assert.equal(nearest([], 80), null);
+  const many = Array.from({ length: 2000 }, (_, i) => i / 4);
+  for (let i = 0; i < 2000; i += 37) assert.equal(nearest(many, many[i]), i);
+});
+
+test("charts use real time, so a month without readings takes up a month", () => {
+  const { timeOfPoint } = load().H;
+  const [a, b, c] = ["2026-01-01", "2026-01-02", "2026-02-01"].map(date => timeOfPoint({ date }));
+  assert.equal(Math.round((c - b) / (b - a)), 30);
+  assert.ok(timeOfPoint({ date: "2026-01-01", start: "2026-01-01 18:30:00" }) > a, "two workouts on one day are separate points");
+});
+
+test("distances, paces and speeds follow the chosen units, but pool swims don't", () => {
+  const { show, setUnits } = load().H;
+  const all = () => [show("distance", 10000), show("pace", 300), show("speed", 10), show("climb", 100), show("distance_m", 1500),
+    show("pace_100", 110, { unit: "yd" }), show("pace_100", 110, { unit: "m" })];
+  assert.deepEqual(all(), ["10.0 km", `5'00" /km`, "36.0 km/h", "100 m", "1,500 m", `1'50" /100 yd`, `1'50" /100 m`]);
+  setUnits("imperial");
+  assert.deepEqual(all(), ["6.2 mi", `8'03" /mi`, "22.4 mph", "328 ft", "1,640 yd", `1'50" /100 yd`, `1'50" /100 m`]);
+  setUnits("something else");
+  assert.equal(show("distance", 1000), "1.0 km");
+  for (const missing of [null, undefined, NaN]) assert.equal(show("pace", missing), "—", "missing is never 0");
+});
+
+test("race times are written and read like a race clock", () => {
+  const { raceClock, readClock, show } = load().H;
+  for (const [s, text] of [[59, "0:59"], [1500, "25:00"], [3599.6, "1:00:00"], [7000, "1:56:40"], [36000, "10:00:00"]]) assert.equal(raceClock(s), text);
+  for (const [text, s] of [["25:00", 1500], [" 1:56:40 ", 7000], ["90:05", 5405], ["0:59", 59]]) assert.equal(readClock(text), s, text);
+  for (const bad of ["", "25", "25:60", "1:60:00", "abc", "25:0", "-5:00", "1:2:3:4", null]) assert.equal(readClock(bad), null, String(bad));
+  assert.deepEqual([show("change", 20), show("change", -5.2), show("change", -0.2)], ["+20 %", "-5 %", "0 %"]);
+});
+
+test("swimming values use the pool's own units, even in miles", () => {
+  const { show, setUnits } = load().H;
+  for (const units of ["metric", "imperial"]) {
+    setUnits(units);
+    assert.deepEqual([show("per_stroke", 1.39, { unit: "yd" }), show("per_stroke", 1.39, { unit: "m" }), show("strokes_min", 43.2), show("swolf", 43)],
+      ["1.39 yd", "1.39 m", "43.2 strokes/min", show("swolf", 43)], units);
+    assert.ok(show("swolf", 43).startsWith("43"));
+  }
+});
+
+test("every activity gets its sport's colour", () => {
+  const { sportOf } = load().H;
+  const want = { running: ["treadmill_running", "ultra_run", "canicross", "virtual_run", "obstacle_run"],
+    cycling: ["road_biking", "virtual_ride", "e_enduro_mtb", "bmx", "cyclocross", "hand_cycling", "e_bike_fitness"],
+    swimming: ["lap_swimming", "open_water_swimming"],
+    other: ["walking", "strength_training", "wheelchair_push_run", "multi_sport", "motorcycling_v2", "swimToBikeTransition_v2", "bikeToRunTransition_v2", "", null] };
+  for (const [sport, types] of Object.entries(want)) for (const t of types) assert.equal(sportOf(t), sport, String(t));
+  // The server's own list, so the two can't drift apart.
+  const py = readFileSync(new URL("../../training.py", import.meta.url), "utf8").match(/SPORT_TYPES = \{([\s\S]*?)\n\}/)[1];
+  const listed = [...py.matchAll(/"(\w+)": \{([^}]*)\}/g)];
+  assert.equal(listed.length, 3);
+  for (const [, sport, types] of listed) for (const [, t] of types.matchAll(/"(\w+)"/g)) assert.equal(sportOf(t), sport, t);
+});
