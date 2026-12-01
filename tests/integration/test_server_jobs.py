@@ -4,11 +4,12 @@ from __future__ import annotations
 import contextlib
 import http.client
 import json
+import re
 import shutil
 import sqlite3
 import time
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from common import CommandTest, ServerTest
 from fake_garmin import KEY, FakeGarmin
@@ -81,10 +82,85 @@ class OlderWorkouts(ServerTest):
         self.assertEqual(self.call("/api/state")[1]["redo"]["garmin"], 1)
 
 
+class OlderData(ServerTest):
+    def setUp(self):
+        self.garmin = FakeGarmin()
+        self.addCleanup(self.garmin.stop)
+        self.serve(**self.garmin.env, SYNC_COOLDOWN_SECONDS="0")
+        self.end = date.fromisoformat(self.call("/api/older")[1]["end"])
+
+    def back(self, days):
+        return (self.end - timedelta(days=days - 1)).isoformat()
+
+    def left(self, days):
+        return self.call("/api/older?start=" + self.back(days))[1]
+
+    def test_before_anything_is_synced(self):
+        got = self.call("/api/older")[1]
+        self.assertEqual((date.fromisoformat(got["end"]) - date.fromisoformat(got["start"])).days, 364)
+        # Nine a day, and thirteen for each block of up to 28 days.
+        self.assertEqual((got["requests"], got["workouts"]), (365 * 9 + 14 * 13, 0))
+
+    def test_bad_dates_are_explained(self):
+        for bad in ("soon", "1999-01-01", "2099-01-01", "2026-02-30"):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.call("/api/older?start=" + bad)[0], 400)
+                code, reply = self.call("/api/older", {"start": bad})
+                self.assertEqual((code, reply["ok"]), (400, False))
+                self.assertIn("Choose a date from 2000-01-01", reply["message"])
+        self.assertEqual(self.call("/api/older", {"start": self.back(1)}, token=False)[0], 403)
+        self.assertEqual(self.garmin.requests, [])
+
+    def test_stopped_then_carried_on_to_the_end(self):
+        whole = self.left(3)["requests"]
+        self.assertEqual(whole, 3 * 9 + 13)
+        self.call("/api/sync", {"days": 1})
+        self.assertEqual(self.finished()["exit_code"], 0)
+        self.garmin.requests.clear()
+
+        self.garmin.hold.clear()
+        self.assertEqual(self.call("/api/older", {"start": self.back(3)}), (200, {"ok": True, "message": "started"}))
+        self.wait("it to reach Garmin", lambda: self.garmin.requests)
+        self.assertEqual(self.call("/api/older", {"start": self.back(3)})[0], 409)
+        self.assertEqual(self.job()["trigger"], "older")
+        self.assertEqual(self.call("/api/cancel", {}), (200, {"ok": True}))
+        self.assertEqual(self.finished()["exit_code"], -15, "the page shows this as stopped, not failed")
+        self.assertIn("older", {b["reason"] for b in self.call("/api/state")[1]["backups"]["latest"]})
+        self.garmin.hold.set()
+
+        self.call("/api/older", {"start": self.back(3)})
+        job = self.finished()
+        self.assertEqual(job["exit_code"], 0, job["lines"][-5:])
+        self.assertIn(f"older data: {whole} of {whole} requests done", "\n".join(job["lines"]))
+        asked = [d for path, query in self.garmin.requests for d in re.findall(r"\d{4}-\d\d-\d\d", path + str(query.get("date", "")))]
+        self.assertTrue(asked and all(self.back(3) <= d <= self.end.isoformat() for d in asked), "only the dates asked for")
+        self.assertEqual((self.left(3)["requests"], self.left(3)["workouts"]), (0, 0))
+        self.assertEqual(self.call("/api/older", {"start": self.back(3)})[1]["message"], "There's nothing left to fetch for those dates.")
+
+    def test_a_sync_never_does_it_by_itself(self):
+        self.call("/api/sync", {})
+        self.assertEqual(self.finished()["exit_code"], 0)
+        days = {p.split("/")[-2] for p in self.garmin.paths("/stats/steps/daily/")}
+        self.assertEqual(days, {(self.end + timedelta(days=1)).isoformat(), (self.end + timedelta(days=29)).isoformat()})
+        self.assertGreater(self.left(3)["requests"], 0)
+
+    def test_no_backup_means_no_changes(self):
+        self.call("/api/sync", {"days": 1})
+        self.finished()
+        shutil.rmtree(self.srv.tmp / "backups", ignore_errors=True)
+        (self.srv.tmp / "backups").write_text("in the way")
+        self.garmin.requests.clear()
+        code, reply = self.call("/api/older", {"start": self.back(3)})
+        self.assertEqual((code, reply["ok"]), (500, False))
+        self.assertIn("Nothing was changed", reply["message"])
+        self.assertEqual(self.garmin.requests, [])
+
+
 class NoKey(ServerTest):
     def test_updating_needs_a_garmin_key(self):
         self.serve()
-        self.assertEqual(self.call("/api/redo-workouts", {}), (409, {"ok": False, "message": "Add your Garmin key first."}))
+        for path in ("/api/redo-workouts", "/api/older"):
+            self.assertEqual(self.call(path, {}), (409, {"ok": False, "message": "Add your Garmin key first."}))
 
 
 class FirstRun(ServerTest):

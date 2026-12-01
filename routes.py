@@ -166,6 +166,42 @@ def parse_gpx(data: bytes) -> list[dict]:
     return points
 
 
+def read_tcx(data: bytes) -> tuple[list[dict], int]:
+    """(track points, how many activities) from a Garmin TCX file."""
+    points: list[dict] = []
+    sport, activities = "", 0
+    for event, el in ET.iterparse(io.BytesIO(data.strip()), events=("start", "end")):
+        tag = el.tag.rsplit("}", 1)[-1]
+        if event == "start":
+            if tag == "Activity":
+                sport, activities = (el.get("Sport") or "").lower(), activities + 1
+            continue
+        if tag != "Trackpoint":
+            continue
+        p: dict = {"lat": None, "lon": None, "ele": None, "t": None, "speed": None, "hr": None}
+        for child in el.iter():
+            name, text = child.tag.rsplit("}", 1)[-1], (child.text or "").strip()
+            if not text:
+                continue
+            try:
+                if name == "Time":
+                    p["t"] = _epoch(text)
+                elif name in ("Cadence", "RunCadence"):
+                    # Like FIT, running cadence counts one foot, so it's doubled to steps.
+                    p["cadence"] = float(text) * (2 if name == "RunCadence" or sport == "running" else 1)
+                elif name in TCX_FIELDS:
+                    p[TCX_FIELDS[name]] = float(text)
+            except ValueError:
+                pass
+        points.append(p)
+        el.clear()
+    return points, activities
+
+
+TCX_FIELDS = {"LatitudeDegrees": "lat", "LongitudeDegrees": "lon", "AltitudeMeters": "ele", "DistanceMeters": "dist",
+              "Value": "hr", "Speed": "speed", "Watts": "power"}
+
+
 def read_fit(data: bytes) -> dict:
     """Everything the app uses from a Garmin FIT file: track points, pool
     lengths, pauses, the session, and which power meter was used."""

@@ -44,6 +44,7 @@ class FakeGarmin:
         self.hold.set()
         self.steps = 8000
         self.file: bytes | None = None              # what a download returns, instead of the short run
+        self.legs: list[dict] = []                  # only listed when they're asked for, as Garmin does
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -101,7 +102,8 @@ class FakeGarmin:
         if path.endswith("/activities/search/activities"):
             return [] if query.get("start", "0") != "0" else [
                 {"activityId": 101, "activityName": "Morning Run", "activityType": {"typeKey": "running"},
-                 "startTimeLocal": "2026-03-01 07:00:00", "distance": 900.0, "duration": 300.0}]
+                 "startTimeLocal": "2026-03-01 07:00:00", "distance": 900.0, "duration": 300.0},
+                *(self.legs if query.get("excludeChildren") == "false" else [])]
         return None                                  # nothing recorded
 
     def paths(self, part: str) -> list[str]:

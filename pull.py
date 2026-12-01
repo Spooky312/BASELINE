@@ -22,6 +22,7 @@ import io
 import json
 import os
 import logging
+import re
 import sqlite3
 import sys
 import time
@@ -50,6 +51,7 @@ except ImportError:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import analysis  # noqa: E402
 import routes  # noqa: E402
+import training  # noqa: E402
 
 LOG = logging.getLogger("garmin-pull")
 
@@ -63,6 +65,34 @@ DERIVED_FIELDS = {
 # Route files downloaded per sync, so a first sync of a long history doesn't
 # hammer the API. Later syncs pick up the rest.
 MAX_ROUTE_DOWNLOADS = 40
+
+# The days a routine sync can reach. Older ones are fetched only when asked for.
+RECENT_DAYS = 30
+
+# A watch can upload days late, and people add things to past days. So recent
+# days are checked again, and a day isn't final until it's at least this old.
+RECHECK_DAYS = max(0, int(os.environ.get("SYNC_OVERLAP_DAYS") or "14"))     # our choice
+
+# Requests that failed are tried again by later syncs. All our choice.
+GIVE_UP_DAYS = 7                # stop once it has failed on this many different days in a row
+MAX_RETRIES = 100               # the most in one sync
+QUICK_TRIES = 2                 # each is tried this many times, not six, so a sync isn't held up
+ENOUGH_FAILURES = 2             # then that data set waits for the next sync
+
+# Older data, fetched only when asked for. All our choice, except REFUSED.
+OLDER_BLOCK_DAYS = 28
+OLDER_SHARE = 0.8               # of the hourly limit, so normal syncs still have room
+OLDER_TRIES = 3
+OLDER_FAILURES = 10             # this many in a row, and it stops
+REFUSED = ("http_400", "http_403")      # an answer for an old day. Signing in again could change a 401
+
+# What each workout needs, as named in fetch_log with the key "id:<its id>".
+FILE, DETAIL, WORKOUTS = "activity_file", "activity_detail", "activity_workouts"
+NOT_WORKING = 5                 # this many errors in a row, and it's probably Garmin
+
+# The workouts in a period. It was called "activities" before, when long lists
+# could be cut short, so those days don't count as fetched.
+ACTIVITY_LIST = "activity_list"
 
 # Lists longer than this are kept in raw_json but not flattened, so that
 # sample-level series (HR samples, body-battery chunks) don't swamp the
@@ -110,7 +140,8 @@ METRICS = [
     Metric("menstrual_cycle_summary", "daily",
            lambda c, d: c.get_menstrual_cycle_summary(d), True),
     Metric("menstrual_cycle_day_view", "daily",
-           lambda c, d: c.get_menstrual_cycle_day_view(d, date.today().isoformat()), True),
+           lambda c, d: c.get(f"/periodichealth-service/menstrualcycle/dayview/{d}",
+                              params={"todayDate": date.today().isoformat(), "includeAnalysis": "true"}), True),
 
     # ---- once: reference data ----
     Metric("profile_settings", "once", lambda c: c.get_user_profile_settings(), True),
@@ -381,6 +412,59 @@ def log_fetch(conn, run_at, metric, date_key, status, detail=None) -> None:
     )
 
 
+def log_days(key: str) -> list[str]:
+    """The days a fetch_log key covers: one, a range, or none ("static", "id:101")."""
+    first, _, last = key.partition("..")
+    try:
+        if not re.fullmatch(r"\d{4}-\d\d-\d\d", first):
+            return []
+        return [d.isoformat() for d in date_range(date.fromisoformat(first), date.fromisoformat(last or first))]
+    except ValueError:
+        return []
+
+
+def failures(conn) -> dict[tuple[str, str], tuple[str, set[str]]]:
+    """What failed last time it was tried: {(data set, day or "id:…"): (the last
+    run that tried it, the dates it has failed on since it last worked)}.
+    The least recently tried comes first. A 404 means there was nothing there."""
+    out: dict[tuple[str, str], tuple[str, set[str]]] = {}
+    for run_at, metric, key, status in conn.execute("SELECT run_at, metric, date_key, status FROM fetch_log ORDER BY rowid"):
+        for item in ([key] if key.startswith("id:") else log_days(key)):
+            _, dates = out.pop((metric, item), (None, set()))
+            if status not in ("ok", "empty", "http_404"):
+                out[(metric, item)] = (run_at, dates | {run_at[:10]})
+    return out
+
+
+def windows(days, max_days: int) -> list[tuple[date, date]]:
+    """Days, in any order, as the fewest (first, last) requests of up to max_days."""
+    out: list[tuple[date, date]] = []
+    for day in sorted(days):
+        if out and (day - out[-1][1]).days == 1 and (day - out[-1][0]).days < max_days:
+            out[-1] = (out[-1][0], day)
+        else:
+            out.append((day, day))
+    return out
+
+
+def longest(name: str) -> int:
+    """The most days one request for this data set can cover."""
+    metric = METRICS_BY_NAME.get(name)
+    return 1 if metric and metric.kind == "daily" else metric.max_days if metric else RECENT_DAYS
+
+
+def missed(conn, names, run_at: str) -> list[tuple[str, date, date]]:
+    """Requests from earlier syncs that failed and are worth trying again, as
+    (data set, first day, last day). The least recently tried come first."""
+    order: dict[tuple[str, date], int] = {}
+    for n, ((name, day), (last_run, dates)) in enumerate(failures(conn).items()):
+        if name in names and not day.startswith("id:") and last_run != run_at and len(dates) < GIVE_UP_DAYS:
+            order[(name, date.fromisoformat(day))] = n
+    found = [(name, *w) for name in {n for n, _ in order}
+             for w in windows([d for n, d in order if n == name], longest(name))]
+    return sorted(found, key=lambda f: order[(f[0], f[1])])
+
+
 # ---------------------------------------------------------------- writes
 #
 # Every row carries observed_at: when its source produced the value (the
@@ -494,7 +578,13 @@ def store(conn, metric: str, date_key: str, payload, observed_at: str | None = N
     observed_at = observed_at or now_iso()
     upsert_raw(conn, metric, date_key, payload, observed_at)
     rows = 0
-    for record_date, record in split_records(payload, date_key):
+    records = split_records(payload, date_key)
+    # Garmin also sends the last weigh-in before the dates asked for. It's that
+    # day's latest, so it's saved on its own day.
+    before = payload.get("previousDateWeight") if metric == "weight" and isinstance(payload, dict) else None
+    if isinstance(before, dict) and log_days(str(before.get("calendarDate"))):
+        records = [(before["calendarDate"], {"latestWeight": before}), *records]
+    for record_date, record in records:
         flat = flatten(record)
         for target, parts in DERIVED_FIELDS.items():
             vals = [flat.get(k) for k in parts]
@@ -636,6 +726,10 @@ class ConnectionLost(Exception):
     day would mean it's never fetched."""
 
 
+class KeepsFailing(Exception):
+    """So much of the older data failed in a row that carrying on is pointless."""
+
+
 class Throttle:
     """Every Garmin call goes through here: paced by the RateLimiter before it is
     sent, and retried with exponential backoff if Garmin still answers 429 or a
@@ -650,15 +744,15 @@ class Throttle:
         self.limiter = limiter
         self.backoffs = 0
 
-    def call(self, fn):
+    def call(self, fn, tries: int = 6):
         delay = 5.0
-        for attempt in range(6):
+        for attempt in range(tries):
             if self.limiter:
                 self.limiter.acquire()
             try:
                 return fn()
             except HttpError as exc:
-                if exc.status_code not in self.RETRYABLE or attempt == 5:
+                if exc.status_code not in self.RETRYABLE or attempt + 1 == tries:
                     raise
                 self.backoffs += 1
                 if self.limiter:
@@ -672,7 +766,7 @@ class Throttle:
             except requests.RequestException as exc:
                 # Only the error's name is logged: its text can hold full addresses.
                 problem = type(exc).__name__
-                if attempt + 1 >= self.CONNECTION_TRIES:
+                if attempt + 1 >= min(tries, self.CONNECTION_TRIES):
                     if isinstance(exc, requests.JSONDecodeError):
                         raise GarminPersonalApiError("Garmin's reply couldn't be read") from exc
                     raise ConnectionLost(problem) from exc
@@ -687,8 +781,10 @@ class Throttle:
 
 
 def pull_metric(conn, client, metric: Metric, start: date, end: date,
-                run_at: str, throttle: "Throttle", counts: Counter) -> None:
-    """Pull one metric, swallowing per-request failures."""
+                run_at: str, throttle: "Throttle", counts: Counter, tries: int = 6) -> bool:
+    """Pull one metric, swallowing per-request failures. Returns whether every
+    request worked. The ones that didn't are tried again by later syncs."""
+    worked = True
     if metric.kind == "range":
         jobs = []
         window_start = start
@@ -710,8 +806,9 @@ def pull_metric(conn, client, metric: Metric, start: date, end: date,
 
     for date_key, call in jobs:
         try:
-            payload = throttle.call(call)
+            payload = throttle.call(call, tries)
         except HttpError as exc:
+            worked = worked and exc.status_code == 404
             # 404 just means "nothing recorded that day" for most endpoints.
             level = LOG.debug if exc.status_code in (204, 404) else LOG.warning
             level("%s %s -> HTTP %s", metric.name, date_key, exc.status_code)
@@ -721,6 +818,7 @@ def pull_metric(conn, client, metric: Metric, start: date, end: date,
             throttle.wait()
             continue
         except GarminPersonalApiError as exc:
+            worked = False
             LOG.warning("%s %s -> %s", metric.name, date_key, exc)
             log_fetch(conn, run_at, metric.name, date_key, "error", str(exc)[:500])
             counts[f"{metric.name}:error"] += 1
@@ -737,44 +835,133 @@ def pull_metric(conn, client, metric: Metric, start: date, end: date,
 
         conn.commit()
         throttle.wait()
+    return worked
+
+
+def retry_missed(conn, client, selected: list[Metric], activities: bool,
+                 run_at: str, throttle: "Throttle", counts: Counter) -> None:
+    """Try again what failed in earlier syncs. Without this, a day that failed
+    was skipped for good as soon as a later day worked."""
+    chosen = {m.name: m for m in selected}
+    names = {*chosen, ACTIVITY_LIST} if activities else set(chosen)
+    failed: Counter = Counter()
+    for name, first, last in missed(conn, names, run_at)[:MAX_RETRIES]:
+        if failed[name] >= ENOUGH_FAILURES:
+            continue
+        if name == ACTIVITY_LIST:
+            worked = pull_activities(conn, client, first, last, run_at, None, throttle, counts, QUICK_TRIES)
+        else:
+            worked = pull_metric(conn, client, chosen[name], first, last, run_at, throttle, counts, QUICK_TRIES)
+        failed[name] = 0 if worked else failed[name] + 1
+        counts["earlier failures:" + ("filled in" if worked else "still failing")] += 1
+
+
+def settled(conn) -> dict[str, set[str]]:
+    """The days of each data set that won't change any more. An answer from
+    soon after a day isn't final, even an empty one, because data can arrive late."""
+    out: dict[str, set[str]] = {}
+    for run_at, metric, key, status in conn.execute("SELECT run_at, metric, date_key, status FROM fetch_log"):
+        days = log_days(key) if status in ("ok", "empty", "http_404", *REFUSED) else []
+        if days:
+            final = (date.fromisoformat(run_at[:10]) - timedelta(days=RECHECK_DAYS)).isoformat()
+            out.setdefault(metric, set()).update(d for d in days if d <= final)
+    for (metric, day), (_, dates) in failures(conn).items():
+        if len(dates) >= GIVE_UP_DAYS:
+            out.setdefault(metric, set()).add(day)
+    return out
+
+
+def older_jobs(conn, names, start: date, end: date) -> list[tuple[str, date, date]]:
+    """The requests still needed for a period, as (data set, first day, last
+    day). Newest first, so the most useful data arrives first, and worked out
+    from what's already saved, so it can be stopped and carried on.
+
+    The data sets take turns, so one that always fails can't look like Garmin
+    not working at all."""
+    have = settled(conn)
+    daily = [n for n in names if longest(n) == 1]
+    jobs = []
+    while start <= end:
+        first = max(start, end - timedelta(days=OLDER_BLOCK_DAYS - 1))
+        days = list(date_range(first, end))
+        for name in names:
+            if name not in daily:
+                jobs += [(name, *w) for w in windows([d for d in days if d.isoformat() not in have.get(name, ())], longest(name))]
+        jobs += [(name, day, day) for day in reversed(days) for name in daily if day.isoformat() not in have.get(name, ())]
+        end = first - timedelta(days=1)
+    return jobs
+
+
+def older_names(selected: list[Metric], activities: bool = True) -> list[str]:
+    """What older data includes. Settings such as zones don't belong to a day."""
+    return [m.name for m in selected if m.kind != "once"] + ([ACTIVITY_LIST] if activities else [])
+
+
+def pull_older(conn, client, selected: list[Metric], activities: bool, start: date, end: date,
+               run_at: str, throttle: "Throttle", counts: Counter) -> None:
+    """Fetch data from before the days a normal sync covers, then the files and
+    details of every workout that's missing them."""
+    chosen = {m.name: m for m in selected}
+    jobs = older_jobs(conn, older_names(selected, activities), start, end)
+    in_a_row = 0
+    for n, (name, first, last) in enumerate(jobs, 1):
+        if name == ACTIVITY_LIST:
+            worked = pull_activities(conn, client, first, last, run_at, None, throttle, counts, OLDER_TRIES)
+            mark_duplicates(conn)               # now, in case it's stopped before the end
+        else:
+            worked = pull_metric(conn, client, chosen[name], first, last, run_at, throttle, counts, OLDER_TRIES)
+        in_a_row = 0 if worked else in_a_row + 1
+        if in_a_row >= OLDER_FAILURES:
+            raise KeepsFailing
+        if n % 25 == 0 or n == len(jobs):
+            LOG.info("older data: %d of %d requests done, back to %s", n, len(jobs), first)
+    while activities and pull_routes(conn, client, run_at, throttle, counts):
+        pass
 
 
 def pull_activities(conn, client, start: date, end: date, run_at: str,
-                    max_activities: int, throttle: "Throttle", counts: Counter) -> None:
-    batch, offset = 100, 0
-    while offset < max_activities:
-        limit = min(batch, max_activities - offset)
+                    max_activities: int | None, throttle: "Throttle", counts: Counter, tries: int = 6) -> bool:
+    """List the workouts in a period. Returns whether all of them were listed.
+
+    Garmin leaves out the legs of a multisport workout unless they're asked
+    for, which the SDK's own search can't do."""
+    period, offset, seen, status = f"{start}..{end}", 0, set(), "ok"
+    while True:
+        limit = min(100, max_activities - len(seen)) if max_activities else 100
+        if limit <= 0:
+            status = "partial"
+            LOG.warning("activities: stopped at %s, so there may be more", len(seen))
+            break
+        params = {"start": offset, "limit": limit, "startDate": start.isoformat(), "endDate": end.isoformat(),
+                  "excludeChildren": "false"}
         try:
-            page = throttle.call(lambda: client.search_activities(
-                start=offset,
-                limit=limit,
-                start_date=start.isoformat(),
-                end_date=end.isoformat(),
-            ))
+            page = throttle.call(lambda params=params: client.get(
+                "/activitylist-service/activities/search/activities", params=params), tries)
         except (HttpError, GarminPersonalApiError) as exc:
             LOG.warning("activities offset %s -> %s", offset, exc)
-            log_fetch(conn, run_at, "activities", str(offset), "error", str(exc)[:500])
-            return
+            log_fetch(conn, run_at, ACTIVITY_LIST, period, "error", str(exc)[:500])
+            conn.commit()
+            return False
 
-        if not page:
-            break
         if isinstance(page, dict):
-            page = page.get("activityList") or page.get("activities") or []
-
-        for activity in page:
-            if isinstance(activity, dict):
-                store_activity(conn, activity)
-                counts["activities:ok"] += 1
+            page = page.get("activityList") or page.get("activities")
+        found = [a for a in page or [] if isinstance(a, dict)]
+        for activity in found:
+            store_activity(conn, activity)
         conn.commit()
-        LOG.info("activities: stored %s (offset %s)", len(page), offset)
-
-        if len(page) < limit:
+        # Only a page with nothing new is the end: Garmin may return fewer than it was asked for.
+        new = {a.get("activityId") for a in found} - seen
+        if not new:
             break
-        offset += limit
+        seen |= new
+        counts["activities:ok"] += len(new)
+        LOG.info("activities: stored %s (offset %s)", len(found), offset)
+        offset += len(page)
         throttle.wait()
 
-    log_fetch(conn, run_at, "activities", f"{start}..{end}", "ok",
-              f"{counts['activities:ok']} activities")
+    log_fetch(conn, run_at, ACTIVITY_LIST, period, status, f"{len(seen)} activities")
+    conn.commit()
+    return status == "ok"
 
 
 def enrich_activity(conn, activity_id: int) -> None:
@@ -810,6 +997,17 @@ def original_folder(conn) -> Path | None:
     return Path(path).parent / "fit" if path else None
 
 
+ORIGINALS = ("zip", "fit", "tcx", "gpx")
+
+
+def kind_of(blob: bytes) -> str:
+    """The kind of file a download is, from what's in it."""
+    start = blob[:2000].lstrip()
+    if start[:1] != b"<":
+        return "zip" if blob[:2] == b"PK" else "fit"
+    return "tcx" if b"TrainingCenterDatabase" in start else "gpx"
+
+
 def keep_original(conn, activity_id: int, blob: bytes) -> None:
     folder = original_folder(conn)
     if folder is None:
@@ -818,14 +1016,14 @@ def keep_original(conn, activity_id: int, blob: bytes) -> None:
         folder.mkdir(exist_ok=True)
         part = folder / f"{activity_id}.part"
         part.write_bytes(blob)
-        part.replace(folder / f"{activity_id}.{'zip' if blob[:2] == b'PK' else 'fit'}")
+        part.replace(folder / f"{activity_id}.{kind_of(blob)}")
     except OSError as exc:                  # a full disk mustn't stop the sync
         LOG.warning("couldn't keep the original of %s: %s", activity_id, exc)
 
 
 def kept_original(conn, activity_id: int) -> bytes | None:
     folder = original_folder(conn)
-    for ext in ("zip", "fit"):
+    for ext in ORIGINALS:
         try:
             return (folder / f"{activity_id}.{ext}").read_bytes() if folder else None
         except OSError:
@@ -833,14 +1031,42 @@ def kept_original(conn, activity_id: int) -> bytes | None:
     return None
 
 
-def read_download(activity_id: int, blob: bytes) -> tuple[dict | None, dict | None, str | None]:
+def leg_of(conn, activity_id: int) -> tuple[int, float, float] | None:
+    """(the whole workout's id, start, end) if this is one leg of a multisport workout."""
+    row = conn.execute("SELECT payload, start_time_gmt, duration_s FROM activities WHERE activity_id = ?", (activity_id,)).fetchone()
+    try:
+        info = json.loads(row[0])
+        parent, seconds = info.get("parentId"), info.get("elapsedDuration") or row[2]
+        start = datetime.strptime(row[1][:19].replace("T", " "), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+        return (int(parent), start, start + seconds) if parent and seconds else None
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def read_download(activity_id: int, blob: bytes, leg: tuple[int, float, float] | None = None,
+                  ) -> tuple[dict | None, dict | None, str | None]:
     """(map and track, sensor analysis, file name) from a downloaded activity.
-    Any of them can be None, and a damaged file is logged, never fatal."""
+    Any of them can be None, and a damaged file is logged, never fatal.
+
+    Garmin might send the whole race's file for one of its legs. Then only the
+    heart rate during that leg is used, because it means the same in any sport."""
+    def whole_race(points: list[dict]) -> bool:
+        times = [p["t"] for p in points if p.get("t") is not None]
+        return bool(leg and times) and (min(times) < leg[1] - training.EDGE or max(times) > leg[2] + training.EDGE)
+
     def read(name: str, data: bytes):
         if name.lower().endswith(".gpx"):
-            points = routes.parse_gpx(data)
-            return routes.process_track(points), analysis.analyse(points), name
-        fit = routes.read_fit(data)
+            fit = {"points": routes.parse_gpx(data), "pauses": None, "sports": 1}
+        elif name.lower().endswith(".tcx"):
+            points, sports = routes.read_tcx(data)
+            fit = {"points": points, "pauses": None, "sports": sports}
+        else:
+            fit = routes.read_fit(data)
+        if whole_race(fit["points"]):
+            during = [{"t": p["t"], "hr": p.get("hr")} for p in fit["points"] if p.get("t") is not None and leg[1] <= p["t"] <= leg[2]]
+            return None, analysis.analyse(during, pauses=fit["pauses"]), name
+        if "session" not in fit:
+            return routes.process_track(fit["points"]), analysis.analyse(fit["points"], sports=fit["sports"]), name
         result = analysis.analyse(fit["points"], pauses=fit["pauses"], lengths=fit["lengths"],
                                   session=fit["session"], meter=fit["meter"], sports=fit["sports"])
         return routes.process_track(fit["points"], fit["pauses"]), result, name
@@ -848,10 +1074,10 @@ def read_download(activity_id: int, blob: bytes) -> tuple[dict | None, dict | No
     try:
         try:
             with zipfile.ZipFile(io.BytesIO(blob)) as z:
-                member = next((m for m in z.namelist() if m.lower().endswith((".fit", ".gpx"))), None)
+                member = next((m for m in z.namelist() if m.lower().endswith((".fit", ".gpx", ".tcx"))), None)
                 return read(member, z.read(member)) if member else (None, None, None)
         except zipfile.BadZipFile:
-            return read("activity.fit", blob)           # some downloads are a bare FIT file
+            return read(f"activity.{kind_of(blob)}", blob)      # some downloads aren't zipped
     except Exception as exc:  # noqa: BLE001 - logged, never fatal
         LOG.warning("route %s unreadable: %s", activity_id, exc)
         return None, None, None
@@ -859,7 +1085,7 @@ def read_download(activity_id: int, blob: bytes) -> tuple[dict | None, dict | No
 
 def save_download(conn, activity_id: int, blob: bytes, counts: Counter, keep: bool = True) -> bool:
     """Work out and save everything from one activity's file. Returns whether it could be read."""
-    track, result, name = read_download(activity_id, blob)
+    track, result, name = read_download(activity_id, blob, leg_of(conn, activity_id))
     if keep and name:
         keep_original(conn, activity_id, blob)
     routes.store_route(conn, activity_id, "garmin", name, track)
@@ -870,14 +1096,16 @@ def save_download(conn, activity_id: int, blob: bytes, counts: Counter, keep: bo
 
 
 def to_redo(conn) -> list[int]:
-    """Garmin activities whose sensors haven't been worked out by this version.
-    Newest first. Apple's (negative ids) come from its export instead."""
+    """Garmin activities whose sensors haven't been worked out by this version,
+    or whose file an earlier version couldn't read, such as a TCX. Newest
+    first. Apple's (negative ids) come from its export instead."""
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='activity_analysis'").fetchone():
         return [r[0] for r in conn.execute("SELECT activity_id FROM activities WHERE activity_id > 0 ORDER BY start_time_local DESC")]
     return [r[0] for r in conn.execute(
         "SELECT a.activity_id FROM activities a LEFT JOIN activity_analysis x ON x.activity_id = a.activity_id"
-        " WHERE a.activity_id > 0 AND (x.calc_version IS NULL OR x.calc_version < ?)"
-        " ORDER BY a.start_time_local DESC", (analysis.CALC_VERSION,))]
+        " WHERE a.activity_id > 0 AND (x.calc_version IS NULL OR x.calc_version < ? OR (x.file IS NULL AND 'id:' || a.activity_id"
+        " NOT IN (SELECT date_key FROM fetch_log WHERE metric = ? AND status IN ('ok', 'empty'))))"
+        " ORDER BY a.start_time_local DESC", (analysis.CALC_VERSION, FILE))]
 
 
 def redo_workouts(conn, client, throttle: "Throttle", counts: Counter) -> None:
@@ -897,7 +1125,8 @@ def redo_workouts(conn, client, throttle: "Throttle", counts: Counter) -> None:
                 LOG.warning("workout %s -> %s", activity_id, exc)
                 counts["workouts:error"] += 1
                 continue
-        save_download(conn, activity_id, blob, counts, keep=fetched)
+        read = save_download(conn, activity_id, blob, counts, keep=fetched)
+        log_fetch(conn, now_iso(), FILE, f"id:{activity_id}", "ok" if read else "empty")
         conn.commit()
         LOG.info("workout %d of %d", n, min(len(todo), MAX_ROUTE_DOWNLOADS))
         if fetched:
@@ -905,38 +1134,75 @@ def redo_workouts(conn, client, throttle: "Throttle", counts: Counter) -> None:
     counts["workouts:still to do"] = len(to_redo(conn))
 
 
-def pull_routes(conn, client, run_at: str, throttle: "Throttle", counts: Counter) -> None:
-    """Fetch the recording of each Garmin activity that doesn't have one yet."""
-    todo = [r[0] for r in conn.execute(
-        "SELECT a.activity_id FROM activities a"
-        " LEFT JOIN routes r ON r.activity_id = a.activity_id"
-        " WHERE a.activity_id > 0 AND r.activity_id IS NULL"
-        " ORDER BY a.start_time_local DESC LIMIT ?", (MAX_ROUTE_DOWNLOADS,))]
-    for activity_id in todo:
-        try:
-            blob = throttle.call(lambda: client.download_activity(activity_id))
-        except (HttpError, GarminPersonalApiError) as exc:
-            LOG.warning("route %s -> %s", activity_id, exc)
-            counts["routes:error"] += 1
-            continue
-        save_download(conn, activity_id, blob, counts)
-
-        # Full activity record (splits, measurements) and any structured
-        # workout performed during it. Kept verbatim in raw_json.
-        for metric, fetch in (("activity_detail", client.get_activity),
-                              ("activity_workouts", client.get_activity_workouts)):
-            try:
-                payload = throttle.call(lambda: fetch(activity_id))
-            except (HttpError, GarminPersonalApiError) as exc:
-                LOG.debug("%s %s -> %s", metric, activity_id, exc)
+def unfinished(conn, run_at: str) -> list[tuple[int, list[str]]]:
+    """Garmin workouts still missing something, and what. Ones never tried come
+    first, newest first, then the least recently tried, so a few that keep
+    failing can't block the rest."""
+    failed = failures(conn)
+    place = {item: n for n, item in enumerate(failed, 1)}
+    answered = set(conn.execute("SELECT metric, date_key FROM fetch_log WHERE date_key LIKE 'id:%'"
+                                " AND status IN ('ok', 'empty', 'http_404')"))
+    saved = set(conn.execute("SELECT metric, date_key FROM raw_json WHERE metric IN (?, ?)", (DETAIL, WORKOUTS)))
+    saved |= {(FILE, str(r[0])) for r in conn.execute("SELECT activity_id FROM routes")}
+    out = []
+    for (activity_id,) in conn.execute("SELECT activity_id FROM activities WHERE activity_id > 0 ORDER BY start_time_local DESC"):
+        parts, tried = [], 0
+        for part in (FILE, DETAIL, WORKOUTS):
+            item = (part, f"id:{activity_id}")
+            last_run, dates = failed.get(item, ("", ()))
+            if (part, str(activity_id)) in saved or (item in answered and item not in failed) \
+                    or last_run == run_at or len(dates) >= GIVE_UP_DAYS:
                 continue
-            if payload:
-                upsert_raw(conn, metric, str(activity_id), payload, now_iso())
-                counts[f"{metric}:ok"] += 1
+            parts.append(part)
+            tried = max(tried, place.get(item, 0))
+        if parts:
+            out.append((tried, activity_id, parts))
+    return [(activity_id, parts) for _, activity_id, parts in sorted(out, key=lambda o: o[0])]
+
+
+def pull_routes(conn, client, run_at: str, throttle: "Throttle", counts: Counter) -> int:
+    """Fetch what Garmin workouts are still missing: the recording, the full
+    record (splits, measurements) and any structured workout. Each part is
+    asked for separately, so one that fails doesn't lose the others. Returns how
+    many workouts got something."""
+    fetch = {FILE: client.download_activity, DETAIL: client.get_activity, WORKOUTS: client.get_activity_workouts}
+    progress, in_a_row = 0, 0
+    for activity_id, parts in unfinished(conn, run_at)[:MAX_ROUTE_DOWNLOADS]:
+        if in_a_row >= NOT_WORKING:
+            LOG.warning("Garmin keeps failing, so the remaining workouts will wait for the next sync")
+            break
+        got_any = False
+        for part in parts:
+            payload, status = None, "empty"
+            try:
+                payload = throttle.call(lambda part=part: fetch[part](activity_id))
+            except HttpError as exc:
+                status = f"http_{exc.status_code}"
+            except GarminPersonalApiError:
+                status = "error"
+            if part == FILE and status in ("http_400", "http_403", "http_404"):
+                # One leg may have no file of its own. Another's may just not be ready yet.
+                leg = leg_of(conn, activity_id)
+                payload = kept_original(conn, leg[0]) if leg else None
+                status = "empty" if payload else "no_file"
+            in_a_row = in_a_row + 1 if status == "error" or status in {f"http_{s}" for s in throttle.RETRYABLE} else 0
+            if status != "empty":
+                LOG.log(logging.WARNING if part == FILE else logging.DEBUG, "%s %s -> %s", part, activity_id, status)
+                counts["routes:error" if part == FILE else f"{part}:error"] += 1
+            elif payload and part == FILE:
+                status = "ok" if save_download(conn, activity_id, payload, counts) else "empty"
+            elif payload:
+                upsert_raw(conn, part, str(activity_id), payload, now_iso())
+                counts[f"{part}:ok"] += 1
+                status = "ok"
+            got_any = got_any or status in ("ok", "empty")
+            log_fetch(conn, run_at, part, f"id:{activity_id}", status)
+            conn.commit()
             throttle.wait()
         enrich_activity(conn, activity_id)   # no-op when there's no detail
         conn.commit()
-        throttle.wait()
+        progress += got_any
+    return progress
 
 
 # --------------------------------------------------------------------------
@@ -1021,8 +1287,11 @@ def parse_args(argv=None):
     parser.add_argument("--redo-workouts", action="store_true",
                         help="Only work out old activities again, up to "
                              f"{MAX_ROUTE_DOWNLOADS} at a time, downloading those that weren't kept")
-    parser.add_argument("--max-activities", type=int, default=500,
-                        help="Cap on activities fetched")
+    parser.add_argument("--older", action="store_true",
+                        help="Only fetch what's missing from --start to --end (by default, "
+                             f"up to {RECENT_DAYS} days ago), newest first. It can be stopped and carried on")
+    parser.add_argument("--max-activities", type=int, default=0,
+                        help="Stop listing activities after this many (0 = no limit)")
     parser.add_argument("--rate-per-minute", type=float,
                         default=float(os.environ.get("GARMIN_RATE_PER_MINUTE", 90)),
                         help="Steady request rate to Garmin")
@@ -1055,7 +1324,10 @@ def main(argv=None) -> int:
             print(f"{metric.name:32} {metric.kind:6} {flag}")
         return 0
 
-    end = date.fromisoformat(args.end) if args.end else date.today()
+    if args.older and not args.start:
+        sys.exit("--older needs --start")
+    end = (date.fromisoformat(args.end) if args.end
+           else date.today() - timedelta(days=RECENT_DAYS if args.older else 0))
     start = (date.fromisoformat(args.start) if args.start
              else end - timedelta(days=args.days - 1))
     if start > end:
@@ -1102,25 +1374,31 @@ def main(argv=None) -> int:
         sys.exit(f"Could not reach Garmin ({type(exc).__name__}). Check the internet connection.")
 
     conn = init_db(Path(args.db))
-    run_at = now_iso()
+    run_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")    # tells this run from any other
     counts: Counter = Counter()
 
     try:
-        limiter = RateLimiter(conn, args.rate_per_minute, args.rate_per_hour, args.rate_burst)
+        per_hour = max(1, int(args.rate_per_hour * OLDER_SHARE)) if args.older else args.rate_per_hour
+        limiter = RateLimiter(conn, args.rate_per_minute, per_hour, args.rate_burst)
         throttle = Throttle(args.pause, limiter)
         order = {"once": 0, "range": 1, "daily": 2}
         with GarminPersonalApiClient(token.access_token) as client:
             if args.redo_workouts:
                 redo_workouts(conn, client, throttle, counts)
                 selected = []
+            elif args.older:
+                pull_older(conn, client, selected, not args.no_activities, start, end, run_at, throttle, counts)
+                selected = []
             for metric in sorted(selected, key=lambda m: order[m.kind]):
                 pull_metric(conn, client, metric, start, end, run_at, throttle, counts)
-            if not args.no_activities and not args.redo_workouts:
+            if not args.redo_workouts and not args.older:
+                retry_missed(conn, client, selected, not args.no_activities, run_at, throttle, counts)
+            if not args.no_activities and not args.redo_workouts and not args.older:
                 pull_activities(conn, client, start, end, run_at,
                                 args.max_activities, throttle, counts)
                 pull_routes(conn, client, run_at, throttle, counts)
         print(f"\n  rate limiter: {limiter.requests} requests at up to "
-              f"{args.rate_per_minute:.0f}/min, {limiter.hour_count}/{args.rate_per_hour} used"
+              f"{args.rate_per_minute:.0f}/min, {limiter.hour_count}/{per_hour} used"
               f" this hour, {limiter.waited:.0f}s spent pacing", file=sys.stderr)
         if throttle.backoffs:
             print(f"  Garmin still answered 429 {throttle.backoffs}x — rate halved for 10 min",
@@ -1129,6 +1407,10 @@ def main(argv=None) -> int:
     except ConnectionLost as exc:
         conn.commit()
         sys.exit(f"Lost the connection to Garmin ({exc}). What arrived is saved, and the next sync"
+                 " carries on from here.")
+    except KeepsFailing:
+        conn.commit()
+        sys.exit("Garmin kept failing, so this stopped. What arrived is saved. Try again later, and it"
                  " carries on from here.")
 
     marked = mark_duplicates(conn)

@@ -120,6 +120,41 @@ class BrokenConnections(CommandTest):
         self.assertIn("Could not reach Garmin", self.sync(ok=False))
 
 
+class MissedData(CommandTest):
+    """Data that syncs used to miss, with the real command and Garmin's real SDK."""
+
+    def setUp(self):
+        super().setUp()
+        self.garmin = FakeGarmin()
+        self.addCleanup(self.garmin.stop)
+
+    def sync(self, *args):
+        return self.run_app("pull.py", "--db", str(self.db), *(args or DAYS), env=self.garmin.env)
+
+    def test_the_next_sync_fills_in_a_day_that_failed(self):
+        self.garmin.fail = {"/hrv-service/hrv/2026-02-27": [400]}
+        self.sync("--start", "2026-02-26", "--end", "2026-03-01")
+        self.assertEqual(len(self.garmin.paths("/hrv-service/hrv/2026-02-27")), 1)
+        self.sync("--start", "2026-03-01", "--end", "2026-03-01")
+        self.assertEqual(len(self.garmin.paths("/hrv-service/hrv/2026-02-27")), 2)
+        self.sync("--start", "2026-03-01", "--end", "2026-03-01")
+        self.assertEqual(len(self.garmin.paths("/hrv-service/hrv/2026-02-27")), 2, "once it works, it's finished")
+
+    def test_details_that_failed_arrive_next_time(self):
+        self.garmin.fail = {"/activity-service/activity/101": [400]}
+        self.sync()
+        self.assertEqual(self.rows("SELECT max_hr FROM activities"), [(None,)])
+        self.sync()
+        self.assertEqual(self.rows("SELECT max_hr FROM activities"), [(181,)])
+        self.assertEqual(len(self.garmin.paths("/download-service/")), 1)
+
+    def test_triathlon_legs_arrive(self):
+        self.garmin.legs = [{"activityId": 102, "parentId": 101, "activityType": {"typeKey": "cycling"},
+                             "startTimeLocal": "2026-03-01 07:01:00", "duration": 60.0}]
+        self.sync()
+        self.assertEqual(self.rows("SELECT activity_id, type FROM activities ORDER BY 1"), [(101, "running"), (102, "cycling")])
+
+
 class OddImportValues(ImportTest):
     """A malformed number in one workout stopped the whole import."""
 

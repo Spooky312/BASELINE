@@ -99,10 +99,10 @@ MAX_DAYS = 36500                  # 100 years: more than any history, and still 
 SYNC_COOLDOWN = int(os.environ.get("SYNC_COOLDOWN_SECONDS", "60"))
 RATE_PER_MINUTE = float(os.environ.get("GARMIN_RATE_PER_MINUTE", "90"))
 RATE_PER_HOUR = int(os.environ.get("GARMIN_RATE_PER_HOUR", "1500"))
-# Extra days to re-check before where the last sync left off. 0 = only the
-# day of the last sync (it was still in progress then) and everything after.
-SYNC_OVERLAP_DAYS = max(0, int(os.environ.get("SYNC_OVERLAP_DAYS", "0")))
-SYNC_MAX_AUTO_DAYS = 30
+# Once a day, this many days before where the last sync left off are checked
+# again, for data that arrived late. 0 = never.
+SYNC_OVERLAP_DAYS = pull_mod.RECHECK_DAYS
+SYNC_MAX_AUTO_DAYS = pull_mod.RECENT_DAYS
 _last_sync = {"started": 0.0}
 
 
@@ -270,9 +270,18 @@ SERIES = {
     "stress": {"fields": ["stress.avgLevel", "averageStressLevel"], "combine": "garmin",
                "unit": "", "label": "Stress", "group": "Recovery", "lower_better": True,
                "changes_all_day": True},
-    "weight": {"fields": ["weightKg"], "combine": "garmin", "unit": "kg", "label": "Weight",
-               "group": "Body"},
+    # Weigh-ins are confirmed to be in kilograms, though Garmin's goals are in grams.
+    # Unlike HRV, every scale measures the same thing, so sources can be compared.
+    "weight": {"fields": ["latestWeight.weight", "weightKg"], "combine": "garmin", "unit": "kg", "label": "Weight",
+               "group": "Body", "any_source": True},
 }
+
+# Garmin sends each weigh-in twice. The Data page shows the day's latest, and
+# only the units that have been confirmed.
+BODY_FIELDS = {f"latestWeight.{key}": (label, unit) for key, label, unit in (
+    ("weight", "Weight", "kg"), ("bmi", "BMI", ""), ("bodyFat", "Body fat", ""), ("bodyWater", "Body water", ""),
+    ("boneMass", "Bone mass", ""), ("muscleMass", "Muscle mass", ""), ("physiqueRating", "Physique rating", ""),
+    ("visceralFat", "Visceral fat", ""), ("metabolicAge", "Metabolic age", ""))}
 
 # Field names that are bookkeeping rather than measurements.
 NOISE = re.compile(r"(PK|Pk|Id|Uuid|uuid|Version|version|Timestamp|timestamp|deviceId|"
@@ -316,7 +325,7 @@ def same_source(rows, spec, counters: bool = False) -> list:
     a usual range; `counters=True` splits them too, for comparisons across
     months where a switch of device would read as a trend (floors, for example:
     phones and watches count them very differently)."""
-    if not rows or (spec.get("combine") == "max" and not counters and not spec.get("per_device")):
+    if not rows or spec.get("any_source") or (spec.get("combine") == "max" and not counters and not spec.get("per_device")):
         return rows
     src = rows[-1][2]
     return [r for r in rows if r[2] == src]
@@ -336,8 +345,8 @@ def _spec_for(name: str | None, field: str | None, conn) -> dict | None:
     if name and name in SERIES:
         return dict(SERIES[name], key=name)
     if field:
-        row = conn.execute("SELECT label, unit FROM field_info WHERE field = ?",
-                           (field,)).fetchone() if _has_table(conn, "field_info") else None
+        row = BODY_FIELDS.get(field) or (conn.execute("SELECT label, unit FROM field_info WHERE field = ?",
+                                                      (field,)).fetchone() if _has_table(conn, "field_info") else None)
         unit = (row[1] if row else "") or ""
         return {"fields": [field], "combine": "raw", "unit": "bpm" if unit == "count/min" else unit,
                 "label": (row[0] if row and row[0] else field), "key": "field:" + field}
@@ -572,13 +581,18 @@ def catalog(conn) -> dict:
     if _has_table(conn, "field_info"):
         info = {r[0]: (r[1], r[2], r[3]) for r in conn.execute(
             "SELECT field, label, unit, kind FROM field_info")}
+    info.update({field: (label, unit, None) for field, (label, unit) in BODY_FIELDS.items()})
     rows = conn.execute(
         "SELECT field, CASE WHEN metric='apple_health' THEN 'Apple Health' ELSE 'Garmin' END,"
         " COUNT(DISTINCT date_key), MIN(date_key), MAX(date_key)"
         " FROM daily_metrics WHERE value_num IS NOT NULL AND value_num <> 0"
-        " AND length(date_key) = 10 GROUP BY field, 2").fetchall()
+        " AND length(date_key) = 10 AND metric <> 'weight_all'"
+        f" AND (metric <> 'weight' OR field IN ({','.join('?' * len(BODY_FIELDS))})) GROUP BY field, 2",
+        list(BODY_FIELDS)).fetchall()
 
     def group_of(field: str) -> str:
+        if field in BODY_FIELDS:
+            return "Body"
         f = field.lower()
         for name, keys in (("Sleep", ("sleep",)),
                            ("Heart", ("heart", "hrv", "pulse", "spo2", "respir", "vo2",
@@ -1241,13 +1255,18 @@ def activity_detail(conn, kind: str | None, days: int | None,
             where.append(f"substr(start_time_local,1,10) {op} ?")
             args.append(value)
     clause = " AND ".join(where)
+    # A multisport workout and its legs are the same distance and time, so a
+    # total that could include both leaves the whole one out.
+    once = clause if kind and kind != "all" else clause + (
+        " AND activity_id NOT IN (SELECT COALESCE(CASE WHEN json_valid(payload)"
+        " THEN json_extract(payload, '$.parentId') END, 0) FROM activities)")
     items = [_with_thumb(conn, _workout_row(r)) for r in conn.execute(
         f"SELECT {WORKOUT_COLS} FROM activities WHERE {clause}"
         f" ORDER BY start_time_local DESC LIMIT 500", args)]
     totals = conn.execute(
         f"SELECT COUNT(*), SUM(duration_s), SUM(distance_m), SUM(calories),"
         f" AVG(duration_s), MAX(duration_s), MAX(distance_m)"
-        f" FROM activities WHERE {clause}", args).fetchone()
+        f" FROM activities WHERE {once}", args).fetchone()
     return {
         "items": items,
         "filter": {"type": kind or "all", "days": days},
@@ -1296,9 +1315,9 @@ def resume_window(log: list[tuple[str, str]], today: date, overlap: int = 0,
                   max_days: int = SYNC_MAX_AUTO_DAYS) -> tuple[date, str]:
     """Where a routine sync should start: the newest day each Garmin data set
     was fetched successfully, taking the one furthest behind. That day is
-    fetched again because it was still in progress when it synced; days
-    before it are already final. A data set that has never synced, or a
-    long gap, falls back to the last max_days."""
+    fetched again because it was still in progress when it synced. `overlap`
+    adds days before it, whose data may have arrived late. A long gap, or never
+    having synced, falls back to the last max_days."""
     newest: dict[str, date] = {}
     for metric, key in log:
         try:
@@ -1314,7 +1333,7 @@ def resume_window(log: list[tuple[str, str]], today: date, overlap: int = 0,
     start = min(newest[behind], today) - timedelta(days=overlap)
     if start < floor:
         return floor, f"catching up the last {max_days} days"
-    return start, "from where the last sync left off"
+    return start, f"checking the last {overlap} days again for late data" if overlap else "from where the last sync left off"
 
 
 def local_today() -> date:
@@ -1328,20 +1347,28 @@ def local_today() -> date:
 def sync_window() -> tuple[date, date, str]:
     today = local_today()
     log: list[tuple[str, str]] = []
+    checked: list[tuple[str, str]] = []
     if DB_PATH.exists():
         conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
         try:
+            # Workouts are listed after everything else, so this means a sync got that far.
+            checked = conn.execute("SELECT run_at, date_key FROM fetch_log WHERE metric = ? AND status = 'ok' AND run_at >= ?",
+                                   (pull_mod.ACTIVITY_LIST, (today - timedelta(days=2)).isoformat())).fetchall()
             # Only data sets still being fetched (tried in the last 30 days) count,
             # so one that was dropped can't hold every sync back.
             recent = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(timespec="seconds")
             log = conn.execute("SELECT DISTINCT metric, date_key FROM fetch_log WHERE status IN ('ok', 'empty')"
-                               " AND metric <> 'apple_health' AND date_key GLOB '[0-9]*'"
+                               " AND metric NOT IN ('apple_health', 'activities') AND date_key GLOB '[0-9]*'"
                                " AND metric IN (SELECT metric FROM fetch_log WHERE run_at >= ?)", (recent,)).fetchall()
         except sqlite3.Error:
             log = []
         finally:
             conn.close()
-    start, why = resume_window(log, today, SYNC_OVERLAP_DAYS)
+    settings = autosync.load(DB_PATH)
+    enough = (today - timedelta(days=SYNC_OVERLAP_DAYS)).isoformat()
+    done = any(_local_day(datetime.fromisoformat(run), settings) == today.isoformat()
+               and key[:10] <= enough and key[-10:] == today.isoformat() for run, key in checked)
+    start, why = resume_window(log, today, 0 if done else SYNC_OVERLAP_DAYS)
     return start, today, why
 
 
@@ -1485,7 +1512,7 @@ def redo_state() -> dict:
         todo = pull_mod.to_redo(conn)
         out["garmin"] = len(todo)
         folder = DB_PATH.parent / "fit"
-        out["kept"] = sum((folder / f"{i}.{ext}").is_file() for i in todo for ext in ("zip", "fit")) if folder.is_dir() else 0
+        out["kept"] = sum((folder / f"{i}.{ext}").is_file() for i in todo for ext in pull_mod.ORIGINALS) if folder.is_dir() else 0
         newer = " AND a.activity_id NOT IN (SELECT activity_id FROM activity_analysis WHERE calc_version >= ?)" \
             if _has_table(conn, "activity_analysis") else ""
         out["apple"] = conn.execute(
@@ -1495,6 +1522,48 @@ def redo_state() -> dict:
     finally:
         conn.close()
     return out
+
+
+OLDEST = date(2000, 1, 1)
+
+
+def older_dates(text: str | None) -> tuple[date, date]:
+    """The period to fetch older data for. It ends where normal syncs begin,
+    and starts a year before that unless a date is given."""
+    end = local_today() - timedelta(days=pull_mod.RECENT_DAYS)
+    if text is None:
+        return end - timedelta(days=364), end
+    if not isinstance(text, str) or not _is_day(text) or not OLDEST <= date.fromisoformat(text) <= end:
+        raise ValueError(f"Choose a date from {OLDEST} to {end}.")
+    return date.fromisoformat(text), end
+
+
+def older_minutes(requests: int) -> int:
+    """Roughly how long that many requests take within the app's limits."""
+    if not requests:
+        return 0
+    per_hour = max(1, int(RATE_PER_HOUR * pull_mod.OLDER_SHARE))
+    full_hours = (requests - 1) // per_hour
+    return full_hours * 60 + math.ceil((requests - full_hours * per_hour) / RATE_PER_MINUTE)
+
+
+def older_state(text: str | None) -> dict:
+    """What fetching older data would still need to do."""
+    start, end = older_dates(text)
+    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True) if DB_PATH.exists() else None
+    try:
+        if conn is None or not _has_table(conn, "fetch_log") or not _has_table(conn, "routes"):
+            if conn:
+                conn.close()
+            conn = pull_mod.init_db(":memory:")
+        jobs = pull_mod.older_jobs(conn, pull_mod.older_names(pull_mod.METRICS), start, end)
+        workouts = pull_mod.unfinished(conn, "")
+    finally:
+        if conn:
+            conn.close()
+    requests = len(jobs)
+    return {"start": start.isoformat(), "end": end.isoformat(), "oldest": OLDEST.isoformat(), "requests": requests,
+            "workouts": len(workouts), "minutes": older_minutes(requests + sum(len(parts) for _, parts in workouts))}
 
 
 def backup_state() -> dict:
@@ -2707,6 +2776,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, payload)
             return
 
+        if path == "/api/older":
+            try:
+                self._json(200, older_state((parse_qs(route.query).get("start") or [None])[0]))
+            except ValueError as e:
+                self._json(400, {"error": str(e)})
+            return
+
         if path == "/api/state":
             try:
                 since = int((parse_qs(route.query).get("since") or ["0"])[0])
@@ -2792,6 +2868,32 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"ok": False, "message": str(e)})
                 return
             self._json(200, {"ok": True, "auto_sync": auto_sync_state()})
+            return
+
+        if path == "/api/older":
+            # Never automatic: this can make thousands of requests, so someone has to ask for it.
+            if not has_garmin_key():
+                self._json(409, {"ok": False, "message": "Add your Garmin key first."})
+                return
+            if JOB.running:
+                self._json(409, {"ok": False, "message": "Wait for the current sync or import to finish."})
+                return
+            try:
+                todo = older_state(self._read_json().get("start"))
+            except ValueError as e:
+                self._json(400, {"ok": False, "message": str(e)})
+                return
+            if not todo["requests"] and not todo["workouts"]:
+                self._json(200, {"ok": False, "message": "There's nothing left to fetch for those dates."})
+                return
+            try:
+                backup_mod.make_backup(DB_PATH, reason="older")
+            except Exception as e:  # noqa: BLE001 - without a backup, nothing is changed
+                self._json(500, {"ok": False, "message": f"Nothing was changed, because the backup failed: {e}"})
+                return
+            ok, message = JOB.start(["pull.py", "--db", str(DB_PATH), "--older", "--start", todo["start"], "--end", todo["end"]],
+                                    trigger="older")
+            self._json(200 if ok else 409, {"ok": ok, "message": message})
             return
 
         if path == "/api/redo-workouts":

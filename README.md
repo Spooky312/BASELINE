@@ -72,8 +72,9 @@ sent to the browser; `.env` and `data/` are never committed.
 
 Press **Sync** (bottom right). The first sync fetches the last 30 days and can
 take a few minutes. A notice tells you what came in. After that, Baseline
-syncs by itself every morning ([Automatic sync](#automatic-sync)), and each
-sync only fetches what's new.
+syncs by itself every morning ([Automatic sync](#automatic-sync)), fetching
+what's new and checking recent days again. For anything older, see
+[Older Garmin data](#older-garmin-data).
 
 ### 4. Bring in your Apple Health history
 
@@ -216,11 +217,15 @@ The engine room.
 - **Training** — kilometres or miles, and your maximum heart rate for each
   sport. Leave it empty if you're not sure: it's never guessed from your age.
   Pool swims always use the pool's own units.
+- **Older Garmin data** — gets data from before the last 30 days. See
+  [Older Garmin data](#older-garmin-data).
 - **Older workouts** — updates workouts saved before newer features. It asks
   before downloading from Garmin, makes a backup first, and does up to 40 at a time.
 - **Backups** — the copies kept, **Back up now**, and the off-machine copy's status.
 - **Display** — theme (system, light or dark), compact layout, and Customise
   for Today and Trends.
+- **Stop** — beside the sync log while a Garmin job is running. Everything
+  fetched so far is saved.
 
 Preferences like theme and card order are kept per browser.
 
@@ -232,7 +237,8 @@ Preferences like theme and card order are kept per browser.
 - **Every number shows its source** — Garmin, Apple Watch, iPhone or another app.
 - **Comparisons never mix devices.** Usual ranges, highlights, the usual week
   and the HRV and resting-HR methods compare a device only with itself, so a
-  new device isn't mistaken for a change in you.
+  new device isn't mistaken for a change in you. Weight is the exception,
+  because every scale measures the same thing. Scales can still differ a little.
 - **Methods are shown where they're used**, with their sources where there are
   any, who they were studied on and their limits.
 - **A value that's still changing says "so far".** Today's steps aren't compared
@@ -364,10 +370,43 @@ the time or turns it off.
 - **Failed?** It retries hourly, at most three times a day. After that it waits
   until the next day, but **Sync** still works.
 
-It works exactly like the Sync button: the same rate limits, only what's new,
+It works exactly like the Sync button: the same rate limits, the same days
 and a backup first. The container restarts with Docker
 (`restart: unless-stopped`), so the schedule survives reboots. `AUTO_SYNC=0`
 in `.env` turns the scheduler off completely.
+
+### Late data and failed requests
+
+A watch can upload days late, and you can add food or weight to a past day. So
+the first full sync each day also checks the 14 days before where the last one
+left off. Later syncs that day skip this. Anything added after that isn't picked
+up unless you raise `SYNC_OVERLAP_DAYS`, which changes the 14 for syncs and
+older data. A sync still never goes back more than 30 days.
+
+Requests that failed are tried again by later syncs, until they've failed on
+seven different days. A workout's file, details and structured workout are each
+tried again separately.
+
+### Older Garmin data
+
+A sync covers up to the last 30 days. For anything before that, or if you
+haven't synced for over 30 days, use **Sources → Older Garmin data**. Choose how
+far back to go, check the estimate, and confirm.
+
+- It gets the newest data first, then any missing workout files and details.
+- A year of daily data is about **3,500 requests, or a little over two hours**.
+  Workout downloads take extra time.
+- It makes a backup first. If the backup fails, nothing is downloaded.
+- **Stop** it whenever you like. Starting it again carries on from there.
+- Syncs, including the daily one, wait until it's finished or stopped. It uses
+  up to 80 % of the hourly limit, so there's room for a sync afterwards.
+- If ten requests in a row fail, it stops. Try again later.
+- It also checks days again if they were fetched less than 14 days afterwards,
+  because data could still have arrived late. Versions before this one often
+  stopped checking a day too soon.
+- Where Garmin and Apple both have a day, the usual rules decide which is used
+  ([Keeping them honest](#keeping-them-honest)), so some older numbers may
+  change from Apple's to Garmin's.
 
 ---
 
@@ -485,6 +524,18 @@ was added are fixed by importing again (**Sources → Re-import**).
 times. What arrived is saved. Sync again once you're back online, and it
 carries on from there.
 
+**Some Garmin days are missing.** First check they're in the Garmin Connect
+app. If they aren't, sync your watch. Then:
+
+- **From the last 30 days:** sync again, which also retries failed requests.
+- **From before that:** use [Older Garmin data](#older-garmin-data).
+- **Uploaded more than two weeks late:** those days already count as finished. Set
+  `SYNC_OVERLAP_DAYS` to more than the number of days they were late, run
+  `./start.sh --rebuild`, then do one of the above. You can remove it afterwards.
+
+**Older Garmin data says it's waiting.** It's reached its hourly limit, and
+carries on by itself when the hour is up. You can also stop it and carry on later.
+
 **The phone can't load the page at all.** Check Tailscale is on (phone and
 computer), the computer is awake, and Baseline is running. `tailscale serve
 status` on the computer should list port 8765.
@@ -506,10 +557,15 @@ aside, start again, then **Import** and **Sync**.
 **Garmin** — all 28 endpoints of Garmin's Personal API: daily summaries,
 steps, stress, Body Battery, sleep, HRV, heart rate, SpO₂, respiration, VO₂
 max, fitness age, hydration, weight (every entry), weight goals, food logs,
-wellness summaries, women's health, profile, heart-rate zones, activity types,
-your activities with full detail and structured workouts, and each activity's
-FIT file for the route. Each request respects the window Garmin documents for
-that endpoint.
+wellness summaries, women's health with cycle analysis, profile, heart-rate
+zones, activity types, and your activities. Each activity includes its details,
+any structured workout, and its file (FIT, TCX or GPX). Legs of multisport
+workouts are included. Each request stays within the limits Garmin documents.
+
+Optional settings keep their defaults, except for three that would leave data
+out: all weight entries, multisport legs and cycle analysis are turned on.
+Body Battery's extra highs and lows for parts of the day aren't asked for, but
+the readings Garmin sends are kept. Weight goals are saved but not shown.
 
 **Apple Health** — every record type in the export. Counters (steps, distance,
 energy, nutrition) are summed per day; readings (heart rate, walking speed,
@@ -560,8 +616,9 @@ activity goals, workout statistics and each workout's GPX route.
   distance is separate from outdoor, and sports' distances are never added together.
 
 > **Still being tested:** cycling, swimming and multisport have only been tested
-> with made-up files so far, not real recordings. Apple swim lengths and strokes
-> aren't read yet.
+> with made-up files so far, not real recordings. So have TCX files and multisport
+> legs. If Garmin sends the whole race's file for a leg, only that leg's heart rate
+> is used, so it has no map or power. Apple swim lengths and strokes aren't read yet.
 
 ### Methods used
 
@@ -600,10 +657,12 @@ Garmin doesn't publish its limits, so requests are paced before it objects:
   `GARMIN_RATE_PER_MINUTE` (90);
 - an **hourly cap** — `GARMIN_RATE_PER_HOUR` (1,500), shared across runs;
 - on a **429**, growing waits, and the rate halves for ten minutes;
-- **only what's new** — each sync starts from the newest day each data set was
-  fetched (that day again, since it was still in progress) through today in
-  your time zone, up to 30 days. Synced this morning → just today; synced
-  yesterday → yesterday and today. `SYNC_OVERLAP_DAYS` (0) re-checks extra days;
+- **only the days needed** — a sync starts from the newest day each data set was
+  fetched, and goes up to today in your time zone. That newest day is fetched
+  again, because it wasn't over yet. Once a day, the 14 days before it are too
+  ([why](#late-data-and-failed-requests)). It never goes back more than 30 days;
+- **a limited number of retries** — up to 100 earlier failures in each sync, and
+  two in a row leave that data set for the next one;
 - a **cooldown** on the Sync button — `SYNC_COOLDOWN_SECONDS` (60).
 
 ### Design
@@ -649,7 +708,7 @@ Set these in `.env`, then `./start.sh --rebuild`.
 | `GARMIN_PERSONAL_API_KEY` | — | Your Garmin key |
 | `AUTO_SYNC` | `1` | `0` turns the daily sync off completely |
 | `AUTO_SYNC_POLL_SECONDS` | `60` | How often the scheduler checks the clock |
-| `SYNC_OVERLAP_DAYS` | `0` | Extra days re-fetched before where the last sync left off |
+| `SYNC_OVERLAP_DAYS` | `14` | Days before the last sync that are checked again once a day for late data. `0` turns this off |
 | `SYNC_COOLDOWN_SECONDS` | `60` | Pause between syncs |
 | `GARMIN_RATE_PER_MINUTE` | `90` | Request pace |
 | `GARMIN_RATE_PER_HOUR` | `1500` | Hourly request cap |

@@ -39,6 +39,7 @@ Before you push, run the rest.
 | `tests/unit/` | One function at a time, including limits, time zones and damaged input | – | 1 s |
 | `tests/unit/lib.test.mjs` | The real `web/lib.js`: map tiles, distances, how numbers are shown | Node | 1 s |
 | `tests/unit/test_training.py`, `test_metrics.py`, `test_running.py`, `test_cycling.py`, `test_swimming.py`, `test_analysis.py` | Every training rule, mostly just inside, on and just outside its limits, with answers worked out by hand | – | 1 s |
+| `tests/unit/test_gaps.py` | Garmin data that syncs used to miss: late days, failed requests, long lists, missing workout parts, multisport legs, TCX files, older data and weight | – | 1 s |
 | `selftest.py` | The main calculations and storage, start to finish | – | 1 s |
 | `tests/integration/` | Real commands and a real server working together, and every made-up person | `FIXTURE_DIR` for some | 2 min |
 | `tests/test_api.py` | Every API page, and who may read and write | `FIXTURE_DIR` | 1 s |
@@ -86,6 +87,8 @@ supports. If you add a metric, `test_people.py` checks it for everyone. If it's 
 to a sport, add tests for who should and shouldn't see it.
 
 **Never put real data in these files, or use one person's data to set a limit.**
+Give Garmin data the same names and layout Garmin uses. One made-up cyclist's
+weight had Apple's name instead, which hid that Garmin weight wasn't used.
 
 ### What the integration tests cover
 
@@ -95,9 +98,12 @@ to a sport, add tests for who should and shouldn't see it.
   formats, damaged records, importing again and importing an older export.
 - **Syncs:** the real `pull.py` and Garmin's real SDK, talking to a stand-in
   Garmin on this computer (`fake_garmin.py`). It can refuse the key, answer
-  429, drop the connection or send nonsense.
+  429, drop the connection or send nonsense. It only lists a multisport workout's
+  legs when they're asked for, as Garmin does.
 - **The server:** first run with no data, syncing, cancelling, one job at a
-  time, the daily sync, uploads, and undoing a bad import from its backup.
+  time, the daily sync, uploads, and undoing a bad import from its backup. Older
+  data only starts when asked, makes a backup first, and can be stopped and
+  carried on to the end.
 
 ### How your data stays safe
 
@@ -208,3 +214,24 @@ the made-up people or looking at the pages. All are fixed.
 | Some chart labels were cut off | They fit, and the browser tests check them |
 | A test could import a real Apple Health export from `data/` into its temporary database | Tests import only the file they uploaded, and test servers don't look in the project's folders |
 | No made-up runner could get a critical speed, so the end-to-end test only checked "not enough data" | One now has fast efforts, and the test checks the exact result |
+
+### Missing Garmin data
+
+Found by comparing the app with Garmin's official API description. The app already
+made all 28 kinds of request, but that didn't mean it got all the data. All are fixed.
+
+| Bug | Now |
+|---|---|
+| An empty day counted as finished, so a late upload was missed | The 14 days before the last sync are checked again once a day |
+| A day that failed was skipped once a later day worked | Later syncs try it again |
+| Nothing older than 30 days could be fetched from the page | **Older Garmin data** gets it when asked, and can be stopped and carried on |
+| Lists stopped at 500 workouts, or at any page shorter than 100, but were recorded as complete | They carry on until nothing new arrives |
+| Workout details that failed weren't tried again, and workouts without a file never got any | Each part is asked for separately |
+| 40 downloads that kept failing blocked every older one | Workouts that haven't been tried come first, then the least recently tried |
+| Multisport legs weren't asked for | They are, and the race's distance still counts once |
+| TCX files couldn't be read and weren't kept | They're read and kept |
+| Garmin weight was saved but not used | The Weight metric and cycling use it |
+| Two syncs in the same second looked like one, so the second didn't retry failures | Start times are kept to the millisecond |
+| A workout ID such as `20150315` could be read as a date in the sync log | IDs are saved as `id:…` |
+| Long jobs "could be stopped", but there was no button | There's a **Stop** button |
+| While building Older Garmin data: reloading the page hid its **Stop** button, and changing the date left the old estimate's button on screen | Both are fixed and tested |
