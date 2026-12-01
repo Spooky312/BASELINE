@@ -99,10 +99,10 @@ MAX_DAYS = 36500                  # 100 years: more than any history, and still 
 SYNC_COOLDOWN = int(os.environ.get("SYNC_COOLDOWN_SECONDS", "60"))
 RATE_PER_MINUTE = float(os.environ.get("GARMIN_RATE_PER_MINUTE", "90"))
 RATE_PER_HOUR = int(os.environ.get("GARMIN_RATE_PER_HOUR", "1500"))
-# Extra days to re-check before where the last sync left off. 0 = only the
-# day of the last sync (it was still in progress then) and everything after.
-SYNC_OVERLAP_DAYS = max(0, int(os.environ.get("SYNC_OVERLAP_DAYS", "0")))
-SYNC_MAX_AUTO_DAYS = 30
+# Once a day, this many days before where the last sync left off are checked
+# again, for data that arrived late. 0 = never.
+SYNC_OVERLAP_DAYS = pull_mod.RECHECK_DAYS
+SYNC_MAX_AUTO_DAYS = pull_mod.RECENT_DAYS
 _last_sync = {"started": 0.0}
 
 
@@ -1296,9 +1296,9 @@ def resume_window(log: list[tuple[str, str]], today: date, overlap: int = 0,
                   max_days: int = SYNC_MAX_AUTO_DAYS) -> tuple[date, str]:
     """Where a routine sync should start: the newest day each Garmin data set
     was fetched successfully, taking the one furthest behind. That day is
-    fetched again because it was still in progress when it synced; days
-    before it are already final. A data set that has never synced, or a
-    long gap, falls back to the last max_days."""
+    fetched again because it was still in progress when it synced. `overlap`
+    adds days before it, whose data may have arrived late. A long gap, or never
+    having synced, falls back to the last max_days."""
     newest: dict[str, date] = {}
     for metric, key in log:
         try:
@@ -1314,7 +1314,7 @@ def resume_window(log: list[tuple[str, str]], today: date, overlap: int = 0,
     start = min(newest[behind], today) - timedelta(days=overlap)
     if start < floor:
         return floor, f"catching up the last {max_days} days"
-    return start, "from where the last sync left off"
+    return start, f"checking the last {overlap} days again for late data" if overlap else "from where the last sync left off"
 
 
 def local_today() -> date:
@@ -1328,20 +1328,28 @@ def local_today() -> date:
 def sync_window() -> tuple[date, date, str]:
     today = local_today()
     log: list[tuple[str, str]] = []
+    checked: list[tuple[str, str]] = []
     if DB_PATH.exists():
         conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
         try:
+            # Workouts are listed after everything else, so this means a sync got that far.
+            checked = conn.execute("SELECT run_at, date_key FROM fetch_log WHERE metric = ? AND status = 'ok' AND run_at >= ?",
+                                   (pull_mod.ACTIVITY_LIST, (today - timedelta(days=2)).isoformat())).fetchall()
             # Only data sets still being fetched (tried in the last 30 days) count,
             # so one that was dropped can't hold every sync back.
             recent = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(timespec="seconds")
             log = conn.execute("SELECT DISTINCT metric, date_key FROM fetch_log WHERE status IN ('ok', 'empty')"
-                               " AND metric <> 'apple_health' AND date_key GLOB '[0-9]*'"
+                               " AND metric NOT IN ('apple_health', 'activities') AND date_key GLOB '[0-9]*'"
                                " AND metric IN (SELECT metric FROM fetch_log WHERE run_at >= ?)", (recent,)).fetchall()
         except sqlite3.Error:
             log = []
         finally:
             conn.close()
-    start, why = resume_window(log, today, SYNC_OVERLAP_DAYS)
+    settings = autosync.load(DB_PATH)
+    enough = (today - timedelta(days=SYNC_OVERLAP_DAYS)).isoformat()
+    done = any(_local_day(datetime.fromisoformat(run), settings) == today.isoformat()
+               and key[:10] <= enough and key[-10:] == today.isoformat() for run, key in checked)
+    start, why = resume_window(log, today, 0 if done else SYNC_OVERLAP_DAYS)
     return start, today, why
 
 

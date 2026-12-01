@@ -40,6 +40,34 @@ class GapTest(DatabaseTest):
         self.conn.commit()
 
 
+class LateData(GapTest):
+    """A watch that uploaded days late was missed: an empty day counted as
+    finished, and the next sync started after it."""
+
+    def test_recent_days_are_checked_again_once_a_day(self):
+        yesterday = TODAY - timedelta(days=1)
+        self.log((at(yesterday), "sleep", yesterday.isoformat(), "empty"),
+                 (at(yesterday), "activity_list", f"{yesterday - timedelta(days=20)}..{yesterday}", "ok"))
+        self.assertEqual(server.sync_window()[0], yesterday - timedelta(days=14))
+
+        # The first sync today finished, so another only needs today.
+        start = yesterday - timedelta(days=14)
+        self.log((at(TODAY), "sleep", TODAY.isoformat(), "ok"), (at(TODAY), "activity_list", f"{start}..{TODAY}", "ok"))
+        self.assertEqual(server.sync_window()[0], TODAY)
+
+    def test_a_recheck_that_didnt_finish_is_done_again(self):
+        self.log((at(TODAY), "sleep", TODAY.isoformat(), "ok"), (at(TODAY), "activity_list", f"{TODAY - timedelta(days=20)}..{TODAY}", "error"))
+        self.assertEqual(server.sync_window()[0], TODAY - timedelta(days=14))
+
+    def test_a_short_sync_isnt_a_recheck(self):
+        self.log((at(TODAY), "sleep", TODAY.isoformat(), "ok"), (at(TODAY), "activity_list", f"{TODAY}..{TODAY}", "ok"))
+        self.assertEqual(server.sync_window()[0], TODAY - timedelta(days=14))
+
+    def test_never_more_than_thirty_days(self):
+        self.log((at(TODAY), "sleep", (TODAY - timedelta(days=20)).isoformat(), "ok"))
+        self.assertEqual(server.sync_window()[0], TODAY - timedelta(days=29))
+
+
 class FailedRequests(GapTest):
     """A day that failed was skipped for good once a later day worked."""
 

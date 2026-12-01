@@ -22,6 +22,8 @@ services:
       # fallback to the key file.
       - GARMIN_PERSONAL_API_KEY
       - BACKUP_MIRROR
+      # How many recent days are checked again each day for late data
+      - SYNC_OVERLAP_DAYS
       # Phone access over Tailscale (see README): e.g. https://mac.your-tailnet.ts.net
       - ALLOWED_ORIGINS
       - ALLOWED_HOSTS
