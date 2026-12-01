@@ -420,6 +420,12 @@ class OlderData(GapTest):
                 self.log((at(date(2025, 2, 10) + timedelta(days=days)), "sleep", "2025-02-10", "ok"))
                 self.assertEqual(len([j for j in self.jobs("2025-02-10") if j[0] == "sleep"]), left)
 
+    def test_raising_the_setting_checks_very_late_days_again(self):
+        self.log((at(date(2025, 2, 10) + timedelta(days=20)), "sleep", "2025-02-10", "empty"))
+        for setting, left in ((14, 0), (20, 0), (21, 1)):
+            with self.subTest(setting=setting), mock.patch.object(pull, "RECHECK_DAYS", setting):
+                self.assertEqual(len([j for j in self.jobs("2025-02-10") if j[0] == "sleep"]), left)
+
     def test_one_that_failed_on_seven_days_is_given_up_on(self):
         self.log(*[(at(TODAY + timedelta(days=n)), "sleep", "2025-02-10", "http_503") for n in range(7)])
         self.assertEqual([j for j in self.jobs("2025-02-10") if j[0] == "sleep"], [])
