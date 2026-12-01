@@ -382,6 +382,124 @@ class TcxFiles(GapTest):
         self.assertEqual(pull.to_redo(self.conn), [], "one that can't be read isn't offered for ever")
 
 
+class OlderData(GapTest):
+    """Syncs never went back more than 30 days, so older data was never fetched."""
+
+    NAMES = ("steps", "sleep", "activity_list")
+
+    def jobs(self, start="2025-01-01", end="2025-02-10"):
+        return pull.older_jobs(self.conn, self.NAMES, date.fromisoformat(start), date.fromisoformat(end))
+
+    def test_newest_first_and_every_day_once(self):
+        jobs = self.jobs()
+        for name in self.NAMES:
+            days = [d for n, a, b in jobs if n == name for d in pull.date_range(a, b)]
+            self.assertEqual(sorted(days), list(pull.date_range(date(2025, 1, 1), date(2025, 2, 10))), name)
+        self.assertEqual([(a.isoformat(), b.isoformat()) for n, a, b in jobs if n == "steps"],
+                         [("2025-01-14", "2025-02-10"), ("2025-01-01", "2025-01-13")])
+        self.assertEqual([a.isoformat() for n, a, _ in jobs if n == "sleep"][:2], ["2025-02-10", "2025-02-09"])
+        self.assertEqual(self.jobs("2025-02-11"), [])
+
+    def test_only_what_is_left(self):
+        self.log((at(TODAY), "sleep", "2025-02-10", "ok"), (at(TODAY), "sleep", "2025-02-09", "empty"),
+                 (at(TODAY), "sleep", "2025-02-08", "http_404"), (at(TODAY), "sleep", "2025-02-07", "http_400"),
+                 (at(TODAY), "sleep", "2025-02-06", "http_503"), (at(TODAY), "sleep", "2025-02-05", "http_401"),
+                 (at(TODAY), "steps", "2025-01-01..2025-02-08", "ok"),
+                 (at(TODAY), "activities", "2025-01-01..2025-02-10", "ok"))
+        jobs = self.jobs()
+        self.assertEqual([a.isoformat() for n, a, _ in jobs if n == "sleep"][:2], ["2025-02-06", "2025-02-05"],
+                         "a refusal is an answer, but a problem at Garmin or with signing in isn't")
+        self.assertEqual([j[1:] for j in jobs if j[0] == "steps"], [(date(2025, 2, 9), date(2025, 2, 10))])
+        self.assertEqual(len([j for j in jobs if j[0] == "activity_list"]), 2, "the old list could have been cut short")
+
+    def test_a_day_fetched_too_soon_is_fetched_again(self):
+        """Earlier versions called a day finished the day after, before a late upload."""
+        for days, left in ((1, 1), (13, 1), (14, 0)):
+            with self.subTest(days=days):
+                self.conn.execute("DELETE FROM fetch_log")
+                self.log((at(date(2025, 2, 10) + timedelta(days=days)), "sleep", "2025-02-10", "ok"))
+                self.assertEqual(len([j for j in self.jobs("2025-02-10") if j[0] == "sleep"]), left)
+
+    def test_one_that_failed_on_seven_days_is_given_up_on(self):
+        self.log(*[(at(TODAY + timedelta(days=n)), "sleep", "2025-02-10", "http_503") for n in range(7)])
+        self.assertEqual([j for j in self.jobs("2025-02-10") if j[0] == "sleep"], [])
+
+    def older(self, fetch, days=3):
+        metric = pull.Metric("sleep", "daily", fetch, True)
+        client = mock.Mock()
+        client.get.return_value = []
+        with mock.patch.dict(pull.METRICS_BY_NAME, {"sleep": metric}):
+            pull.pull_older(self.conn, client, [metric], True, date(2025, 2, 10) - timedelta(days=days - 1), date(2025, 2, 10),
+                            at(TODAY), pull.Throttle(), self.counts)
+
+    def test_it_carries_on_from_where_it_stopped(self):
+        asked = []
+
+        def fetch(_client, day):
+            asked.append(day)
+            if len(asked) == 2:
+                raise pull.ConnectionLost("Timeout")
+            return {"v": 1}
+
+        with self.assertRaises(pull.ConnectionLost):
+            self.older(fetch)
+        self.older(fetch)
+        self.assertEqual(asked, ["2025-02-10", "2025-02-09", "2025-02-09", "2025-02-08"])
+
+    def test_it_stops_when_nothing_works(self):
+        fetch = mock.Mock(side_effect=http_error(503))
+        with self.assertRaises(pull.KeepsFailing):
+            self.older(fetch, days=40)
+        self.assertEqual(fetch.call_count, pull.OLDER_TRIES * pull.OLDER_FAILURES)
+
+    def test_one_data_set_that_fails_doesnt_stop_it(self):
+        bad = pull.Metric("sleep", "daily", mock.Mock(side_effect=http_error(403)), True)
+        good = pull.Metric("hrv", "daily", mock.Mock(return_value={"v": 1}), True)
+        with mock.patch.dict(pull.METRICS_BY_NAME, {"sleep": bad, "hrv": good}):
+            pull.pull_older(self.conn, mock.Mock(), [bad, good], False, date(2025, 1, 1), date(2025, 2, 10), "run",
+                            pull.Throttle(), self.counts)
+        self.assertEqual((bad.fn.call_count, good.fn.call_count), (41, 41))
+
+    def test_copies_are_found_even_if_its_stopped(self):
+        pull.upsert_activity(self.conn, -5, {"type": "running", "start_time_local": "2025-02-10 08:00:00", "duration_s": 600,
+                                             "source": "apple_health", "source_name": "Phone"}, "2025-03-01")
+        client = mock.Mock()
+        client.get.side_effect = [[activity(5, "2025-02-10")], [], pull.ConnectionLost("Timeout")]
+        with self.assertRaises(pull.ConnectionLost):
+            pull.pull_older(self.conn, client, [], True, date(2025, 1, 1), date(2025, 2, 10), "run", pull.Throttle(), self.counts)
+        self.assertEqual(self.one("SELECT duplicate_of FROM activities WHERE activity_id = -5"), 5)
+
+    def test_every_workout_not_just_the_first_forty(self):
+        for i in range(1, 96):
+            pull.store_activity(self.conn, activity(i))
+        client = mock.Mock()
+        client.get.return_value = []
+        client.download_activity.return_value = b"not a workout"
+        client.get_activity.return_value = client.get_activity_workouts.return_value = None
+        pull.pull_older(self.conn, client, [], True, date(2025, 1, 1), date(2025, 1, 2), "run", pull.Throttle(), self.counts)
+        self.assertEqual(client.download_activity.call_count, 95)
+
+    def test_a_normal_sync_still_covers_the_last_thirty_days(self):
+        last = TODAY - timedelta(days=pull.RECENT_DAYS)
+        self.log((at(TODAY), "sleep", last.isoformat(), "ok"), (at(TODAY), "activity_list", f"2025-01-01..{last}", "ok"))
+        self.assertEqual(server.sync_window()[0], last + timedelta(days=1), "with no day between the two")
+
+    def test_the_estimate(self):
+        with mock.patch.multiple(server, RATE_PER_HOUR=1500, RATE_PER_MINUTE=90):
+            for requests, minutes in ((0, 0), (90, 1), (1200, 14), (1201, 61), (3400, 132)):
+                with self.subTest(requests=requests):
+                    self.assertEqual(server.older_minutes(requests), minutes)
+
+    def test_dates(self):
+        last = TODAY - timedelta(days=pull.RECENT_DAYS)
+        self.assertEqual(server.older_dates(None), (last - timedelta(days=364), last))
+        self.assertEqual(server.older_dates(last.isoformat()), (last, last))
+        self.assertEqual(server.older_dates("2000-01-01")[0], date(2000, 1, 1))
+        for bad in ("1999-12-31", (last + timedelta(days=1)).isoformat(), "2025-02-30", "soon", 5, ["2025-01-01"]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                server.older_dates(bad)
+
+
 class CycleAnalysis(unittest.TestCase):
     def test_its_asked_for(self):
         """Garmin leaves it out unless it's asked for, which the SDK can't do."""

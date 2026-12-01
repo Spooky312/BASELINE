@@ -79,6 +79,13 @@ MAX_RETRIES = 100               # the most in one sync
 QUICK_TRIES = 2                 # each is tried this many times, not six, so a sync isn't held up
 ENOUGH_FAILURES = 2             # then that data set waits for the next sync
 
+# Older data, fetched only when asked for. All our choice, except REFUSED.
+OLDER_BLOCK_DAYS = 28
+OLDER_SHARE = 0.8               # of the hourly limit, so normal syncs still have room
+OLDER_TRIES = 3
+OLDER_FAILURES = 10             # this many in a row, and it stops
+REFUSED = ("http_400", "http_403")      # an answer for an old day. Signing in again could change a 401
+
 # What each workout needs, as named in fetch_log with the key "id:<its id>".
 FILE, DETAIL, WORKOUTS = "activity_file", "activity_detail", "activity_workouts"
 NOT_WORKING = 5                 # this many errors in a row, and it's probably Garmin
@@ -713,6 +720,10 @@ class ConnectionLost(Exception):
     day would mean it's never fetched."""
 
 
+class KeepsFailing(Exception):
+    """So much of the older data failed in a row that carrying on is pointless."""
+
+
 class Throttle:
     """Every Garmin call goes through here: paced by the RateLimiter before it is
     sent, and retried with exponential backoff if Garmin still answers 429 or a
@@ -837,6 +848,69 @@ def retry_missed(conn, client, selected: list[Metric], activities: bool,
             worked = pull_metric(conn, client, chosen[name], first, last, run_at, throttle, counts, QUICK_TRIES)
         failed[name] = 0 if worked else failed[name] + 1
         counts["earlier failures:" + ("filled in" if worked else "still failing")] += 1
+
+
+def settled(conn) -> dict[str, set[str]]:
+    """The days of each data set that won't change any more. An answer from
+    soon after a day isn't final, even an empty one, because data can arrive late."""
+    out: dict[str, set[str]] = {}
+    for run_at, metric, key, status in conn.execute("SELECT run_at, metric, date_key, status FROM fetch_log"):
+        days = log_days(key) if status in ("ok", "empty", "http_404", *REFUSED) else []
+        if days:
+            final = (date.fromisoformat(run_at[:10]) - timedelta(days=RECHECK_DAYS)).isoformat()
+            out.setdefault(metric, set()).update(d for d in days if d <= final)
+    for (metric, day), (_, dates) in failures(conn).items():
+        if len(dates) >= GIVE_UP_DAYS:
+            out.setdefault(metric, set()).add(day)
+    return out
+
+
+def older_jobs(conn, names, start: date, end: date) -> list[tuple[str, date, date]]:
+    """The requests still needed for a period, as (data set, first day, last
+    day). Newest first, so the most useful data arrives first, and worked out
+    from what's already saved, so it can be stopped and carried on.
+
+    The data sets take turns, so one that always fails can't look like Garmin
+    not working at all."""
+    have = settled(conn)
+    daily = [n for n in names if longest(n) == 1]
+    jobs = []
+    while start <= end:
+        first = max(start, end - timedelta(days=OLDER_BLOCK_DAYS - 1))
+        days = list(date_range(first, end))
+        for name in names:
+            if name not in daily:
+                jobs += [(name, *w) for w in windows([d for d in days if d.isoformat() not in have.get(name, ())], longest(name))]
+        jobs += [(name, day, day) for day in reversed(days) for name in daily if day.isoformat() not in have.get(name, ())]
+        end = first - timedelta(days=1)
+    return jobs
+
+
+def older_names(selected: list[Metric], activities: bool = True) -> list[str]:
+    """What older data includes. Settings such as zones don't belong to a day."""
+    return [m.name for m in selected if m.kind != "once"] + ([ACTIVITY_LIST] if activities else [])
+
+
+def pull_older(conn, client, selected: list[Metric], activities: bool, start: date, end: date,
+               run_at: str, throttle: "Throttle", counts: Counter) -> None:
+    """Fetch data from before the days a normal sync covers, then the files and
+    details of every workout that's missing them."""
+    chosen = {m.name: m for m in selected}
+    jobs = older_jobs(conn, older_names(selected, activities), start, end)
+    in_a_row = 0
+    for n, (name, first, last) in enumerate(jobs, 1):
+        if name == ACTIVITY_LIST:
+            worked = pull_activities(conn, client, first, last, run_at, None, throttle, counts, OLDER_TRIES)
+            mark_duplicates(conn)               # now, in case it's stopped before the end
+        else:
+            worked = pull_metric(conn, client, chosen[name], first, last, run_at, throttle, counts, OLDER_TRIES)
+        in_a_row = 0 if worked else in_a_row + 1
+        if in_a_row >= OLDER_FAILURES:
+            raise KeepsFailing
+        if n % 25 == 0 or n == len(jobs):
+            LOG.info("older data: %d of %d requests done, back to %s", n, len(jobs), first)
+    while activities and pull_routes(conn, client, run_at, throttle, counts):
+        pass
 
 
 def pull_activities(conn, client, start: date, end: date, run_at: str,
@@ -1207,6 +1281,9 @@ def parse_args(argv=None):
     parser.add_argument("--redo-workouts", action="store_true",
                         help="Only work out old activities again, up to "
                              f"{MAX_ROUTE_DOWNLOADS} at a time, downloading those that weren't kept")
+    parser.add_argument("--older", action="store_true",
+                        help="Only fetch what's missing from --start to --end (by default, "
+                             f"up to {RECENT_DAYS} days ago), newest first. It can be stopped and carried on")
     parser.add_argument("--max-activities", type=int, default=0,
                         help="Stop listing activities after this many (0 = no limit)")
     parser.add_argument("--rate-per-minute", type=float,
@@ -1241,7 +1318,10 @@ def main(argv=None) -> int:
             print(f"{metric.name:32} {metric.kind:6} {flag}")
         return 0
 
-    end = date.fromisoformat(args.end) if args.end else date.today()
+    if args.older and not args.start:
+        sys.exit("--older needs --start")
+    end = (date.fromisoformat(args.end) if args.end
+           else date.today() - timedelta(days=RECENT_DAYS if args.older else 0))
     start = (date.fromisoformat(args.start) if args.start
              else end - timedelta(days=args.days - 1))
     if start > end:
@@ -1292,23 +1372,27 @@ def main(argv=None) -> int:
     counts: Counter = Counter()
 
     try:
-        limiter = RateLimiter(conn, args.rate_per_minute, args.rate_per_hour, args.rate_burst)
+        per_hour = max(1, int(args.rate_per_hour * OLDER_SHARE)) if args.older else args.rate_per_hour
+        limiter = RateLimiter(conn, args.rate_per_minute, per_hour, args.rate_burst)
         throttle = Throttle(args.pause, limiter)
         order = {"once": 0, "range": 1, "daily": 2}
         with GarminPersonalApiClient(token.access_token) as client:
             if args.redo_workouts:
                 redo_workouts(conn, client, throttle, counts)
                 selected = []
+            elif args.older:
+                pull_older(conn, client, selected, not args.no_activities, start, end, run_at, throttle, counts)
+                selected = []
             for metric in sorted(selected, key=lambda m: order[m.kind]):
                 pull_metric(conn, client, metric, start, end, run_at, throttle, counts)
-            if not args.redo_workouts:
+            if not args.redo_workouts and not args.older:
                 retry_missed(conn, client, selected, not args.no_activities, run_at, throttle, counts)
-            if not args.no_activities and not args.redo_workouts:
+            if not args.no_activities and not args.redo_workouts and not args.older:
                 pull_activities(conn, client, start, end, run_at,
                                 args.max_activities, throttle, counts)
                 pull_routes(conn, client, run_at, throttle, counts)
         print(f"\n  rate limiter: {limiter.requests} requests at up to "
-              f"{args.rate_per_minute:.0f}/min, {limiter.hour_count}/{args.rate_per_hour} used"
+              f"{args.rate_per_minute:.0f}/min, {limiter.hour_count}/{per_hour} used"
               f" this hour, {limiter.waited:.0f}s spent pacing", file=sys.stderr)
         if throttle.backoffs:
             print(f"  Garmin still answered 429 {throttle.backoffs}x — rate halved for 10 min",
@@ -1317,6 +1401,10 @@ def main(argv=None) -> int:
     except ConnectionLost as exc:
         conn.commit()
         sys.exit(f"Lost the connection to Garmin ({exc}). What arrived is saved, and the next sync"
+                 " carries on from here.")
+    except KeepsFailing:
+        conn.commit()
+        sys.exit("Garmin kept failing, so this stopped. What arrived is saved. Try again later, and it"
                  " carries on from here.")
 
     marked = mark_duplicates(conn)

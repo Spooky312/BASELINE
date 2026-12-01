@@ -1510,6 +1510,48 @@ def redo_state() -> dict:
     return out
 
 
+OLDEST = date(2000, 1, 1)
+
+
+def older_dates(text: str | None) -> tuple[date, date]:
+    """The period to fetch older data for. It ends where normal syncs begin,
+    and starts a year before that unless a date is given."""
+    end = local_today() - timedelta(days=pull_mod.RECENT_DAYS)
+    if text is None:
+        return end - timedelta(days=364), end
+    if not isinstance(text, str) or not _is_day(text) or not OLDEST <= date.fromisoformat(text) <= end:
+        raise ValueError(f"Choose a date from {OLDEST} to {end}.")
+    return date.fromisoformat(text), end
+
+
+def older_minutes(requests: int) -> int:
+    """Roughly how long that many requests take within the app's limits."""
+    if not requests:
+        return 0
+    per_hour = max(1, int(RATE_PER_HOUR * pull_mod.OLDER_SHARE))
+    full_hours = (requests - 1) // per_hour
+    return full_hours * 60 + math.ceil((requests - full_hours * per_hour) / RATE_PER_MINUTE)
+
+
+def older_state(text: str | None) -> dict:
+    """What fetching older data would still need to do."""
+    start, end = older_dates(text)
+    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True) if DB_PATH.exists() else None
+    try:
+        if conn is None or not _has_table(conn, "fetch_log") or not _has_table(conn, "routes"):
+            if conn:
+                conn.close()
+            conn = pull_mod.init_db(":memory:")
+        jobs = pull_mod.older_jobs(conn, pull_mod.older_names(pull_mod.METRICS), start, end)
+        workouts = pull_mod.unfinished(conn, "")
+    finally:
+        if conn:
+            conn.close()
+    requests = len(jobs)
+    return {"start": start.isoformat(), "end": end.isoformat(), "oldest": OLDEST.isoformat(), "requests": requests,
+            "workouts": len(workouts), "minutes": older_minutes(requests + sum(len(parts) for _, parts in workouts))}
+
+
 def backup_state() -> dict:
     items = backup_mod.list_backups(DB_PATH)
     return {"count": len(items), "latest": items[:5], "keep": backup_mod.KEEP,
@@ -2720,6 +2762,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, payload)
             return
 
+        if path == "/api/older":
+            try:
+                self._json(200, older_state((parse_qs(route.query).get("start") or [None])[0]))
+            except ValueError as e:
+                self._json(400, {"error": str(e)})
+            return
+
         if path == "/api/state":
             try:
                 since = int((parse_qs(route.query).get("since") or ["0"])[0])
@@ -2805,6 +2854,32 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"ok": False, "message": str(e)})
                 return
             self._json(200, {"ok": True, "auto_sync": auto_sync_state()})
+            return
+
+        if path == "/api/older":
+            # Never automatic: this can make thousands of requests, so someone has to ask for it.
+            if not has_garmin_key():
+                self._json(409, {"ok": False, "message": "Add your Garmin key first."})
+                return
+            if JOB.running:
+                self._json(409, {"ok": False, "message": "Wait for the current sync or import to finish."})
+                return
+            try:
+                todo = older_state(self._read_json().get("start"))
+            except ValueError as e:
+                self._json(400, {"ok": False, "message": str(e)})
+                return
+            if not todo["requests"] and not todo["workouts"]:
+                self._json(200, {"ok": False, "message": "There's nothing left to fetch for those dates."})
+                return
+            try:
+                backup_mod.make_backup(DB_PATH, reason="older")
+            except Exception as e:  # noqa: BLE001 - without a backup, nothing is changed
+                self._json(500, {"ok": False, "message": f"Nothing was changed, because the backup failed: {e}"})
+                return
+            ok, message = JOB.start(["pull.py", "--db", str(DB_PATH), "--older", "--start", todo["start"], "--end", todo["end"]],
+                                    trigger="older")
+            self._json(200 if ok else 409, {"ok": ok, "message": message})
             return
 
         if path == "/api/redo-workouts":
