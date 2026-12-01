@@ -578,7 +578,13 @@ def store(conn, metric: str, date_key: str, payload, observed_at: str | None = N
     observed_at = observed_at or now_iso()
     upsert_raw(conn, metric, date_key, payload, observed_at)
     rows = 0
-    for record_date, record in split_records(payload, date_key):
+    records = split_records(payload, date_key)
+    # Garmin also sends the last weigh-in before the dates asked for. It's that
+    # day's latest, so it's saved on its own day.
+    before = payload.get("previousDateWeight") if metric == "weight" and isinstance(payload, dict) else None
+    if isinstance(before, dict) and log_days(str(before.get("calendarDate"))):
+        records = [(before["calendarDate"], {"latestWeight": before}), *records]
+    for record_date, record in records:
         flat = flatten(record)
         for target, parts in DERIVED_FIELDS.items():
             vals = [flat.get(k) for k in parts]

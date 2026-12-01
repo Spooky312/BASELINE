@@ -136,7 +136,9 @@ def pro_cyclist(p: Person):
     """Two power meters, indoors and out, coasting, and a 20-minute test."""
     p.setting(max_hr_cycling=192)
     for d in range(4):
-        pull.upsert_metric(p.conn, "weight", (p.today - timedelta(days=d * 9)).isoformat(), "weightKg", 68.0, None, "2026-01-01T00:00:00+00:00")
+        day = (p.today - timedelta(days=d * 9)).isoformat()
+        pull.store(p.conn, "weight", f"{day}..{day}", {"dailyWeightSummaries": [     # exactly as Garmin sends it
+            {"summaryDate": day, "latestWeight": {"calendarDate": day, "weight": 68.0}}]})
     for ago in range(2, 60, 4):
         p.ride(ago, 70, lambda i: 0 if i % 10 == 0 else 280 + i % 60, 148)
     for ago in (3, 11, 19):

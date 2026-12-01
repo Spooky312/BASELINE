@@ -500,6 +500,86 @@ class OlderData(GapTest):
                 server.older_dates(bad)
 
 
+def weigh_in(day: date, kg: float, **more) -> dict:
+    return {"date": 1772323200000, "calendarDate": day.isoformat(), "weight": kg, "bmi": 22.1, "bodyFat": 18.5,
+            "bodyWater": 55.0, "boneMass": 3, "muscleMass": 30, "physiqueRating": 5, "visceralFat": 4, "metabolicAge": 30,
+            "timestampGMT": 1772323200000, "weightDelta": -0.2, **more}
+
+
+class GarminWeight(GapTest):
+    """Garmin weight was saved, but the Weight metric and cycling power for your
+    weight only read Apple's. A test hid it by giving Garmin's weight Apple's name."""
+
+    def setUp(self):
+        super().setUp()
+        self.days = [TODAY - timedelta(days=n) for n in (3, 2, 1)]
+        a, b = self.days[0], self.days[1]
+        self.reply = {
+            "dailyWeightSummaries": [
+                {"summaryDate": a.isoformat(), "numOfWeightEntries": 2, "minWeight": 70.0, "maxWeight": 71.0,
+                 "latestWeight": weigh_in(a, 70.0), "allWeightMetrics": [weigh_in(a, 71.0), weigh_in(a, 70.0)]},
+                {"summaryDate": b.isoformat(), "numOfWeightEntries": 1, "minWeight": 69.5, "maxWeight": 69.5,
+                 "latestWeight": weigh_in(b, 69.5), "allWeightMetrics": [weigh_in(b, 69.5)]}],
+            "totalAverage": {"weight": 70.0}, "previousDateWeight": weigh_in(TODAY - timedelta(days=40), 72.0),
+            "nextDateWeight": None}
+
+    def save(self):
+        pull.store(self.conn, "weight", f"{self.days[0]}..{TODAY}", self.reply)
+        pull.store(self.conn, "weight_all", f"{self.days[0]}..{TODAY}",
+                   [w for s in self.reply["dailyWeightSummaries"] for w in s["allWeightMetrics"]])
+
+    def weights(self):
+        return [(d, v, source) for d, v, source, _ in server._combined(self.conn, server.SERIES["weight"])]
+
+    def test_the_days_latest_weigh_in_or_else_apples(self):
+        self.save()
+        for day, kg in ((self.days[0], 75.0), (self.days[2], 69.0)):
+            pull.store(self.conn, "apple_health", day.isoformat(), {"weightKg": kg})
+        self.assertEqual(self.weights()[1:], [(self.days[0].isoformat(), 70.0, "garmin"), (self.days[1].isoformat(), 69.5, "garmin"),
+                                              (self.days[2].isoformat(), 69.0, "apple")])
+
+    def test_the_last_one_before_the_dates_asked_for(self):
+        self.save()
+        self.assertEqual(self.weights()[0], ((TODAY - timedelta(days=40)).isoformat(), 72.0, "garmin"))
+
+    def test_with_nothing_new_the_last_one_is_still_used(self):
+        self.reply["dailyWeightSummaries"] = []
+        self.save()
+        self.assertEqual([w[1] for w in self.weights()], [72.0])
+        for odd in (None, {}, {"calendarDate": None, "weight": 70}, {"calendarDate": "soon", "weight": 70}):
+            with self.subTest(odd=odd):
+                pull.store(self.conn, "weight", "2026-01-01..2026-01-02", {**self.reply, "previousDateWeight": odd})
+                self.assertEqual(len(self.weights()), 1)
+
+    def test_cycling_uses_it(self):
+        self.save()
+        weights = server.training_context(self.conn, "cycling").weights
+        self.assertEqual(server.metrics_mod.cycling.weight_on(weights, TODAY.isoformat()), 69.5)
+
+    def test_one_garmin_weigh_in_doesnt_hide_apples_history(self):
+        for n in range(5, 25):
+            pull.store(self.conn, "apple_health", (TODAY - timedelta(days=n)).isoformat(), {"weightKg": 70.0})
+        self.save()
+        got = server.metric_detail(self.conn, "weight", None)
+        self.assertEqual((got["baseline"]["days"], got["baseline"]["mean"]), (21, 70.0))
+        hrv = [("2026-01-01", 60, "apple", "a"), ("2026-01-02", 30, "garmin", "g")]
+        self.assertEqual(len(server.same_source(hrv, server.SERIES["hrv"])), 1, "HRV still isn't mixed")
+
+    def test_the_data_page_shows_each_measurement_once(self):
+        self.save()
+        groups = {g["group"]: g["fields"] for g in server.catalog(self.conn)["groups"]}
+        self.assertEqual(list(groups), ["Body"])
+        self.assertEqual({f["label"]: f["unit"] for f in groups["Body"]}, {
+            "Weight": "kg", "BMI": "", "Body fat": "", "Body water": "", "Bone mass": "", "Muscle mass": "",
+            "Physique rating": "", "Visceral fat": "", "Metabolic age": ""})
+        got = server.metric_detail(self.conn, None, None, field="latestWeight.weight")
+        self.assertEqual((got["label"], got["unit"]), ("Weight", "kg"))
+
+    def test_other_fields_with_those_names_still_show(self):
+        pull.store(self.conn, "other", TODAY.isoformat(), {"bmi": 22.0})
+        self.assertEqual([f["field"] for g in server.catalog(self.conn)["groups"] for f in g["fields"]], ["bmi"])
+
+
 class CycleAnalysis(unittest.TestCase):
     def test_its_asked_for(self):
         """Garmin leaves it out unless it's asked for, which the SDK can't do."""

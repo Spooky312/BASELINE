@@ -270,9 +270,18 @@ SERIES = {
     "stress": {"fields": ["stress.avgLevel", "averageStressLevel"], "combine": "garmin",
                "unit": "", "label": "Stress", "group": "Recovery", "lower_better": True,
                "changes_all_day": True},
-    "weight": {"fields": ["weightKg"], "combine": "garmin", "unit": "kg", "label": "Weight",
-               "group": "Body"},
+    # Weigh-ins are confirmed to be in kilograms, though Garmin's goals are in grams.
+    # Unlike HRV, every scale measures the same thing, so sources can be compared.
+    "weight": {"fields": ["latestWeight.weight", "weightKg"], "combine": "garmin", "unit": "kg", "label": "Weight",
+               "group": "Body", "any_source": True},
 }
+
+# Garmin sends each weigh-in twice. The Data page shows the day's latest, and
+# only the units that have been confirmed.
+BODY_FIELDS = {f"latestWeight.{key}": (label, unit) for key, label, unit in (
+    ("weight", "Weight", "kg"), ("bmi", "BMI", ""), ("bodyFat", "Body fat", ""), ("bodyWater", "Body water", ""),
+    ("boneMass", "Bone mass", ""), ("muscleMass", "Muscle mass", ""), ("physiqueRating", "Physique rating", ""),
+    ("visceralFat", "Visceral fat", ""), ("metabolicAge", "Metabolic age", ""))}
 
 # Field names that are bookkeeping rather than measurements.
 NOISE = re.compile(r"(PK|Pk|Id|Uuid|uuid|Version|version|Timestamp|timestamp|deviceId|"
@@ -316,7 +325,7 @@ def same_source(rows, spec, counters: bool = False) -> list:
     a usual range; `counters=True` splits them too, for comparisons across
     months where a switch of device would read as a trend (floors, for example:
     phones and watches count them very differently)."""
-    if not rows or (spec.get("combine") == "max" and not counters and not spec.get("per_device")):
+    if not rows or spec.get("any_source") or (spec.get("combine") == "max" and not counters and not spec.get("per_device")):
         return rows
     src = rows[-1][2]
     return [r for r in rows if r[2] == src]
@@ -336,8 +345,8 @@ def _spec_for(name: str | None, field: str | None, conn) -> dict | None:
     if name and name in SERIES:
         return dict(SERIES[name], key=name)
     if field:
-        row = conn.execute("SELECT label, unit FROM field_info WHERE field = ?",
-                           (field,)).fetchone() if _has_table(conn, "field_info") else None
+        row = BODY_FIELDS.get(field) or (conn.execute("SELECT label, unit FROM field_info WHERE field = ?",
+                                                      (field,)).fetchone() if _has_table(conn, "field_info") else None)
         unit = (row[1] if row else "") or ""
         return {"fields": [field], "combine": "raw", "unit": "bpm" if unit == "count/min" else unit,
                 "label": (row[0] if row and row[0] else field), "key": "field:" + field}
@@ -572,13 +581,18 @@ def catalog(conn) -> dict:
     if _has_table(conn, "field_info"):
         info = {r[0]: (r[1], r[2], r[3]) for r in conn.execute(
             "SELECT field, label, unit, kind FROM field_info")}
+    info.update({field: (label, unit, None) for field, (label, unit) in BODY_FIELDS.items()})
     rows = conn.execute(
         "SELECT field, CASE WHEN metric='apple_health' THEN 'Apple Health' ELSE 'Garmin' END,"
         " COUNT(DISTINCT date_key), MIN(date_key), MAX(date_key)"
         " FROM daily_metrics WHERE value_num IS NOT NULL AND value_num <> 0"
-        " AND length(date_key) = 10 GROUP BY field, 2").fetchall()
+        " AND length(date_key) = 10 AND metric <> 'weight_all'"
+        f" AND (metric <> 'weight' OR field IN ({','.join('?' * len(BODY_FIELDS))})) GROUP BY field, 2",
+        list(BODY_FIELDS)).fetchall()
 
     def group_of(field: str) -> str:
+        if field in BODY_FIELDS:
+            return "Body"
         f = field.lower()
         for name, keys in (("Sleep", ("sleep",)),
                            ("Heart", ("heart", "hrv", "pulse", "spo2", "respir", "vo2",
