@@ -148,6 +148,12 @@ class MissedData(CommandTest):
         self.assertEqual(self.rows("SELECT max_hr FROM activities"), [(181,)])
         self.assertEqual(len(self.garmin.paths("/download-service/")), 1)
 
+    def test_triathlon_legs_arrive(self):
+        self.garmin.legs = [{"activityId": 102, "parentId": 101, "activityType": {"typeKey": "cycling"},
+                             "startTimeLocal": "2026-03-01 07:01:00", "duration": 60.0}]
+        self.sync()
+        self.assertEqual(self.rows("SELECT activity_id, type FROM activities ORDER BY 1"), [(101, "running"), (102, "cycling")])
+
 
 class OddImportValues(ImportTest):
     """A malformed number in one workout stopped the whole import."""

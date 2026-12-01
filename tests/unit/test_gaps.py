@@ -1,15 +1,21 @@
 """Garmin data that syncs used to miss. Each test failed before its fix."""
 from __future__ import annotations
 
+import sys
 import unittest
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from unittest import mock
 
 from common import DatabaseTest
 
+import analysis
 import pull
 import server
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import fit_writer as fw  # noqa: E402
 
 TODAY = datetime.now(timezone.utc).date()      # only the last 30 days of syncs are used
 
@@ -141,7 +147,7 @@ def activity(i: int, day: str = "2026-03-01", clock: str = "08:00:00", seconds: 
 
 class EveryWorkout(GapTest):
     """Long lists were cut short at 500, or at any page shorter than 100, and
-    still recorded as complete."""
+    still recorded as complete. Garmin also leaves out a triathlon's legs."""
 
     def list_all(self, total, most=10**6, cap=None, stuck=False):
         self.asked = []
@@ -170,6 +176,11 @@ class EveryWorkout(GapTest):
     def test_the_same_page_over_and_over_ends(self):
         self.assertEqual(self.list_all(300, stuck=True), (True, 100, "ok"))
         self.assertEqual(len(self.asked), 2)
+
+    def test_asks_for_the_legs_too(self):
+        self.list_all(1)
+        self.assertEqual(self.asked[0], {"start": 0, "limit": 100, "startDate": "2026-01-01", "endDate": "2026-03-01",
+                                         "excludeChildren": "false"})
 
 
 class MissingParts(GapTest):
@@ -242,6 +253,55 @@ class MissingParts(GapTest):
         self.sync(at(TODAY))
         self.assertEqual({k for k, in self.conn.execute("SELECT date_key FROM fetch_log")}, {"id:20150315"})
         self.assertEqual(server.sync_window()[2], "first sync")
+
+
+class TriathlonLegs(GapTest):
+    """Garmin might send the whole race's file for each leg. Used as it is, the
+    race would count once for every leg, each time as that leg's sport."""
+
+    def setUp(self):
+        super().setUp()
+        self.start = datetime.fromtimestamp(fw.START, timezone.utc)
+
+    def leg(self, i, begin, seconds):
+        when = self.start + timedelta(seconds=begin)
+        pull.store_activity(self.conn, activity(i, f"{when:%Y-%m-%d}", f"{when:%H:%M:%S}", seconds, parentId=9))
+
+    def race(self):
+        return fw.fit(*fw.records(1200, heart_rate=lambda i: 120 if i < 600 else 160, power=200,
+                                  position_lat=lambda i: 51.5 + i * 3e-5, position_long=-0.16),
+                      fw.session(fw.SWIMMING), fw.session(fw.RUNNING))
+
+    def test_only_the_legs_own_heart_rate_is_used(self):
+        self.leg(1, 600, 600)
+        pull.save_download(self.conn, 1, self.race(), self.counts)
+        got = analysis.load(self.conn, 1)
+        self.assertEqual(set(got["hr_hist"]), {"160"})
+        self.assertAlmostEqual(sum(got["hr_hist"].values()), 600, delta=2)
+        self.assertIsNone(got["power"])
+        self.assertEqual(self.one("SELECT n_points FROM routes"), 0, "the whole race's map isn't this leg's")
+
+    def test_a_legs_own_file_is_used_as_usual(self):
+        self.leg(1, 0, 600)
+        pull.save_download(self.conn, 1, fw.fit(*fw.records(600, heart_rate=150, power=200), fw.session(fw.CYCLING)), self.counts)
+        self.assertIsNotNone(analysis.load(self.conn, 1)["power"])
+
+    def test_the_races_file_stands_in_for_a_leg_without_one(self):
+        self.leg(1, 600, 600)
+        pull.keep_original(self.conn, 9, self.race())
+        client = mock.Mock()
+        client.download_activity.side_effect = http_error(404)
+        client.get_activity.return_value = client.get_activity_workouts.return_value = None
+        pull.pull_routes(self.conn, client, "run", pull.Throttle(), self.counts)
+        self.assertEqual(set(analysis.load(self.conn, 1)["hr_hist"]), {"160"})
+
+    def test_distance_is_counted_once(self):
+        for a in (activity(9, distance=10_000, isParent=True, activityType={"typeKey": "multi_sport"}),
+                  activity(1, distance=4_000, parentId=9), activity(2, distance=6_000, parentId=9)):
+            pull.store_activity(self.conn, a)
+        got = server.activity_detail(self.conn, "all", None)
+        self.assertEqual((len(got["items"]), got["totals"]["meters"], got["totals"]["sessions"]), (3, 10_000, 2))
+        self.assertEqual(server.activity_detail(self.conn, "multi_sport", None)["totals"]["meters"], 10_000)
 
 
 if __name__ == "__main__":

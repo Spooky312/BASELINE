@@ -1241,13 +1241,18 @@ def activity_detail(conn, kind: str | None, days: int | None,
             where.append(f"substr(start_time_local,1,10) {op} ?")
             args.append(value)
     clause = " AND ".join(where)
+    # A multisport workout and its legs are the same distance and time, so a
+    # total that could include both leaves the whole one out.
+    once = clause if kind and kind != "all" else clause + (
+        " AND activity_id NOT IN (SELECT COALESCE(CASE WHEN json_valid(payload)"
+        " THEN json_extract(payload, '$.parentId') END, 0) FROM activities)")
     items = [_with_thumb(conn, _workout_row(r)) for r in conn.execute(
         f"SELECT {WORKOUT_COLS} FROM activities WHERE {clause}"
         f" ORDER BY start_time_local DESC LIMIT 500", args)]
     totals = conn.execute(
         f"SELECT COUNT(*), SUM(duration_s), SUM(distance_m), SUM(calories),"
         f" AVG(duration_s), MAX(duration_s), MAX(distance_m)"
-        f" FROM activities WHERE {clause}", args).fetchone()
+        f" FROM activities WHERE {once}", args).fetchone()
     return {
         "items": items,
         "filter": {"type": kind or "all", "days": days},

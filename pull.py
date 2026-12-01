@@ -51,6 +51,7 @@ except ImportError:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import analysis  # noqa: E402
 import routes  # noqa: E402
+import training  # noqa: E402
 
 LOG = logging.getLogger("garmin-pull")
 
@@ -839,7 +840,10 @@ def retry_missed(conn, client, selected: list[Metric], activities: bool,
 
 def pull_activities(conn, client, start: date, end: date, run_at: str,
                     max_activities: int | None, throttle: "Throttle", counts: Counter, tries: int = 6) -> bool:
-    """List the workouts in a period. Returns whether all of them were listed."""
+    """List the workouts in a period. Returns whether all of them were listed.
+
+    Garmin leaves out the legs of a multisport workout unless they're asked
+    for, which the SDK's own search can't do."""
     period, offset, seen, status = f"{start}..{end}", 0, set(), "ok"
     while True:
         limit = min(100, max_activities - len(seen)) if max_activities else 100
@@ -847,7 +851,8 @@ def pull_activities(conn, client, start: date, end: date, run_at: str,
             status = "partial"
             LOG.warning("activities: stopped at %s, so there may be more", len(seen))
             break
-        params = {"start": offset, "limit": limit, "startDate": start.isoformat(), "endDate": end.isoformat()}
+        params = {"start": offset, "limit": limit, "startDate": start.isoformat(), "endDate": end.isoformat(),
+                  "excludeChildren": "false"}
         try:
             page = throttle.call(lambda params=params: client.get(
                 "/activitylist-service/activities/search/activities", params=params), tries)
@@ -937,14 +942,40 @@ def kept_original(conn, activity_id: int) -> bytes | None:
     return None
 
 
-def read_download(activity_id: int, blob: bytes) -> tuple[dict | None, dict | None, str | None]:
+def leg_of(conn, activity_id: int) -> tuple[int, float, float] | None:
+    """(the whole workout's id, start, end) if this is one leg of a multisport workout."""
+    row = conn.execute("SELECT payload, start_time_gmt, duration_s FROM activities WHERE activity_id = ?", (activity_id,)).fetchone()
+    try:
+        info = json.loads(row[0])
+        parent, seconds = info.get("parentId"), info.get("elapsedDuration") or row[2]
+        start = datetime.strptime(row[1][:19].replace("T", " "), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+        return (int(parent), start, start + seconds) if parent and seconds else None
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def read_download(activity_id: int, blob: bytes, leg: tuple[int, float, float] | None = None,
+                  ) -> tuple[dict | None, dict | None, str | None]:
     """(map and track, sensor analysis, file name) from a downloaded activity.
-    Any of them can be None, and a damaged file is logged, never fatal."""
+    Any of them can be None, and a damaged file is logged, never fatal.
+
+    Garmin might send the whole race's file for one of its legs. Then only the
+    heart rate during that leg is used, because it means the same in any sport."""
+    def whole_race(points: list[dict]) -> bool:
+        times = [p["t"] for p in points if p.get("t") is not None]
+        return bool(leg and times) and (min(times) < leg[1] - training.EDGE or max(times) > leg[2] + training.EDGE)
+
     def read(name: str, data: bytes):
         if name.lower().endswith(".gpx"):
             points = routes.parse_gpx(data)
-            return routes.process_track(points), analysis.analyse(points), name
-        fit = routes.read_fit(data)
+            fit = {"points": points, "pauses": None}
+        else:
+            fit = routes.read_fit(data)
+        if whole_race(fit["points"]):
+            during = [{"t": p["t"], "hr": p.get("hr")} for p in fit["points"] if p.get("t") is not None and leg[1] <= p["t"] <= leg[2]]
+            return None, analysis.analyse(during, pauses=fit["pauses"]), name
+        if "session" not in fit:
+            return routes.process_track(fit["points"]), analysis.analyse(fit["points"]), name
         result = analysis.analyse(fit["points"], pauses=fit["pauses"], lengths=fit["lengths"],
                                   session=fit["session"], meter=fit["meter"], sports=fit["sports"])
         return routes.process_track(fit["points"], fit["pauses"]), result, name
@@ -963,7 +994,7 @@ def read_download(activity_id: int, blob: bytes) -> tuple[dict | None, dict | No
 
 def save_download(conn, activity_id: int, blob: bytes, counts: Counter, keep: bool = True) -> bool:
     """Work out and save everything from one activity's file. Returns whether it could be read."""
-    track, result, name = read_download(activity_id, blob)
+    track, result, name = read_download(activity_id, blob, leg_of(conn, activity_id))
     if keep and name:
         keep_original(conn, activity_id, blob)
     routes.store_route(conn, activity_id, "garmin", name, track)
@@ -1056,7 +1087,10 @@ def pull_routes(conn, client, run_at: str, throttle: "Throttle", counts: Counter
             except GarminPersonalApiError:
                 status = "error"
             if part == FILE and status in ("http_400", "http_403", "http_404"):
-                status = "no_file"              # it may just not be ready yet
+                # One leg may have no file of its own. Another's may just not be ready yet.
+                leg = leg_of(conn, activity_id)
+                payload = kept_original(conn, leg[0]) if leg else None
+                status = "empty" if payload else "no_file"
             in_a_row = in_a_row + 1 if status == "error" or status in {f"http_{s}" for s in throttle.RETRYABLE} else 0
             if status != "empty":
                 LOG.log(logging.WARNING if part == FILE else logging.DEBUG, "%s %s -> %s", part, activity_id, status)
