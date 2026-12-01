@@ -382,5 +382,14 @@ class TcxFiles(GapTest):
         self.assertEqual(pull.to_redo(self.conn), [], "one that can't be read isn't offered for ever")
 
 
+class CycleAnalysis(unittest.TestCase):
+    def test_its_asked_for(self):
+        """Garmin leaves it out unless it's asked for, which the SDK can't do."""
+        client = mock.Mock()
+        pull.METRICS_BY_NAME["menstrual_cycle_day_view"].fn(client, "2026-03-01")
+        client.get.assert_called_once_with("/periodichealth-service/menstrualcycle/dayview/2026-03-01",
+                                           params={"todayDate": date.today().isoformat(), "includeAnalysis": "true"})
+
+
 if __name__ == "__main__":
     unittest.main()

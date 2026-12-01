@@ -133,7 +133,8 @@ METRICS = [
     Metric("menstrual_cycle_summary", "daily",
            lambda c, d: c.get_menstrual_cycle_summary(d), True),
     Metric("menstrual_cycle_day_view", "daily",
-           lambda c, d: c.get_menstrual_cycle_day_view(d, date.today().isoformat()), True),
+           lambda c, d: c.get(f"/periodichealth-service/menstrualcycle/dayview/{d}",
+                              params={"todayDate": date.today().isoformat(), "includeAnalysis": "true"}), True),
 
     # ---- once: reference data ----
     Metric("profile_settings", "once", lambda c: c.get_user_profile_settings(), True),
