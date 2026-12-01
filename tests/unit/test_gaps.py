@@ -1,0 +1,110 @@
+"""Garmin data that syncs used to miss. Each test failed before its fix."""
+from __future__ import annotations
+
+import unittest
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
+from unittest import mock
+
+from common import DatabaseTest
+
+import pull
+import server
+
+TODAY = datetime.now(timezone.utc).date()      # only the last 30 days of syncs are used
+
+
+def http_error(status: int):
+    return pull.HttpError(status_code=status, method="GET", url="https://garmin.test", response_text="no")
+
+
+def at(day: date, hour: int = 12) -> str:
+    return datetime(day.year, day.month, day.day, hour, tzinfo=timezone.utc).isoformat(timespec="seconds")
+
+
+class GapTest(DatabaseTest):
+    def setUp(self):
+        super().setUp()
+        self.counts = Counter()
+        pull.LOG.disabled = True
+        self.addCleanup(setattr, pull.LOG, "disabled", False)
+        for p in (mock.patch.object(pull.time, "sleep"), mock.patch.object(server, "DB_PATH", self.db),
+                  mock.patch.object(server, "local_today", lambda: TODAY)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def log(self, *rows):
+        """(when it ran, data set, day or range, status)"""
+        for when, metric, key, status in rows:
+            pull.log_fetch(self.conn, when, metric, key, status)
+        self.conn.commit()
+
+
+class FailedRequests(GapTest):
+    """A day that failed was skipped for good once a later day worked."""
+
+    def missed(self, run="now", names=("sleep", "steps", "activity_list")):
+        return pull.missed(self.conn, names, run)
+
+    def test_a_missed_day_is_found(self):
+        self.log((at(TODAY), "sleep", "2026-03-01", "ok"), (at(TODAY), "sleep", "2026-03-02", "http_503"),
+                 (at(TODAY), "sleep", "2026-03-03", "ok"), (at(TODAY), "sleep", "2026-03-04", "error"))
+        self.assertEqual(self.missed(), [("sleep", date(2026, 3, 2), date(2026, 3, 2)), ("sleep", date(2026, 3, 4), date(2026, 3, 4))])
+
+    def test_ranges_fail_whole_and_are_filled_in_by_any_later_success(self):
+        self.log((at(TODAY), "steps", "2026-02-01..2026-03-10", "http_500"), (at(TODAY), "steps", "2026-02-10..2026-02-12", "ok"))
+        self.assertEqual(self.missed(), [("steps", date(2026, 2, 1), date(2026, 2, 9)), ("steps", date(2026, 2, 13), date(2026, 3, 10))])
+        self.log((at(TODAY), "steps", "2026-02-01..2026-02-27", "ok"))
+        self.assertEqual(self.missed(), [("steps", date(2026, 2, 28), date(2026, 3, 10))])
+
+    def test_requests_stay_within_garmins_limits(self):
+        self.log((at(TODAY), "steps", "2026-01-01..2026-01-30", "http_500"))
+        self.assertEqual(self.missed(), [("steps", date(2026, 1, 1), date(2026, 1, 28)), ("steps", date(2026, 1, 29), date(2026, 1, 30))])
+
+    def test_what_isnt_a_failure(self):
+        self.log((at(TODAY), "sleep", "2026-03-01", "http_404"), (at(TODAY), "sleep", "2026-03-02", "empty"),
+                 (at(TODAY), "profile_settings", "static", "http_500"), (at(TODAY), "import", "rubbish..dates", "http_500"),
+                 (at(TODAY), "dropped", "2026-03-01", "http_500"), ("now", "sleep", "2026-03-03", "http_500"))
+        self.assertEqual(self.missed(), [], "including one that failed a moment ago, in this same sync")
+
+    def test_it_stops_after_failing_on_seven_different_days(self):
+        for n in range(6):
+            self.log(*[(at(TODAY + timedelta(days=n), hour), "sleep", "2026-03-01", "http_500") for hour in (6, 12, 18)])
+        self.assertEqual(len(self.missed()), 1, "several tries on one day count as one")
+        self.log((at(TODAY + timedelta(days=6)), "sleep", "2026-03-01", "http_400"))
+        self.assertEqual(self.missed(), [])
+
+    def test_least_recently_tried_first(self):
+        self.log((at(TODAY), "sleep", "2026-03-01", "http_500"), (at(TODAY), "sleep", "2026-03-05", "http_500"),
+                 (at(TODAY, 13), "sleep", "2026-03-01", "http_500"))
+        self.assertEqual([m[1].day for m in self.missed()], [5, 1])
+
+    def retry(self, fetch, days, names=("sleep",)):
+        asked = []
+
+        def fn(_client, day):
+            asked.append(day)
+            return fetch(day)
+
+        self.log(*[(at(TODAY), n, f"2026-03-{d:02d}", "http_503") for n in names for d in days])
+        found = [pull.Metric(n, "daily", fn, True) for n in names]
+        with mock.patch.dict(pull.METRICS_BY_NAME, {m.name: m for m in found}):
+            pull.retry_missed(self.conn, None, found, False, "now", pull.Throttle(), self.counts)
+        return asked
+
+    def test_the_next_sync_fills_the_gap(self):
+        self.assertEqual(self.retry(lambda d: {"v": 1}, [2]), ["2026-03-02"])
+        self.assertEqual(self.one("SELECT date_key FROM daily_metrics"), "2026-03-02")
+        self.assertEqual(self.missed("later"), [])
+
+    def test_a_data_set_that_keeps_failing_doesnt_hold_up_the_others(self):
+        def fetch(_day):
+            raise http_error(503)
+
+        asked = self.retry(fetch, [1, 3, 5, 7], names=("sleep", "hrv"))
+        self.assertEqual(asked.count("2026-03-01"), 4, "two quick tries each")
+        self.assertEqual(len(asked), 8, "and only two days of each data set")
+
+
+if __name__ == "__main__":
+    unittest.main()

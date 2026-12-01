@@ -22,6 +22,7 @@ import io
 import json
 import os
 import logging
+import re
 import sqlite3
 import sys
 import time
@@ -63,6 +64,23 @@ DERIVED_FIELDS = {
 # Route files downloaded per sync, so a first sync of a long history doesn't
 # hammer the API. Later syncs pick up the rest.
 MAX_ROUTE_DOWNLOADS = 40
+
+# The days a routine sync can reach. Older ones are fetched only when asked for.
+RECENT_DAYS = 30
+
+# A watch can upload days late, and people add things to past days. So recent
+# days are checked again, and a day isn't final until it's at least this old.
+RECHECK_DAYS = max(0, int(os.environ.get("SYNC_OVERLAP_DAYS") or "14"))     # our choice
+
+# Requests that failed are tried again by later syncs. All our choice.
+GIVE_UP_DAYS = 7                # stop once it has failed on this many different days in a row
+MAX_RETRIES = 100               # the most in one sync
+QUICK_TRIES = 2                 # each is tried this many times, not six, so a sync isn't held up
+ENOUGH_FAILURES = 2             # then that data set waits for the next sync
+
+# The workouts in a period. It was called "activities" before, when long lists
+# could be cut short, so those days don't count as fetched.
+ACTIVITY_LIST = "activity_list"
 
 # Lists longer than this are kept in raw_json but not flattened, so that
 # sample-level series (HR samples, body-battery chunks) don't swamp the
@@ -381,6 +399,59 @@ def log_fetch(conn, run_at, metric, date_key, status, detail=None) -> None:
     )
 
 
+def log_days(key: str) -> list[str]:
+    """The days a fetch_log key covers: one, a range, or none ("static", "id:101")."""
+    first, _, last = key.partition("..")
+    try:
+        if not re.fullmatch(r"\d{4}-\d\d-\d\d", first):
+            return []
+        return [d.isoformat() for d in date_range(date.fromisoformat(first), date.fromisoformat(last or first))]
+    except ValueError:
+        return []
+
+
+def failures(conn) -> dict[tuple[str, str], tuple[str, set[str]]]:
+    """What failed last time it was tried: {(data set, day or "id:…"): (the last
+    run that tried it, the dates it has failed on since it last worked)}.
+    The least recently tried comes first. A 404 means there was nothing there."""
+    out: dict[tuple[str, str], tuple[str, set[str]]] = {}
+    for run_at, metric, key, status in conn.execute("SELECT run_at, metric, date_key, status FROM fetch_log ORDER BY rowid"):
+        for item in ([key] if key.startswith("id:") else log_days(key)):
+            _, dates = out.pop((metric, item), (None, set()))
+            if status not in ("ok", "empty", "http_404"):
+                out[(metric, item)] = (run_at, dates | {run_at[:10]})
+    return out
+
+
+def windows(days, max_days: int) -> list[tuple[date, date]]:
+    """Days, in any order, as the fewest (first, last) requests of up to max_days."""
+    out: list[tuple[date, date]] = []
+    for day in sorted(days):
+        if out and (day - out[-1][1]).days == 1 and (day - out[-1][0]).days < max_days:
+            out[-1] = (out[-1][0], day)
+        else:
+            out.append((day, day))
+    return out
+
+
+def longest(name: str) -> int:
+    """The most days one request for this data set can cover."""
+    metric = METRICS_BY_NAME.get(name)
+    return 1 if metric and metric.kind == "daily" else metric.max_days if metric else RECENT_DAYS
+
+
+def missed(conn, names, run_at: str) -> list[tuple[str, date, date]]:
+    """Requests from earlier syncs that failed and are worth trying again, as
+    (data set, first day, last day). The least recently tried come first."""
+    order: dict[tuple[str, date], int] = {}
+    for n, ((name, day), (last_run, dates)) in enumerate(failures(conn).items()):
+        if name in names and not day.startswith("id:") and last_run != run_at and len(dates) < GIVE_UP_DAYS:
+            order[(name, date.fromisoformat(day))] = n
+    found = [(name, *w) for name in {n for n, _ in order}
+             for w in windows([d for n, d in order if n == name], longest(name))]
+    return sorted(found, key=lambda f: order[(f[0], f[1])])
+
+
 # ---------------------------------------------------------------- writes
 #
 # Every row carries observed_at: when its source produced the value (the
@@ -650,15 +721,15 @@ class Throttle:
         self.limiter = limiter
         self.backoffs = 0
 
-    def call(self, fn):
+    def call(self, fn, tries: int = 6):
         delay = 5.0
-        for attempt in range(6):
+        for attempt in range(tries):
             if self.limiter:
                 self.limiter.acquire()
             try:
                 return fn()
             except HttpError as exc:
-                if exc.status_code not in self.RETRYABLE or attempt == 5:
+                if exc.status_code not in self.RETRYABLE or attempt + 1 == tries:
                     raise
                 self.backoffs += 1
                 if self.limiter:
@@ -672,7 +743,7 @@ class Throttle:
             except requests.RequestException as exc:
                 # Only the error's name is logged: its text can hold full addresses.
                 problem = type(exc).__name__
-                if attempt + 1 >= self.CONNECTION_TRIES:
+                if attempt + 1 >= min(tries, self.CONNECTION_TRIES):
                     if isinstance(exc, requests.JSONDecodeError):
                         raise GarminPersonalApiError("Garmin's reply couldn't be read") from exc
                     raise ConnectionLost(problem) from exc
@@ -687,8 +758,10 @@ class Throttle:
 
 
 def pull_metric(conn, client, metric: Metric, start: date, end: date,
-                run_at: str, throttle: "Throttle", counts: Counter) -> None:
-    """Pull one metric, swallowing per-request failures."""
+                run_at: str, throttle: "Throttle", counts: Counter, tries: int = 6) -> bool:
+    """Pull one metric, swallowing per-request failures. Returns whether every
+    request worked. The ones that didn't are tried again by later syncs."""
+    worked = True
     if metric.kind == "range":
         jobs = []
         window_start = start
@@ -710,8 +783,9 @@ def pull_metric(conn, client, metric: Metric, start: date, end: date,
 
     for date_key, call in jobs:
         try:
-            payload = throttle.call(call)
+            payload = throttle.call(call, tries)
         except HttpError as exc:
+            worked = worked and exc.status_code == 404
             # 404 just means "nothing recorded that day" for most endpoints.
             level = LOG.debug if exc.status_code in (204, 404) else LOG.warning
             level("%s %s -> HTTP %s", metric.name, date_key, exc.status_code)
@@ -721,6 +795,7 @@ def pull_metric(conn, client, metric: Metric, start: date, end: date,
             throttle.wait()
             continue
         except GarminPersonalApiError as exc:
+            worked = False
             LOG.warning("%s %s -> %s", metric.name, date_key, exc)
             log_fetch(conn, run_at, metric.name, date_key, "error", str(exc)[:500])
             counts[f"{metric.name}:error"] += 1
@@ -737,11 +812,32 @@ def pull_metric(conn, client, metric: Metric, start: date, end: date,
 
         conn.commit()
         throttle.wait()
+    return worked
+
+
+def retry_missed(conn, client, selected: list[Metric], activities: bool,
+                 run_at: str, throttle: "Throttle", counts: Counter) -> None:
+    """Try again what failed in earlier syncs. Without this, a day that failed
+    was skipped for good as soon as a later day worked."""
+    chosen = {m.name: m for m in selected}
+    names = {*chosen, ACTIVITY_LIST} if activities else set(chosen)
+    failed: Counter = Counter()
+    for name, first, last in missed(conn, names, run_at)[:MAX_RETRIES]:
+        if failed[name] >= ENOUGH_FAILURES:
+            continue
+        if name == ACTIVITY_LIST:
+            worked = pull_activities(conn, client, first, last, run_at, None, throttle, counts, QUICK_TRIES)
+        else:
+            worked = pull_metric(conn, client, chosen[name], first, last, run_at, throttle, counts, QUICK_TRIES)
+        failed[name] = 0 if worked else failed[name] + 1
+        counts["earlier failures:" + ("filled in" if worked else "still failing")] += 1
 
 
 def pull_activities(conn, client, start: date, end: date, run_at: str,
-                    max_activities: int, throttle: "Throttle", counts: Counter) -> None:
-    batch, offset = 100, 0
+                    max_activities: int | None, throttle: "Throttle", counts: Counter, tries: int = 6) -> bool:
+    """List the workouts in a period. Returns whether it worked."""
+    batch, offset, max_activities = 100, 0, max_activities or 10**9
+    period = f"{start}..{end}"
     while offset < max_activities:
         limit = min(batch, max_activities - offset)
         try:
@@ -750,11 +846,12 @@ def pull_activities(conn, client, start: date, end: date, run_at: str,
                 limit=limit,
                 start_date=start.isoformat(),
                 end_date=end.isoformat(),
-            ))
+            ), tries)
         except (HttpError, GarminPersonalApiError) as exc:
             LOG.warning("activities offset %s -> %s", offset, exc)
-            log_fetch(conn, run_at, "activities", str(offset), "error", str(exc)[:500])
-            return
+            log_fetch(conn, run_at, ACTIVITY_LIST, period, "error", str(exc)[:500])
+            conn.commit()
+            return False
 
         if not page:
             break
@@ -773,8 +870,9 @@ def pull_activities(conn, client, start: date, end: date, run_at: str,
         offset += limit
         throttle.wait()
 
-    log_fetch(conn, run_at, "activities", f"{start}..{end}", "ok",
-              f"{counts['activities:ok']} activities")
+    log_fetch(conn, run_at, ACTIVITY_LIST, period, "ok", f"{counts['activities:ok']} activities")
+    conn.commit()
+    return True
 
 
 def enrich_activity(conn, activity_id: int) -> None:
@@ -1115,6 +1213,8 @@ def main(argv=None) -> int:
                 selected = []
             for metric in sorted(selected, key=lambda m: order[m.kind]):
                 pull_metric(conn, client, metric, start, end, run_at, throttle, counts)
+            if not args.redo_workouts:
+                retry_missed(conn, client, selected, not args.no_activities, run_at, throttle, counts)
             if not args.no_activities and not args.redo_workouts:
                 pull_activities(conn, client, start, end, run_at,
                                 args.max_activities, throttle, counts)
