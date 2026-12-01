@@ -1,8 +1,10 @@
 """Garmin data that syncs used to miss. Each test failed before its fix."""
 from __future__ import annotations
 
+import io
 import sys
 import unittest
+import zipfile
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -12,6 +14,7 @@ from common import DatabaseTest
 
 import analysis
 import pull
+import routes
 import server
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -302,6 +305,81 @@ class TriathlonLegs(GapTest):
         got = server.activity_detail(self.conn, "all", None)
         self.assertEqual((len(got["items"]), got["totals"]["meters"], got["totals"]["sessions"]), (3, 10_000, 2))
         self.assertEqual(server.activity_detail(self.conn, "multi_sport", None)["totals"]["meters"], 10_000)
+
+
+def tcx(sport="Running", points=61, gps=True, extra="", activities=1) -> bytes:
+    """A recording at 3 m/s, in Garmin's TCX format."""
+    def point(i):
+        where = (f"<Position><LatitudeDegrees>{51.5 + i * 30 / 111195:.6f}</LatitudeDegrees>"
+                 "<LongitudeDegrees>-0.16</LongitudeDegrees></Position>") if gps else ""
+        return (f"<Trackpoint><Time>2026-03-01T07:{i // 6:02d}:{i % 6 * 10:02d}.000Z</Time>{where}"
+                f"<AltitudeMeters>20.5</AltitudeMeters><DistanceMeters>{i * 30}</DistanceMeters>"
+                f"<HeartRateBpm><Value>150</Value></HeartRateBpm>{extra}</Trackpoint>")
+
+    one = f'<Activity Sport="{sport}"><Id>x</Id><Lap><HeartRateBpm><Value>99</Value></HeartRateBpm><Track>' \
+          f'{"".join(map(point, range(points)))}</Track></Lap></Activity>'
+    return ('<?xml version="1.0" encoding="UTF-8"?><TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/'
+            f'TrainingCenterDatabase/v2"><Activities>{one * activities}</Activities></TrainingCenterDatabase>').encode()
+
+
+class TcxFiles(GapTest):
+    """Workouts uploaded as TCX files lost their map, heart rate and file."""
+
+    RUN = "<Extensions><TPX><Speed>3.0</Speed><RunCadence>85</RunCadence><Watts>250</Watts></TPX></Extensions>"
+
+    def test_every_reading(self):
+        points, sports = routes.read_tcx(tcx(extra=self.RUN))
+        self.assertEqual((len(points), sports), (61, 1))
+        self.assertEqual(points[6], {"lat": 51.501619, "lon": -0.16, "ele": 20.5, "t": fw.START + 60, "speed": 3.0,
+                                     "hr": 150, "dist": 180, "cadence": 170, "power": 250})
+
+    def test_only_running_cadence_is_doubled(self):
+        for sport, want in (("Running", 160), ("Biking", 80), ("Other", 80)):
+            with self.subTest(sport=sport):
+                self.assertEqual(routes.read_tcx(tcx(sport, 2, extra="<Cadence>80</Cadence>"))[0][0]["cadence"], want)
+
+    def test_odd_values_are_left_out(self):
+        odd = "<Cadence>fast</Cadence><Extensions><TPX><Watts/></TPX></Extensions>"
+        point = routes.read_tcx(b"\n  " + tcx(points=1, gps=False, extra=odd))[0][0]
+        self.assertEqual((point["lat"], point.get("cadence"), point.get("power")), (None, None, None))
+
+    def save(self, blob):
+        pull.store_activity(self.conn, activity(1))
+        return pull.save_download(self.conn, 1, blob, self.counts), sorted(p.name for p in (self.tmp / "fit").glob("*"))
+
+    def zipped(self, **files):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for name, data in files.items():
+                z.writestr(name.replace("__", "."), data)
+        return buf.getvalue()
+
+    def test_from_a_zip_it_is_read_and_kept(self):
+        self.assertEqual(self.save(self.zipped(notes__txt="hi", A__TCX=tcx())), (True, ["1.zip"]))
+        self.assertEqual(self.conn.execute("SELECT n_points, has_hr, round(distance_m) FROM routes").fetchone(), (61, 1, 1800))
+        self.assertEqual(analysis.load(self.conn, 1)["hr_hist"], {"150": 600})
+
+    def test_on_its_own_it_is_kept_under_its_own_name(self):
+        self.assertEqual(self.save(tcx(gps=False)), (True, ["1.tcx"]))
+        self.assertEqual(pull.kept_original(self.conn, 1), tcx(gps=False))
+        self.assertEqual(self.one("SELECT n_points FROM routes"), 0)
+        self.assertEqual(analysis.load(self.conn, 1)["hr_hist"], {"150": 600}, "heart rate doesn't need a map")
+
+    def test_several_sports_in_one_file_arent_mixed(self):
+        self.save(tcx(activities=2))
+        self.assertIsNone((analysis.load(self.conn, 1) or {}).get("hr_hist"))
+
+    def test_ones_already_skipped_are_offered_once(self):
+        """Never downloaded by themselves: only from Sources, when asked."""
+        pull.store_activity(self.conn, activity(1))
+        routes.store_route(self.conn, 1, "garmin", None, None)           # as an earlier version left it
+        analysis.store(self.conn, 1, "garmin", None, None)
+        self.assertEqual([p for p in pull.unfinished(self.conn, "now") if "activity_file" in p[1]], [])
+        self.assertEqual(pull.to_redo(self.conn), [1])
+        client = mock.Mock()
+        client.download_activity.return_value = b"still not a workout"
+        pull.redo_workouts(self.conn, client, pull.Throttle(), self.counts)
+        self.assertEqual(pull.to_redo(self.conn), [], "one that can't be read isn't offered for ever")
 
 
 if __name__ == "__main__":

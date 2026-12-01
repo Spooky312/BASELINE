@@ -1498,7 +1498,7 @@ def redo_state() -> dict:
         todo = pull_mod.to_redo(conn)
         out["garmin"] = len(todo)
         folder = DB_PATH.parent / "fit"
-        out["kept"] = sum((folder / f"{i}.{ext}").is_file() for i in todo for ext in ("zip", "fit")) if folder.is_dir() else 0
+        out["kept"] = sum((folder / f"{i}.{ext}").is_file() for i in todo for ext in pull_mod.ORIGINALS) if folder.is_dir() else 0
         newer = " AND a.activity_id NOT IN (SELECT activity_id FROM activity_analysis WHERE calc_version >= ?)" \
             if _has_table(conn, "activity_analysis") else ""
         out["apple"] = conn.execute(

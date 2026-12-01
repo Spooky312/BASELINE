@@ -916,7 +916,15 @@ def original_folder(conn) -> Path | None:
     return Path(path).parent / "fit" if path else None
 
 
-ORIGINALS = ("zip", "fit")
+ORIGINALS = ("zip", "fit", "tcx", "gpx")
+
+
+def kind_of(blob: bytes) -> str:
+    """The kind of file a download is, from what's in it."""
+    start = blob[:2000].lstrip()
+    if start[:1] != b"<":
+        return "zip" if blob[:2] == b"PK" else "fit"
+    return "tcx" if b"TrainingCenterDatabase" in start else "gpx"
 
 
 def keep_original(conn, activity_id: int, blob: bytes) -> None:
@@ -927,7 +935,7 @@ def keep_original(conn, activity_id: int, blob: bytes) -> None:
         folder.mkdir(exist_ok=True)
         part = folder / f"{activity_id}.part"
         part.write_bytes(blob)
-        part.replace(folder / f"{activity_id}.{'zip' if blob[:2] == b'PK' else 'fit'}")
+        part.replace(folder / f"{activity_id}.{kind_of(blob)}")
     except OSError as exc:                  # a full disk mustn't stop the sync
         LOG.warning("couldn't keep the original of %s: %s", activity_id, exc)
 
@@ -967,15 +975,17 @@ def read_download(activity_id: int, blob: bytes, leg: tuple[int, float, float] |
 
     def read(name: str, data: bytes):
         if name.lower().endswith(".gpx"):
-            points = routes.parse_gpx(data)
-            fit = {"points": points, "pauses": None}
+            fit = {"points": routes.parse_gpx(data), "pauses": None, "sports": 1}
+        elif name.lower().endswith(".tcx"):
+            points, sports = routes.read_tcx(data)
+            fit = {"points": points, "pauses": None, "sports": sports}
         else:
             fit = routes.read_fit(data)
         if whole_race(fit["points"]):
             during = [{"t": p["t"], "hr": p.get("hr")} for p in fit["points"] if p.get("t") is not None and leg[1] <= p["t"] <= leg[2]]
             return None, analysis.analyse(during, pauses=fit["pauses"]), name
         if "session" not in fit:
-            return routes.process_track(fit["points"]), analysis.analyse(fit["points"]), name
+            return routes.process_track(fit["points"]), analysis.analyse(fit["points"], sports=fit["sports"]), name
         result = analysis.analyse(fit["points"], pauses=fit["pauses"], lengths=fit["lengths"],
                                   session=fit["session"], meter=fit["meter"], sports=fit["sports"])
         return routes.process_track(fit["points"], fit["pauses"]), result, name
@@ -983,10 +993,10 @@ def read_download(activity_id: int, blob: bytes, leg: tuple[int, float, float] |
     try:
         try:
             with zipfile.ZipFile(io.BytesIO(blob)) as z:
-                member = next((m for m in z.namelist() if m.lower().endswith((".fit", ".gpx"))), None)
+                member = next((m for m in z.namelist() if m.lower().endswith((".fit", ".gpx", ".tcx"))), None)
                 return read(member, z.read(member)) if member else (None, None, None)
         except zipfile.BadZipFile:
-            return read("activity.fit", blob)           # some downloads are a bare FIT file
+            return read(f"activity.{kind_of(blob)}", blob)      # some downloads aren't zipped
     except Exception as exc:  # noqa: BLE001 - logged, never fatal
         LOG.warning("route %s unreadable: %s", activity_id, exc)
         return None, None, None
@@ -1005,14 +1015,16 @@ def save_download(conn, activity_id: int, blob: bytes, counts: Counter, keep: bo
 
 
 def to_redo(conn) -> list[int]:
-    """Garmin activities whose sensors haven't been worked out by this version.
-    Newest first. Apple's (negative ids) come from its export instead."""
+    """Garmin activities whose sensors haven't been worked out by this version,
+    or whose file an earlier version couldn't read, such as a TCX. Newest
+    first. Apple's (negative ids) come from its export instead."""
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='activity_analysis'").fetchone():
         return [r[0] for r in conn.execute("SELECT activity_id FROM activities WHERE activity_id > 0 ORDER BY start_time_local DESC")]
     return [r[0] for r in conn.execute(
         "SELECT a.activity_id FROM activities a LEFT JOIN activity_analysis x ON x.activity_id = a.activity_id"
-        " WHERE a.activity_id > 0 AND (x.calc_version IS NULL OR x.calc_version < ?)"
-        " ORDER BY a.start_time_local DESC", (analysis.CALC_VERSION,))]
+        " WHERE a.activity_id > 0 AND (x.calc_version IS NULL OR x.calc_version < ? OR (x.file IS NULL AND NOT EXISTS"
+        " (SELECT 1 FROM fetch_log l WHERE l.metric = ? AND l.date_key = 'id:' || a.activity_id AND l.status IN ('ok', 'empty'))))"
+        " ORDER BY a.start_time_local DESC", (analysis.CALC_VERSION, FILE))]
 
 
 def redo_workouts(conn, client, throttle: "Throttle", counts: Counter) -> None:
@@ -1032,7 +1044,8 @@ def redo_workouts(conn, client, throttle: "Throttle", counts: Counter) -> None:
                 LOG.warning("workout %s -> %s", activity_id, exc)
                 counts["workouts:error"] += 1
                 continue
-        save_download(conn, activity_id, blob, counts, keep=fetched)
+        read = save_download(conn, activity_id, blob, counts, keep=fetched)
+        log_fetch(conn, now_iso(), FILE, f"id:{activity_id}", "ok" if read else "empty")
         conn.commit()
         LOG.info("workout %d of %d", n, min(len(todo), MAX_ROUTE_DOWNLOADS))
         if fetched:
