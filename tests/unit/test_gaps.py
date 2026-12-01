@@ -172,5 +172,77 @@ class EveryWorkout(GapTest):
         self.assertEqual(len(self.asked), 2)
 
 
+class MissingParts(GapTest):
+    """Details that failed once were never asked for again, workouts without a
+    file never got any, and 40 failing downloads blocked every older one."""
+
+    def setUp(self):
+        super().setUp()
+        self.files: dict[int, object] = {}
+        self.detail: object = {"summaryDTO": {"maxHR": 171}}
+        self.client = mock.Mock()
+        self.client.download_activity.side_effect = lambda i: self.answer(self.files.get(i, b"not a FIT file"))
+        self.client.get_activity.side_effect = lambda i: self.answer(self.detail)
+        self.client.get_activity_workouts.side_effect = lambda i: self.answer([])
+
+    @staticmethod
+    def answer(value):
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    def add(self, *ids, day="2026-03-01"):
+        for i in ids:
+            pull.store_activity(self.conn, activity(i, day))
+
+    def sync(self, run):
+        for m in (self.client.download_activity, self.client.get_activity, self.client.get_activity_workouts):
+            m.reset_mock()
+        got = pull.pull_routes(self.conn, self.client, run, pull.Throttle(), self.counts)
+        return (got, *(m.call_count for m in (self.client.download_activity, self.client.get_activity,
+                                              self.client.get_activity_workouts)))
+
+    def test_details_are_tried_again_without_the_file(self):
+        self.add(1)
+        self.detail = http_error(503)
+        self.assertEqual(self.sync(at(TODAY))[1:], (1, 6, 1))
+        self.detail = {"summaryDTO": {"maxHR": 171}}
+        self.assertEqual(self.sync(at(TODAY, 13)), (1, 0, 1, 0))
+        self.assertEqual(self.one("SELECT max_hr FROM activities"), 171)
+        self.assertEqual(self.sync(at(TODAY, 14)), (0, 0, 0, 0), "nothing is left to ask for")
+
+    def test_a_workout_without_a_file_still_gets_its_details(self):
+        self.add(1)
+        self.files[1] = http_error(404)
+        self.assertEqual(self.sync(at(TODAY)), (1, 1, 1, 1))
+        self.assertEqual(self.one("SELECT max_hr FROM activities"), 171)
+        for n in range(1, 7):
+            self.assertEqual(self.sync(at(TODAY + timedelta(days=n))), (0, 1, 0, 0), "it might be ready later")
+        self.assertEqual(self.sync(at(TODAY + timedelta(days=7))), (0, 0, 0, 0), "but not for ever")
+
+    def test_failing_downloads_dont_block_older_ones(self):
+        new = range(100, 100 + pull.MAX_ROUTE_DOWNLOADS)
+        self.add(*new, day="2026-03-02")
+        self.add(1)
+        self.files = {i: http_error(404) for i in new}
+        self.sync(at(TODAY))
+        self.sync(at(TODAY, 13))
+        self.assertEqual(self.client.download_activity.call_args_list[0].args, (1,))
+
+    def test_it_stops_when_garmin_isnt_working(self):
+        self.add(*range(1, 20))
+        self.detail = http_error(503)
+        self.files = {i: http_error(503) for i in range(1, 20)}
+        self.client.get_activity_workouts.side_effect = http_error(503)
+        self.sync(at(TODAY))
+        self.assertLessEqual(self.client.download_activity.call_count, 2 * 6)
+
+    def test_an_id_that_looks_like_a_date_isnt_a_day(self):
+        self.add(20150315)
+        self.sync(at(TODAY))
+        self.assertEqual({k for k, in self.conn.execute("SELECT date_key FROM fetch_log")}, {"id:20150315"})
+        self.assertEqual(server.sync_window()[2], "first sync")
+
+
 if __name__ == "__main__":
     unittest.main()

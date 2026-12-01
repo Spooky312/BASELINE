@@ -78,6 +78,10 @@ MAX_RETRIES = 100               # the most in one sync
 QUICK_TRIES = 2                 # each is tried this many times, not six, so a sync isn't held up
 ENOUGH_FAILURES = 2             # then that data set waits for the next sync
 
+# What each workout needs, as named in fetch_log with the key "id:<its id>".
+FILE, DETAIL, WORKOUTS = "activity_file", "activity_detail", "activity_workouts"
+NOT_WORKING = 5                 # this many errors in a row, and it's probably Garmin
+
 # The workouts in a period. It was called "activities" before, when long lists
 # could be cut short, so those days don't count as fetched.
 ACTIVITY_LIST = "activity_list"
@@ -907,6 +911,9 @@ def original_folder(conn) -> Path | None:
     return Path(path).parent / "fit" if path else None
 
 
+ORIGINALS = ("zip", "fit")
+
+
 def keep_original(conn, activity_id: int, blob: bytes) -> None:
     folder = original_folder(conn)
     if folder is None:
@@ -922,7 +929,7 @@ def keep_original(conn, activity_id: int, blob: bytes) -> None:
 
 def kept_original(conn, activity_id: int) -> bytes | None:
     folder = original_folder(conn)
-    for ext in ("zip", "fit"):
+    for ext in ORIGINALS:
         try:
             return (folder / f"{activity_id}.{ext}").read_bytes() if folder else None
         except OSError:
@@ -1002,38 +1009,72 @@ def redo_workouts(conn, client, throttle: "Throttle", counts: Counter) -> None:
     counts["workouts:still to do"] = len(to_redo(conn))
 
 
-def pull_routes(conn, client, run_at: str, throttle: "Throttle", counts: Counter) -> None:
-    """Fetch the recording of each Garmin activity that doesn't have one yet."""
-    todo = [r[0] for r in conn.execute(
-        "SELECT a.activity_id FROM activities a"
-        " LEFT JOIN routes r ON r.activity_id = a.activity_id"
-        " WHERE a.activity_id > 0 AND r.activity_id IS NULL"
-        " ORDER BY a.start_time_local DESC LIMIT ?", (MAX_ROUTE_DOWNLOADS,))]
-    for activity_id in todo:
-        try:
-            blob = throttle.call(lambda: client.download_activity(activity_id))
-        except (HttpError, GarminPersonalApiError) as exc:
-            LOG.warning("route %s -> %s", activity_id, exc)
-            counts["routes:error"] += 1
-            continue
-        save_download(conn, activity_id, blob, counts)
-
-        # Full activity record (splits, measurements) and any structured
-        # workout performed during it. Kept verbatim in raw_json.
-        for metric, fetch in (("activity_detail", client.get_activity),
-                              ("activity_workouts", client.get_activity_workouts)):
-            try:
-                payload = throttle.call(lambda: fetch(activity_id))
-            except (HttpError, GarminPersonalApiError) as exc:
-                LOG.debug("%s %s -> %s", metric, activity_id, exc)
+def unfinished(conn, run_at: str) -> list[tuple[int, list[str]]]:
+    """Garmin workouts still missing something, and what. Ones never tried come
+    first, newest first, then the least recently tried, so a few that keep
+    failing can't block the rest."""
+    failed = failures(conn)
+    place = {item: n for n, item in enumerate(failed, 1)}
+    answered = set(conn.execute("SELECT metric, date_key FROM fetch_log WHERE date_key LIKE 'id:%'"
+                                " AND status IN ('ok', 'empty', 'http_404')"))
+    saved = set(conn.execute("SELECT metric, date_key FROM raw_json WHERE metric IN (?, ?)", (DETAIL, WORKOUTS)))
+    saved |= {(FILE, str(r[0])) for r in conn.execute("SELECT activity_id FROM routes")}
+    out = []
+    for (activity_id,) in conn.execute("SELECT activity_id FROM activities WHERE activity_id > 0 ORDER BY start_time_local DESC"):
+        parts, tried = [], 0
+        for part in (FILE, DETAIL, WORKOUTS):
+            item = (part, f"id:{activity_id}")
+            last_run, dates = failed.get(item, ("", ()))
+            if (part, str(activity_id)) in saved or (item in answered and item not in failed) \
+                    or last_run == run_at or len(dates) >= GIVE_UP_DAYS:
                 continue
-            if payload:
-                upsert_raw(conn, metric, str(activity_id), payload, now_iso())
-                counts[f"{metric}:ok"] += 1
+            parts.append(part)
+            tried = max(tried, place.get(item, 0))
+        if parts:
+            out.append((tried, activity_id, parts))
+    return [(activity_id, parts) for _, activity_id, parts in sorted(out, key=lambda o: o[0])]
+
+
+def pull_routes(conn, client, run_at: str, throttle: "Throttle", counts: Counter) -> int:
+    """Fetch what Garmin workouts are still missing: the recording, the full
+    record (splits, measurements) and any structured workout. Each part is
+    asked for separately, so one that fails doesn't lose the others. Returns how
+    many workouts got something."""
+    fetch = {FILE: client.download_activity, DETAIL: client.get_activity, WORKOUTS: client.get_activity_workouts}
+    progress, in_a_row = 0, 0
+    for activity_id, parts in unfinished(conn, run_at)[:MAX_ROUTE_DOWNLOADS]:
+        if in_a_row >= NOT_WORKING:
+            LOG.warning("Garmin keeps failing, so the remaining workouts will wait for the next sync")
+            break
+        got_any = False
+        for part in parts:
+            payload, status = None, "empty"
+            try:
+                payload = throttle.call(lambda part=part: fetch[part](activity_id))
+            except HttpError as exc:
+                status = f"http_{exc.status_code}"
+            except GarminPersonalApiError:
+                status = "error"
+            if part == FILE and status in ("http_400", "http_403", "http_404"):
+                status = "no_file"              # it may just not be ready yet
+            in_a_row = in_a_row + 1 if status == "error" or status in {f"http_{s}" for s in throttle.RETRYABLE} else 0
+            if status != "empty":
+                LOG.log(logging.WARNING if part == FILE else logging.DEBUG, "%s %s -> %s", part, activity_id, status)
+                counts["routes:error" if part == FILE else f"{part}:error"] += 1
+            elif payload and part == FILE:
+                status = "ok" if save_download(conn, activity_id, payload, counts) else "empty"
+            elif payload:
+                upsert_raw(conn, part, str(activity_id), payload, now_iso())
+                counts[f"{part}:ok"] += 1
+                status = "ok"
+            got_any = got_any or status in ("ok", "empty")
+            log_fetch(conn, run_at, part, f"id:{activity_id}", status)
+            conn.commit()
             throttle.wait()
         enrich_activity(conn, activity_id)   # no-op when there's no detail
         conn.commit()
-        throttle.wait()
+        progress += got_any
+    return progress
 
 
 # --------------------------------------------------------------------------

@@ -140,6 +140,14 @@ class MissedData(CommandTest):
         self.sync("--start", "2026-03-01", "--end", "2026-03-01")
         self.assertEqual(len(self.garmin.paths("/hrv-service/hrv/2026-02-27")), 2, "once it works, it's finished")
 
+    def test_details_that_failed_arrive_next_time(self):
+        self.garmin.fail = {"/activity-service/activity/101": [400]}
+        self.sync()
+        self.assertEqual(self.rows("SELECT max_hr FROM activities"), [(None,)])
+        self.sync()
+        self.assertEqual(self.rows("SELECT max_hr FROM activities"), [(181,)])
+        self.assertEqual(len(self.garmin.paths("/download-service/")), 1)
+
 
 class OddImportValues(ImportTest):
     """A malformed number in one workout stopped the whole import."""
