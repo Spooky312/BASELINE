@@ -835,44 +835,43 @@ def retry_missed(conn, client, selected: list[Metric], activities: bool,
 
 def pull_activities(conn, client, start: date, end: date, run_at: str,
                     max_activities: int | None, throttle: "Throttle", counts: Counter, tries: int = 6) -> bool:
-    """List the workouts in a period. Returns whether it worked."""
-    batch, offset, max_activities = 100, 0, max_activities or 10**9
-    period = f"{start}..{end}"
-    while offset < max_activities:
-        limit = min(batch, max_activities - offset)
+    """List the workouts in a period. Returns whether all of them were listed."""
+    period, offset, seen, status = f"{start}..{end}", 0, set(), "ok"
+    while True:
+        limit = min(100, max_activities - len(seen)) if max_activities else 100
+        if limit <= 0:
+            status = "partial"
+            LOG.warning("activities: stopped at %s, so there may be more", len(seen))
+            break
+        params = {"start": offset, "limit": limit, "startDate": start.isoformat(), "endDate": end.isoformat()}
         try:
-            page = throttle.call(lambda: client.search_activities(
-                start=offset,
-                limit=limit,
-                start_date=start.isoformat(),
-                end_date=end.isoformat(),
-            ), tries)
+            page = throttle.call(lambda params=params: client.get(
+                "/activitylist-service/activities/search/activities", params=params), tries)
         except (HttpError, GarminPersonalApiError) as exc:
             LOG.warning("activities offset %s -> %s", offset, exc)
             log_fetch(conn, run_at, ACTIVITY_LIST, period, "error", str(exc)[:500])
             conn.commit()
             return False
 
-        if not page:
-            break
         if isinstance(page, dict):
-            page = page.get("activityList") or page.get("activities") or []
-
-        for activity in page:
-            if isinstance(activity, dict):
-                store_activity(conn, activity)
-                counts["activities:ok"] += 1
+            page = page.get("activityList") or page.get("activities")
+        found = [a for a in page or [] if isinstance(a, dict)]
+        for activity in found:
+            store_activity(conn, activity)
         conn.commit()
-        LOG.info("activities: stored %s (offset %s)", len(page), offset)
-
-        if len(page) < limit:
+        # Only a page with nothing new is the end: Garmin may return fewer than it was asked for.
+        new = {a.get("activityId") for a in found} - seen
+        if not new:
             break
-        offset += limit
+        seen |= new
+        counts["activities:ok"] += len(new)
+        LOG.info("activities: stored %s (offset %s)", len(found), offset)
+        offset += len(page)
         throttle.wait()
 
-    log_fetch(conn, run_at, ACTIVITY_LIST, period, "ok", f"{counts['activities:ok']} activities")
+    log_fetch(conn, run_at, ACTIVITY_LIST, period, status, f"{len(seen)} activities")
     conn.commit()
-    return True
+    return status == "ok"
 
 
 def enrich_activity(conn, activity_id: int) -> None:
@@ -1119,8 +1118,8 @@ def parse_args(argv=None):
     parser.add_argument("--redo-workouts", action="store_true",
                         help="Only work out old activities again, up to "
                              f"{MAX_ROUTE_DOWNLOADS} at a time, downloading those that weren't kept")
-    parser.add_argument("--max-activities", type=int, default=500,
-                        help="Cap on activities fetched")
+    parser.add_argument("--max-activities", type=int, default=0,
+                        help="Stop listing activities after this many (0 = no limit)")
     parser.add_argument("--rate-per-minute", type=float,
                         default=float(os.environ.get("GARMIN_RATE_PER_MINUTE", 90)),
                         help="Steady request rate to Garmin")
@@ -1200,7 +1199,7 @@ def main(argv=None) -> int:
         sys.exit(f"Could not reach Garmin ({type(exc).__name__}). Check the internet connection.")
 
     conn = init_db(Path(args.db))
-    run_at = now_iso()
+    run_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")    # tells this run from any other
     counts: Counter = Counter()
 
     try:

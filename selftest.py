@@ -58,9 +58,8 @@ class FakeClient:
     def get_user_profile_settings(self):
         return {"id": 1234, "measurementSystem": "metric", "timeZone": "Europe/London"}
 
-    def search_activities(self, *, start=0, limit=20, start_date=None,
-                          end_date=None, activity_type=None, activity_sub_type=None):
-        if start > 0:
+    def get(self, path, *, params=None):
+        if not path.endswith("/search/activities") or params["start"] > 0:
             return []
         return [
             {

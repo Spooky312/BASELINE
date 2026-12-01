@@ -287,13 +287,14 @@ class Pulling(DatabaseTest):
 
     def activities(self, pages, cap=500):
         client = mock.Mock()
-        client.search_activities.side_effect = pages
+        client.get.side_effect = pages
         pull.pull_activities(self.conn, client, date(2026, 1, 1), date(2026, 1, 2), "run", cap, pull.Throttle(), self.counts)
-        return [(c.kwargs["start"], c.kwargs["limit"]) for c in client.search_activities.call_args_list]
+        asked = [c.kwargs["params"] for c in client.get.call_args_list]
+        return [(p["start"], p["limit"]) for p in asked]
 
     def test_activity_pages(self):
         ids = [{"activityId": i} for i in range(1, 131)]
-        self.assertEqual(self.activities([ids[:100], ids[100:]]), [(0, 100), (100, 100)])
+        self.assertEqual(self.activities([ids[:100], ids[100:], []]), [(0, 100), (100, 100), (130, 100)])
         self.assertEqual(self.one("SELECT COUNT(*) FROM activities"), 130)
 
     def test_activity_cap_and_envelope(self):

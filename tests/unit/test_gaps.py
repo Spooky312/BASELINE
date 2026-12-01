@@ -134,5 +134,43 @@ class FailedRequests(GapTest):
         self.assertEqual(len(asked), 8, "and only two days of each data set")
 
 
+def activity(i: int, day: str = "2026-03-01", clock: str = "08:00:00", seconds: int = 600, **more) -> dict:
+    return {"activityId": i, "activityType": {"typeKey": "running"}, "startTimeLocal": f"{day} {clock}",
+            "startTimeGMT": f"{day} {clock}", "duration": seconds, **more}
+
+
+class EveryWorkout(GapTest):
+    """Long lists were cut short at 500, or at any page shorter than 100, and
+    still recorded as complete."""
+
+    def list_all(self, total, most=10**6, cap=None, stuck=False):
+        self.asked = []
+
+        def get(path, params):
+            self.assertEqual(path, "/activitylist-service/activities/search/activities")
+            self.asked.append(params)
+            start = 0 if stuck else params["start"]
+            return [activity(i + 1) for i in range(start, min(total, start + min(most, params["limit"])))]
+
+        worked = pull.pull_activities(self.conn, mock.Mock(get=get), date(2026, 1, 1), date(2026, 3, 1), "run", cap,
+                                      pull.Throttle(), self.counts)
+        return worked, self.one("SELECT COUNT(*) FROM activities"), self.one("SELECT status FROM fetch_log")
+
+    def test_more_than_five_hundred(self):
+        self.assertEqual(self.list_all(730), (True, 730, "ok"))
+
+    def test_garmin_may_return_fewer_than_asked_for(self):
+        self.assertEqual(self.list_all(250, most=99), (True, 250, "ok"))
+        self.assertEqual([p["start"] for p in self.asked], [0, 99, 198, 250])
+
+    def test_stopping_early_isnt_called_complete(self):
+        self.assertEqual(self.list_all(730, cap=150), (False, 150, "partial"))
+        self.assertEqual(len(pull.missed(self.conn, ["activity_list"], "next")), 2, "so the rest is fetched next time")
+
+    def test_the_same_page_over_and_over_ends(self):
+        self.assertEqual(self.list_all(300, stuck=True), (True, 100, "ok"))
+        self.assertEqual(len(self.asked), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

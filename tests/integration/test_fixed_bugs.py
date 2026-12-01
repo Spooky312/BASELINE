@@ -120,6 +120,27 @@ class BrokenConnections(CommandTest):
         self.assertIn("Could not reach Garmin", self.sync(ok=False))
 
 
+class MissedData(CommandTest):
+    """Data that syncs used to miss, with the real command and Garmin's real SDK."""
+
+    def setUp(self):
+        super().setUp()
+        self.garmin = FakeGarmin()
+        self.addCleanup(self.garmin.stop)
+
+    def sync(self, *args):
+        return self.run_app("pull.py", "--db", str(self.db), *(args or DAYS), env=self.garmin.env)
+
+    def test_the_next_sync_fills_in_a_day_that_failed(self):
+        self.garmin.fail = {"/hrv-service/hrv/2026-02-27": [400]}
+        self.sync("--start", "2026-02-26", "--end", "2026-03-01")
+        self.assertEqual(len(self.garmin.paths("/hrv-service/hrv/2026-02-27")), 1)
+        self.sync("--start", "2026-03-01", "--end", "2026-03-01")
+        self.assertEqual(len(self.garmin.paths("/hrv-service/hrv/2026-02-27")), 2)
+        self.sync("--start", "2026-03-01", "--end", "2026-03-01")
+        self.assertEqual(len(self.garmin.paths("/hrv-service/hrv/2026-02-27")), 2, "once it works, it's finished")
+
+
 class OddImportValues(ImportTest):
     """A malformed number in one workout stopped the whole import."""
 
