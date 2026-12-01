@@ -136,7 +136,8 @@ function App() {
           const parts = [newW > 0 && `${newW} new workout${newW === 1 ? "" : "s"}`, newV > 0 && `${nf(newV)} new readings`].filter(Boolean);
           flash(parts.length ? parts.join(" · ") : "Up to date — nothing new",
                 { ok: true, action: newW > 0 ? { label: "View", go: "workouts" } : null });
-        } else flash("Finished with errors", { ok: false, action: { label: "See log", go: "sources" } });
+        } else if (sync.exit_code === -15) flash("Stopped. Everything fetched so far is saved", { ok: true });
+        else flash("Finished with errors", { ok: false, action: { label: "See log", go: "sources" } });
       }
       wasRunning.current = !!sync.running;
       setState(d);

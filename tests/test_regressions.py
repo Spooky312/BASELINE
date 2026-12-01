@@ -15,6 +15,7 @@ import sqlite3
 import sys
 import unittest
 import urllib.request
+from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -240,6 +241,67 @@ class PageTest(Pages):
         page.get_by_role("button", name="Yes, update 40").click()
         page.get_by_text("Started. Follow it in the sync log.").wait_for()
         self.assertEqual(sent, [1])
+
+
+    def sources(self, **state):
+        page = self.page(390, 844)
+
+        def changed(route):
+            r = route.fetch()
+            d = r.json()
+            d.update(key_present=True)
+            d["sync"].update(state)
+            route.fulfill(response=r, json=d)
+
+        page.route("**/api/state*", changed)
+        return page
+
+    def test_older_data_shows_its_size_and_asks_first(self):
+        page, sent = self.sources(), []
+        page.route("**/api/older*", lambda r: (sent.append(r.request.post_data_json), r.fulfill(json={"ok": True, "message": "started"}))
+                   if r.request.method == "POST" else r.continue_())
+        page.goto(self.srv.base + "/#/sources")
+        page.get_by_text("About 3,467 requests").wait_for()
+        box = page.get_by_label("Back to")
+        day = (date.fromisoformat(box.get_attribute("max")) - timedelta(days=1)).isoformat()
+        box.fill(day)
+        page.get_by_text("About 31 requests").wait_for()
+        page.get_by_role("button", name="Get older data").click()
+        page.get_by_role("button", name="Cancel").click()
+        page.get_by_role("button", name="Get older data").click()
+        self.assertEqual(sent, [], "it must ask first")
+        page.get_by_role("button", name="Yes, get it").click()
+        page.get_by_text("Started. Follow it in the sync log.").wait_for()
+        self.assertEqual(sent, [{"start": day}])
+        self.assertFalse(page.evaluate("document.documentElement.scrollWidth > innerWidth"))
+
+    def test_an_old_estimate_cant_be_agreed_to(self):
+        """After the date changed, the last date's smaller estimate still had its button."""
+        page, waiting = self.sources(), []
+        page.route("**/api/older?start=*", lambda r: waiting.append(r))      # this reply never comes
+        page.goto(self.srv.base + "/#/sources")
+        page.get_by_text("About 3,467 requests").wait_for()
+        page.get_by_label("Back to").fill("2010-01-01")
+        page.get_by_text("Checking…").wait_for()
+        self.assertEqual(page.get_by_text("About 3,467 requests").count(), 0)
+        self.assertEqual(page.get_by_role("button", name="Get older data").count(), 0)
+        for route in waiting:
+            route.abort()
+
+    def test_a_garmin_job_can_be_stopped_but_not_an_import(self):
+        """The page said a long job could be stopped, but had no button for it."""
+        page, sent = self.sources(running=True, trigger="older", command=["python", "-u", "pull.py", "--older"]), []
+        page.route("**/api/cancel", lambda r: (sent.append(1), r.fulfill(json={"ok": True})))
+        page.goto(self.srv.base + "/#/sources")
+        page.get_by_text("Getting older data…").wait_for()
+        page.get_by_role("button", name="Stop", exact=True).first.click()
+        page.get_by_role("button", name="Stopping…").wait_for()
+        self.assertEqual(sent, [1])
+
+        page = self.sources(running=True, trigger="manual", command=["python", "-u", "import_apple_health.py", "x"])
+        page.goto(self.srv.base + "/#/sources")
+        page.get_by_role("heading", name="Sync log").wait_for()
+        self.assertEqual(page.get_by_role("button", name="Stop", exact=True).count(), 0)
 
 
 class ChartTest(Pages):

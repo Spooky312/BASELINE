@@ -965,6 +965,42 @@ function RedoWorkouts({ r, keyPresent, running }) {
     </div></div>`;
 }
 
+/* Garmin data from before the days a sync covers. Only when asked. */
+function OlderData({ keyPresent, running, trigger }) {
+  const [start, setStart] = useState("");
+  const [sure, setSure] = useState(false);
+  const [reply, setReply] = useState(null);
+  const mine = running && trigger === "older";
+  // Asked again when a job ends, so it shows what's left. Opened during a job,
+  // there's nothing to show yet except the Stop button.
+  const { data, loading } = useFetch(running ? null : `/api/older${start ? `?start=${start}` : ""}`);
+  const d = data || {}, todo = d.requests + d.workouts || 0;
+  const time = m => m < 60 ? `${m} minute${m === 1 ? "" : "s"}` : `${nf(m / 60, 1)} hours`;
+  const go = async () => { setSure(false); const r = await postJson("/api/older", { start: start || d.start }); setReply(r.ok ? "Started. Follow it in the sync log." : r.message); };
+  return html`<div><div class="section"><h2>Older Garmin data</h2></div>
+    <div class="card pad" style=${{ fontSize: "13.5px", lineHeight: 1.5 }}>
+      <div class="muted">A sync covers up to the last 30 days. This gets everything before that, newest first, and checks days that were fetched too soon for late data. It makes a backup first, and you can stop it and carry on later. Syncs wait until it's finished or stopped.</div>
+      <label style=${{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", marginTop: "12px" }}><span>Back to</span>
+        <input type="date" value=${start || d.start || ""} min=${d.oldest} max=${d.end} disabled=${running}
+          onChange=${e => { setStart(e.target.value); setSure(false); setReply(null); }}
+          style=${{ font: "inherit", fontSize: "13px", padding: "5px 8px", borderRadius: "8px", border: "1px solid var(--outline)", background: "var(--surface)", color: "var(--text)" }}/></label>
+      ${!running && html`<div role="status" style=${{ marginTop: "10px" }}>${loading ? "Checking…" : d.error || (!todo ? "There's nothing left to get for those dates."
+        : `About ${nf(d.requests)} request${d.requests === 1 ? "" : "s"}${d.workouts ? `, and ${nf(d.workouts)} workout${d.workouts === 1 ? "" : "s"} that still need${d.workouts === 1 ? "s" : ""} a file or details` : ""}. That's about ${time(d.minutes)}, plus time for any workouts it finds.`)}</div>`}
+      ${todo > 0 && !loading && !mine && (!sure ? html`<button class="btn sm outline" style=${{ marginTop: "10px" }} disabled=${running || !keyPresent} onClick=${() => setSure(true)}>${keyPresent ? "Get older data…" : "Add your Garmin key first"}</button>`
+        : html`<div style=${{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "10px", alignItems: "center" }}>
+          <span>Download this from Garmin now?</span>
+          <button class="btn sm primary" disabled=${running} onClick=${go}>Yes, get it</button><button class="btn sm ghost" onClick=${() => setSure(false)}>Cancel</button></div>`)}
+      ${mine ? html`<div style=${{ display: "flex", gap: "10px", flexWrap: "wrap", marginTop: "10px", alignItems: "center" }}><span role="status">Getting older data…</span><${StopButton}/></div>`
+        : reply && html`<div role="status" class="muted" style=${{ marginTop: "8px" }}>${reply}</div>`}
+    </div></div>`;
+}
+
+/* Only for Garmin jobs: they save as they go, so stopping one loses nothing. */
+function StopButton() {
+  const [asked, setAsked] = useState(false);
+  return html`<button class="btn sm outline" disabled=${asked} onClick=${async () => { setAsked(true); const r = await postJson("/api/cancel", {}); if (!r.ok) setAsked(false); }}>${asked ? "Stopping…" : "Stop"}</button>`;
+}
+
 function Sources({ state, log, onUnits, onImport, onBackup, onUpload, onSettings, running, prefs, setPrefs, openCustomise }) {
   const bk = state.backups || { count: 0, latest: [] };
   const apple = (state.summary?.sources || []).find(y => y.source === "apple_health");
@@ -1011,6 +1047,7 @@ function Sources({ state, log, onUnits, onImport, onBackup, onUpload, onSettings
     </div>
 
     <${window.Training.TrainingSettings} onUnits=${onUnits}/>
+    <${OlderData} keyPresent=${state.key_present} running=${running} trigger=${state.sync?.trigger}/>
     <${RedoWorkouts} r=${state.redo} keyPresent=${state.key_present} running=${running}/>
     <div class="section"><h2>Backups</h2><span class="dim" style=${{ fontSize: "12.5px" }}>${bk.count ? `${bk.count} kept · ${nf(bk.mb, 1)} MB` : "none yet"}</span></div>
     <div class="card pad">
@@ -1022,7 +1059,7 @@ function Sources({ state, log, onUnits, onImport, onBackup, onUpload, onSettings
       </div>
       ${bk.latest.length > 0 && html`<div style=${{ marginTop: "10px" }}>${bk.latest.map(b => html`<div key=${b.name} class="row" style=${{ padding: "8px 0", borderTop: "1px solid var(--outline)" }}>
         <div class="row-main"><div class="num" style=${{ fontSize: "13px" }}>${new Date(b.made).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</div>
-          <div class="row-sub">${`${b.reason === "sync" ? "before a sync" : b.reason === "import" ? "before an import" : b.reason === "before_restore" ? "before a restore" : b.reason === "redo" ? "before updating workouts" : "by hand"} · ${nf(b.mb, 1)} MB`}</div></div></div>`)}</div>`}
+          <div class="row-sub">${`${b.reason === "sync" ? "before a sync" : b.reason === "import" ? "before an import" : b.reason === "older" ? "before getting older data" : b.reason === "redo" ? "before updating workouts" : b.reason === "before_restore" ? "before a restore" : b.reason === "redo" ? "before updating workouts" : "by hand"} · ${nf(b.mb, 1)} MB`}</div></div></div>`)}</div>`}
       ${(() => { const m = bk.mirror || {};
         const body = !m.configured ? html`<span class="muted">Off-machine copies aren't set up. Add <code>BACKUP_MIRROR</code> to <code>.env</code> (an iCloud Drive or external-disk folder) — see “Backups” in the README.</span>`
           : m.last_error && (!m.last_ok || m.last_error_at > m.last_ok) ? html`<span><b>Off-machine copy failed</b> ${ago(m.last_error_at)}: ${m.last_error} Local backups are unaffected.</span>`
@@ -1042,7 +1079,7 @@ function Sources({ state, log, onUnits, onImport, onBackup, onUpload, onSettings
       <button class="row" onClick=${() => openCustomise("trends")}><div class="row-main">Customise Trends<div class="row-sub">Choose which metrics appear</div></div><${Icon} name="chevR" size=${16}/></button>
     </div>
 
-    <div class="section"><h2>Sync log</h2><span class="dim" style=${{ fontSize: "12.5px" }}>this session</span></div>
+    <div class="section"><h2>Sync log</h2>${running && (state.sync?.command || []).includes("pull.py") ? html`<${StopButton}/>` : html`<span class="dim" style=${{ fontSize: "12.5px" }}>this session</span>`}</div>
     <div class="card pad"><pre class="log" style=${{ margin: 0 }}>${log.length ? log.map((l, i) => {
       const t = l.toLowerCase();
       const cls = /^(error|!|could not)|returned http [45]\\d\\d|exit code [1-9]|traceback/.test(t) ? "l-err" : /^warning|http 429|rate limit/.test(t) ? "l-warn" : /exit code 0|summary/.test(t) ? "l-ok" : /^\\$|^---/.test(t) ? "l-dim" : "";
