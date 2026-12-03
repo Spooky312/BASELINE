@@ -64,7 +64,10 @@ class BrowserTest(unittest.TestCase):
                       "training/running/pace", "training/running/zones", "workouts", "data", "sources", "week", "metric/steps", "metric/hrv",
                       "metric/sleep_seconds", "metric/resting_hr", "metric/weight", "metric/vo2max",
                       "field/hk.WalkingSpeed", "field/hk.HeartRateRecoveryOneMinute",
-                      "group/mobility", "group/nutrition", "group/hearing", f"day/{last}", f"workout/{run['id']}"]
+                      "group/mobility", "group/nutrition", "group/hearing", f"day/{last}", f"workout/{run['id']}",
+                      *(f"group/garmin.{t}" for t in ("sleep", "heart", "stress", "breathing", "fitness", "food", "cycle", "summary",
+                                                         "workouts", "settings")),
+                      "field/dailySleepDTO.sleepScores.overall.value"]
         cls.pw = sync_playwright().start()
         channel = os.environ.get("BROWSER_CHANNEL") or None
         cls.browser = cls.pw.chromium.launch(channel=channel)
