@@ -2,7 +2,7 @@
 Nothing here is real data. Used by the unit tests and the sample database."""
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 
 def sleep(d: str, n: int) -> dict:
@@ -18,7 +18,10 @@ def sleep(d: str, n: int) -> dict:
 
 
 def body_battery(d: str, n: int) -> list:
+    # Only the list naming the columns of the readings: the readings, every few minutes, are too many to keep.
     return [{"date": d, "charged": 60 + n, "drained": 55 + n,
+             "bodyBatteryValueDescriptorDTOList": [{"bodyBatteryValueDescriptorIndex": 0, "bodyBatteryValueDescriptorKey": "timestamp"},
+                                                   {"bodyBatteryValueDescriptorIndex": 1, "bodyBatteryValueDescriptorKey": "bodyBatteryLevel"}],
              "bodyBatteryActivityEvent": [
                  {"eventType": "SLEEP", "durationInMilliseconds": 27_000_000, "bodyBatteryImpact": 60, "shortFeedback": "RESTFUL_SLEEP"},
                  {"eventType": "ACTIVITY", "durationInMilliseconds": 2_700_000, "bodyBatteryImpact": -12}]}]
@@ -30,7 +33,15 @@ def stress(d: str, n: int) -> list:
 
 
 def spo2(d: str, n: int) -> dict:
-    return {"calendarDate": d, "lowestSpO2": 90 + n % 3, "latestSpO2": 96, "avgSleepSpO2": 95}
+    """Hourly readings are rows of bare numbers; a second list says which column is which, here not in order."""
+    start = datetime.fromisoformat(d) - timedelta(hours=8)                   # local midnight, eight hours ahead of UTC
+    ms = int(start.replace(tzinfo=timezone.utc).timestamp() * 1000)
+    return {"calendarDate": d, "lowestSpO2": 90 + n % 3, "latestSpO2": 96, "avgSleepSpO2": 95,
+            "startTimestampGMT": start.isoformat() + ".0", "startTimestampLocal": d + "T00:00:00.0",
+            "spO2HourlyAveragesDescriptorList": [{"spo2ValueDescIndex": 0, "spo2ValueDescKey": "timestamp"},
+                                                 {"spo2ValueDescIndex": 2, "spo2ValueDescKey": "spo2Level"},
+                                                 {"spo2ValueDescIndex": 1, "spo2ValueDescKey": "monitoringEnvironmentLevel"}],
+            "spO2HourlyAverages": [[ms + h * 3_600_000, 0, 94 + h % 3] for h in range(1, 4)]}
 
 
 def fitness_age(n: int) -> dict:
@@ -42,7 +53,7 @@ def hydration(d: str, n: int) -> list:
 
 
 def food(d: str, n: int) -> dict:
-    return {"mealDate": d, "dailyNutritionContent": {"calories": 2200 + n, "protein": 120.0, "carbs": 250.0, "fat": 70.0},
+    return {"mealDate": d, "dayStartTime": d + "T00:00:00", "dailyNutritionContent": {"calories": 2200 + n, "protein": 120.0, "carbs": 250.0, "fat": 70.0},
             "dailyNutritionGoals": {"calories": 2400, "protein": 130.0},
             "mealDetails": [{"meal": {"mealName": "Breakfast"}, "mealNutritionContent": {"calories": 500},
                              "loggedFoods": [{"foodMetaData": {"foodName": "Porridge"}}]}],

@@ -15,7 +15,7 @@ import json
 import re
 import sqlite3
 from collections import Counter, defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Missing, every label and unit would be wrong without a sign, so it's an error instead.
@@ -31,6 +31,16 @@ NOISE = re.compile(r"(Pk$|PK$|Id$|Ids?\b|Uuid|uuid|[Vv]ersion|Timestamp|timestam
 STATE = re.compile(r"(status|Status|qualifierKey|[Ff]eedback|[Pp]hase|[Ss]everity|[Cc]lassifier|cycleType|"
                    r"breathingDisruption|sleepResultType|sleepQualityType|[Ii]nsight)$")
 CODE = re.compile(r"^[A-Za-z0-9_ ./-]{1,48}$")
+# A list that only names the columns of a reading list, such as spO2HourlyAveragesDescriptorList for
+# spO2HourlyAverages. Not worth a table of its own: it's used to label the readings instead.
+DESCRIBES = re.compile(r"(Value)?Descriptors?(DTO)?(List)?$")
+# Columns of reading lists, by the name the column list gives them. Garmin gives no unit for the level.
+READINGS = {"spo2Level": ("SpO₂", "%", "higher"), "monitoringEnvironmentLevel": ("Acclimation level", "", None),
+            "bodyBatteryLevel": ("Body Battery", "", "higher"), "heartrate": ("Heart rate", "bpm", None),
+            "stressLevel": ("Stress", "", "lower")}
+READING_LISTS = {"spO2HourlyAverages": "Hourly SpO₂", "monitoringEnvironmentValues": "Acclimation readings",
+                 "bodyBatteryValuesArray": "Body Battery readings", "heartRateValues": "Heart-rate readings",
+                 "stressValuesArray": "Stress readings"}
 
 
 def _key(field: str) -> str:
@@ -367,7 +377,7 @@ def _lists(conn, metrics: list[str]) -> list[dict]:
         f" WHERE metric IN ({marks}) AND field LIKE '%[%' AND length(date_key) = 10 GROUP BY metric, list", metrics).fetchall()
     out = []
     for metric, name, day in latest:
-        if not name or NOISE.search(name):
+        if not name or NOISE.search(name) or DESCRIBES.search(name):
             continue
         rows = conn.execute("SELECT field, value_num, value_text FROM daily_metrics WHERE metric = ? AND date_key = ?"
                             " AND field LIKE ? ESCAPE '\\' ORDER BY rowid", (metric, day, name.replace("_", "\\_") + "[%")).fetchall()
@@ -396,6 +406,130 @@ def column(name: str, text: str) -> str:
     prefix = label(name) + ": "
     rest = text[len(prefix):] if text.startswith(prefix) else text
     return rest[:1].upper() + rest[1:]
+
+
+def _like(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _readings(conn, metrics: list[str]) -> list[dict]:
+    """Garmin's reading lists, such as hourly SpO₂: rows of bare numbers, with a second list naming each column.
+    Only lists kept in full; long ones, such as heart rate every two minutes, are on the day view instead."""
+    out = []
+    for metric in metrics:
+        described = conn.execute(
+            "SELECT substr(field, 1, instr(field, '[') - 1) AS name, MAX(date_key) FROM daily_metrics WHERE metric = ?"
+            " AND field LIKE '%Descriptor%[%' AND length(date_key) = 10 GROUP BY name", (metric,)).fetchall()
+        for desc, day in described:
+            found = DESCRIBES.search(desc)
+            if not found:
+                continue
+            entries: dict[int, dict] = defaultdict(dict)
+            for field, num, text in conn.execute(
+                    "SELECT field, value_num, value_text FROM daily_metrics WHERE metric = ? AND date_key = ?"
+                    " AND field LIKE ? ESCAPE '\\'", (metric, day, _like(desc) + "[%")):
+                m = re.match(re.escape(desc) + r"\[(\d+)\]\.(\w+)$", field)
+                if m:
+                    entries[int(m.group(1))][m.group(2)] = text if text is not None else num
+            columns = {}
+            for e in entries.values():
+                key = next((v for k, v in e.items() if k.lower().endswith("key") and isinstance(v, str)), None)
+                at = next((v for k, v in e.items() if k.lower().endswith("index") and isinstance(v, (int, float))), None)
+                if key and at is not None:
+                    columns[int(at)] = key
+            prefix = desc[:found.start()]
+            arrays = [a for (a,) in conn.execute(
+                "SELECT DISTINCT substr(field, 1, instr(field, '[') - 1) FROM daily_metrics WHERE metric = ?"
+                " AND field LIKE ? ESCAPE '\\' AND field LIKE '%][%'", (metric, _like(prefix) + "%[%"))
+                if not DESCRIBES.search(a)]
+            name = prefix if prefix in arrays else arrays[0] if len(arrays) == 1 else None
+            if not name or not columns:
+                continue
+            # Lists over 200 readings are kept as a count only. An average of the days that fit would come
+            # from part-days alone, such as heart rate on a day the watch was off for hours.
+            cut = conn.execute(
+                "SELECT 1 FROM daily_metrics WHERE metric = ? AND field = ? AND date_key NOT IN (SELECT date_key FROM"
+                " daily_metrics WHERE metric = ? AND field LIKE ? ESCAPE '\\') LIMIT 1",
+                (metric, name + "[len]", metric, _like(name) + "[0][%")).fetchone()
+            if not cut:
+                last = conn.execute("SELECT MAX(date_key) FROM daily_metrics WHERE metric = ? AND field LIKE ? ESCAPE '\\'"
+                                    " AND length(date_key) = 10", (metric, _like(name) + "[%][%")).fetchone()[0]
+                out.append({"metric": metric, "name": name, "day": last, "columns": columns})
+    return out
+
+
+def _reading_label(key: str) -> tuple[str, str, str | None]:
+    return READINGS.get(key) or (words(key)[:1].upper() + words(key)[1:], "", None)
+
+
+def _reading_title(name: str) -> str:
+    return READING_LISTS.get(name) or label(name)
+
+
+def _reading_cards(conn, readings: list[dict], today: date) -> list[dict]:
+    """Each day's average of each reading, so it has a trend."""
+    cards = []
+    for r in readings:
+        for at, key in sorted(r["columns"].items()):
+            if NOISE.search(key) or re.search(r"(?i)status|version", key):
+                continue
+            rows = conn.execute(
+                "SELECT date_key, AVG(value_num) FROM daily_metrics WHERE metric = ? AND field LIKE ? ESCAPE '\\'"
+                " AND value_num IS NOT NULL AND length(date_key) = 10 GROUP BY date_key ORDER BY date_key",
+                (r["metric"], _like(r["name"]) + f"[%][{at}]")).fetchall()
+            if rows:
+                name, unit, better = _reading_label(key)
+                cards.append(_card(f"reading:{r['metric']}.{r['name']}.{key}", f"{name}, daily average", unit, better,
+                                   f"Averaged over each day's readings in {_reading_title(r['name'])}.", rows, today))
+    return cards
+
+
+def _local_shift(conn, metric: str, day: str) -> timedelta | None:
+    """How far the day's local clock was from UTC, from a pair such as startTimestampLocal and startTimestampGMT."""
+    times = dict(conn.execute("SELECT field, value_text FROM daily_metrics WHERE metric = ? AND date_key = ?"
+                              " AND value_text IS NOT NULL AND (field LIKE '%TimestampLocal' OR field LIKE '%TimestampGMT')",
+                              (metric, day)).fetchall())
+    for field, local in sorted(times.items()):
+        utc = times.get(field[:-len("Local")] + "GMT") if field.endswith("Local") else None
+        if utc:
+            try:
+                return datetime.fromisoformat(local) - datetime.fromisoformat(utc)
+            except ValueError:
+                continue
+    return None
+
+
+def _reading_tables(conn, readings: list[dict]) -> list[dict]:
+    """The latest day's readings, one row each."""
+    out = []
+    for r in readings:
+        rows: dict[int, dict[int, float]] = defaultdict(dict)
+        for field, num in conn.execute(
+                "SELECT field, value_num FROM daily_metrics WHERE metric = ? AND date_key = ? AND field LIKE ? ESCAPE '\\'"
+                " AND value_num IS NOT NULL", (r["metric"], r["day"], _like(r["name"]) + "[%][%")):
+            m = re.match(re.escape(r["name"]) + r"\[(\d+)\]\[(\d+)\]$", field)
+            if m:
+                rows[int(m.group(1))][int(m.group(2))] = num
+        shift = _local_shift(conn, r["metric"], r["day"])
+        keep = [(at, key) for at, key in sorted(r["columns"].items()) if not re.search(r"(?i)status|version", key)]
+        keep.sort(key=lambda c: c[1] != "timestamp")                 # the time first
+        columns, cells = [], []
+        for at, key in keep:
+            if key == "timestamp":
+                columns.append("Time" if shift is not None else "Time (UTC)")
+                cells.append(lambda v, s=shift: (datetime.fromtimestamp(v / 1000 if v > 1e11 else v, timezone.utc)
+                                                 + (s or timedelta())).strftime("%H:%M"))
+            else:
+                name, unit, _ = _reading_label(key)
+                columns.append(name)
+                cells.append(lambda v, u=unit: fmt(v, u))
+        used = [n for n, (at, _) in enumerate(keep) if any(at in row for row in rows.values())]   # Garmin may send nulls
+        columns = [columns[n] for n in used]
+        pairs = [(keep[n][0], cells[n]) for n in used]
+        table = [[cell(rows[i][at]) if at in rows[i] else "" for at, cell in pairs] for i in sorted(rows)]
+        if table and len(columns) > 1:
+            out.append({"title": _reading_title(r["name"]), "date": r["day"], "columns": columns, "rows": table[:50]})
+    return out
 
 
 def _snapshot(conn, metrics: list[str]) -> list[dict]:
@@ -437,9 +571,38 @@ def topic_detail(conn, slug: str, today: date) -> dict | None:
         return {"name": "garmin." + slug, "title": topic["title"], "intro": topic["intro"], "icon": topic["icon"],
                 "color": topic["color"], "cards": [], "states": [], "lists": [], "snapshot": []}
     cards = _workout_cards(conn, today) if topic.get("workouts") else _cards(conn, topic, today)
+    readings = _readings(conn, topic["metrics"])
+    shown = {c["label"] for c in cards}
+    cards += [c for c in _reading_cards(conn, readings, today) if c["label"] not in shown and not shown.add(c["label"])]
     return {"name": "garmin." + slug, "title": topic["title"], "intro": topic["intro"], "icon": topic["icon"],
             "color": topic["color"], "cards": cards, "states": _states(conn, topic["metrics"], today),
-            "lists": _lists(conn, topic["metrics"]), "snapshot": _snapshot(conn, topic.get("snapshot", []))}
+            "lists": _lists(conn, topic["metrics"]) + _reading_tables(conn, readings),
+            "snapshot": _snapshot(conn, topic.get("snapshot", []))}
+
+
+def _shown(field: str, number: bool, metric: str) -> bool:
+    """Would this field show anywhere on its topic's page: a card, a status or a table?"""
+    if NOISE.search(field):
+        return False
+    if "[" in field:
+        name = field.split("[", 1)[0]
+        return bool(name) and not NOISE.search(name) and not DESCRIBES.search(name)
+    return describe(metric, field)["kind"] == "number" if number else bool(STATE.search(field))
+
+
+def _days(conn, metrics: list[str]) -> int:
+    """Days with something to show. Garmin sends a day's dates and clocks even when nothing was logged."""
+    marks = ",".join("?" * len(metrics))
+    fields = [f for f, metric, number in conn.execute(
+        f"SELECT field, MIN(metric), MAX(value_num IS NOT NULL) FROM daily_metrics WHERE metric IN ({marks})"
+        " AND length(date_key) = 10 GROUP BY field", metrics) if _shown(f, number, metric)]
+    days: set[str] = set()
+    for i in range(0, len(fields), 500):
+        part = fields[i:i + 500]
+        days.update(d for (d,) in conn.execute(
+            f"SELECT DISTINCT date_key FROM daily_metrics WHERE metric IN ({marks}) AND length(date_key) = 10"
+            f" AND field IN ({','.join('?' * len(part))})", (*metrics, *part)))
+    return len(days)
 
 
 def topic_summary(conn) -> list[dict]:
@@ -450,9 +613,7 @@ def topic_summary(conn) -> list[dict]:
     for slug, topic in TOPICS.items():
         days = 0
         if topic["metrics"]:
-            marks = ",".join("?" * len(topic["metrics"]))
-            days = conn.execute(f"SELECT COUNT(DISTINCT date_key) FROM daily_metrics WHERE metric IN ({marks})"
-                                " AND length(date_key) = 10", topic["metrics"]).fetchone()[0]
+            days = _days(conn, topic["metrics"])
         if topic.get("workouts"):
             days = conn.execute("SELECT COUNT(DISTINCT substr(start_time_local, 1, 10)) FROM activities WHERE activity_id > 0"
                                 " AND payload LIKE '%TrainingEffect%'").fetchone()[0]

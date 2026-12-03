@@ -205,7 +205,14 @@ Each topic has:
 - Garmin's statuses, such as your sleep score rating or HRV status, and how
   often each came up in the last 30 days;
 - each list on its latest day, such as Body Battery events, naps and meals;
+- readings such as hourly SpO₂, as a table of the latest day and a trend of
+  each day's average. Readings kept only as a count on some days, such as
+  heart rate every two minutes, are left out here, because an average of the
+  other days would come from part-days. They're on each day's page;
 - settings, such as your heart-rate zones.
+
+A topic is listed only on days Garmin sent something to show. Garmin sends a
+reply for every day, even when nothing was logged.
 
 Sleep score, Body Battery, stress, training effect and fitness age are Garmin's
 own calculations, shown as Garmin gives them. Labels and units come from Garmin's
