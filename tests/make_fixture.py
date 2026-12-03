@@ -21,7 +21,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
 
+import garmin_samples  # noqa: E402
 import import_apple_health  # noqa: E402
 import pull  # noqa: E402
 
@@ -209,6 +211,9 @@ def main(argv=None) -> int:
         return code
     conn = pull.init_db(db)
     garmin_days(conn, end, 10, a.seed)
+    # Garmin's other topics, for the 30 days before, without changing what the other pages show.
+    garmin_samples.store_days(lambda m, k, p: pull.store(conn, m, k, p), end - timedelta(days=10), 30, everything=False)
+    conn.commit()
     counts = {t: sqlite3.connect(db).execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
               for t in ("daily_metrics", "activities", "routes", "sleep_intervals", "hourly_metrics")}
     print(f"fixture: {db} ({db.stat().st_size / 1e6:.1f} MB) {counts}")

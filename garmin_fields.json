@@ -1,0 +1,9369 @@
+{
+"source": "Garmin Connect Personal API 1.0.0",
+"fields": {
+"daily_summaries": {
+"bodyBattery.activityEvents[].activityId": [
+"Activity id",
+"",
+"number"
+],
+"bodyBattery.activityEvents[].activityName": [
+"Activity name",
+"",
+"text"
+],
+"bodyBattery.activityEvents[].activityType": [
+"Activity type",
+"",
+"text"
+],
+"bodyBattery.activityEvents[].bodyBatteryImpact": [
+"Body battery impact",
+"",
+"number"
+],
+"bodyBattery.activityEvents[].deviceId": [
+"Device id",
+"",
+"number"
+],
+"bodyBattery.activityEvents[].durationInMillis": [
+"Activity events: duration",
+"s",
+"number",
+0.001
+],
+"bodyBattery.activityEvents[].eventStartTimeGmt": [
+"Event start time UTC",
+"",
+"text"
+],
+"bodyBattery.activityEvents[].eventStartTimeLocal": [
+"Event start time local",
+"",
+"text"
+],
+"bodyBattery.activityEvents[].eventType": [
+"Event type",
+"",
+"text"
+],
+"bodyBattery.activityEvents[].feedbackType": [
+"Feedback type",
+"",
+"text"
+],
+"bodyBattery.activityEvents[].shortFeedback": [
+"Short feedback",
+"",
+"text"
+],
+"bodyBattery.chargedValue": [
+"Body battery: charged",
+"",
+"number"
+],
+"bodyBattery.drainedValue": [
+"Body battery: drained",
+"",
+"number"
+],
+"bodyBattery.dynamicFeedbackEvent.bodyBatteryLevel": [
+"Body battery level",
+"",
+"text"
+],
+"bodyBattery.dynamicFeedbackEvent.eventTimestampGmt": [
+"Event timestamp UTC",
+"",
+"text"
+],
+"bodyBattery.dynamicFeedbackEvent.feedbackLongType": [
+"Feedback long type",
+"",
+"text"
+],
+"bodyBattery.dynamicFeedbackEvent.feedbackShortType": [
+"Feedback short type",
+"",
+"text"
+],
+"bodyBattery.endOfDayDynamicFeedbackEvent.bodyBatteryLevel": [
+"Body battery level",
+"",
+"text"
+],
+"bodyBattery.endOfDayDynamicFeedbackEvent.eventTimestampGmt": [
+"Event timestamp UTC",
+"",
+"text"
+],
+"bodyBattery.endOfDayDynamicFeedbackEvent.feedbackLongType": [
+"Feedback long type",
+"",
+"text"
+],
+"bodyBattery.endOfDayDynamicFeedbackEvent.feedbackShortType": [
+"Feedback short type",
+"",
+"text"
+],
+"bodyBattery.endOfDayValue": [
+"End of day",
+"",
+"number"
+],
+"bodyBattery.featureVersion": [
+"Feature version",
+"",
+"text"
+],
+"bodyBattery.latestValue": [
+"Body battery: latest",
+"",
+"number"
+],
+"bodyBattery.maxValue": [
+"Body battery: maximum",
+"",
+"number"
+],
+"bodyBattery.minValue": [
+"Body battery: minimum",
+"",
+"number"
+],
+"calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"calories.burnedActive": [
+"Burned active",
+"",
+"number"
+],
+"calories.burnedResting": [
+"Burned resting",
+"",
+"number"
+],
+"calories.burnedTotal": [
+"Burned total",
+"",
+"number"
+],
+"calories.consumedGoal": [
+"Consumed goal",
+"",
+"number"
+],
+"calories.consumedRemaining": [
+"Consumed remaining",
+"",
+"number"
+],
+"calories.consumedValue": [
+"Calories: consumed",
+"",
+"number"
+],
+"heartRate.alertCount": [
+"Alert count",
+"",
+"number"
+],
+"heartRate.maxValue": [
+"Heart rate: maximum",
+"",
+"number"
+],
+"heartRate.minValue": [
+"Heart rate: minimum",
+"",
+"number"
+],
+"heartRate.restingValue": [
+"Heart rate: resting",
+"",
+"number"
+],
+"hydration.consumedInFractionalMl": [
+"Consumed in fractional ml",
+"ml",
+"number"
+],
+"hydration.goalInFractionalMl": [
+"Goal in fractional ml",
+"ml",
+"number"
+],
+"hydration.goalInMl": [
+"Hydration: goal",
+"ml",
+"number"
+],
+"includesActivityData": [
+"Includes activity data",
+"",
+"text"
+],
+"includesWellnessData": [
+"Includes wellness data",
+"",
+"text"
+],
+"intensityMinutes.goal": [
+"Intensity minutes: goal",
+"",
+"number"
+],
+"intensityMinutes.moderate": [
+"Intensity minutes: moderate",
+"",
+"number"
+],
+"intensityMinutes.vigorous": [
+"Intensity minutes: vigorous",
+"",
+"number"
+],
+"jetLag.tripName": [
+"Trip name",
+"",
+"text"
+],
+"movement.floorsAscended.distanceInMeters": [
+"Floors ascended: distance",
+"m",
+"number"
+],
+"movement.floorsAscended.goal": [
+"Floors ascended: goal",
+"",
+"number"
+],
+"movement.floorsAscended.value": [
+"Floors ascended",
+"",
+"number"
+],
+"movement.floorsDescended.distanceInMeters": [
+"Floors descended: distance",
+"m",
+"number"
+],
+"movement.floorsDescended.goal": [
+"Floors descended: goal",
+"",
+"number"
+],
+"movement.floorsDescended.value": [
+"Floors descended",
+"",
+"number"
+],
+"movement.pushes.distanceInMeters": [
+"Pushes: distance",
+"m",
+"number"
+],
+"movement.pushes.goal": [
+"Pushes: goal",
+"",
+"number"
+],
+"movement.pushes.value": [
+"Pushes",
+"",
+"number"
+],
+"movement.steps.distanceInMeters": [
+"Steps: distance",
+"m",
+"number"
+],
+"movement.steps.goal": [
+"Steps: goal",
+"",
+"number"
+],
+"movement.steps.value": [
+"Steps",
+"",
+"number"
+],
+"pulseOx.avgAltitudeInMeters": [
+"Average altitude",
+"m",
+"number"
+],
+"pulseOx.avgValue": [
+"Pulse ox: average",
+"",
+"number"
+],
+"pulseOx.latestTimestampGmt": [
+"Latest timestamp UTC",
+"",
+"text"
+],
+"pulseOx.latestTimestampLocal": [
+"Latest timestamp local",
+"",
+"text"
+],
+"pulseOx.latestValue": [
+"Pulse ox: latest",
+"",
+"number"
+],
+"pulseOx.minValue": [
+"Pulse ox: minimum",
+"",
+"number"
+],
+"respiration.algorithmVersion": [
+"Algorithm version",
+"",
+"number"
+],
+"respiration.avgValue": [
+"Respiration: average",
+"",
+"number"
+],
+"respiration.latestTimestampGmt": [
+"Latest timestamp UTC",
+"",
+"text"
+],
+"respiration.latestValue": [
+"Respiration: latest",
+"",
+"number"
+],
+"respiration.maxValue": [
+"Respiration: maximum",
+"",
+"number"
+],
+"respiration.minValue": [
+"Respiration: minimum",
+"",
+"number"
+],
+"source": [
+"Source",
+"",
+"text"
+],
+"stress.activityDurationInMillis": [
+"Activity duration",
+"s",
+"number",
+0.001
+],
+"stress.activityProportion": [
+"Activity proportion",
+"",
+"number"
+],
+"stress.avgLevel": [
+"Average level",
+"",
+"number"
+],
+"stress.highStressDurationInMillis": [
+"High stress duration",
+"s",
+"number",
+0.001
+],
+"stress.highStressProportion": [
+"High stress proportion",
+"",
+"number"
+],
+"stress.lowStressDurationInMillis": [
+"Low stress duration",
+"s",
+"number",
+0.001
+],
+"stress.lowStressProportion": [
+"Low stress proportion",
+"",
+"number"
+],
+"stress.maxLevel": [
+"Maximum level",
+"",
+"number"
+],
+"stress.mediumStressDurationInMillis": [
+"Medium stress duration",
+"s",
+"number",
+0.001
+],
+"stress.mediumStressProportion": [
+"Medium stress proportion",
+"",
+"number"
+],
+"stress.qualifier": [
+"Stress: qualifier",
+"",
+"text"
+],
+"stress.restDurationInMillis": [
+"Rest duration",
+"s",
+"number",
+0.001
+],
+"stress.restProportion": [
+"Rest proportion",
+"",
+"number"
+],
+"stress.totalDurationInMillis": [
+"Total duration",
+"s",
+"number",
+0.001
+],
+"stress.uncategorizedDurationInMillis": [
+"Uncategorized duration",
+"s",
+"number",
+0.001
+],
+"stress.uncategorizedProportion": [
+"Uncategorized proportion",
+"",
+"number"
+],
+"userProfilePk": [
+"User profile pk",
+"",
+"number"
+],
+"uuid": [
+"Uuid",
+"",
+"text"
+],
+"wellnessChronology.endTimestampGmt": [
+"End timestamp UTC",
+"",
+"text"
+],
+"wellnessChronology.endTimestampLocal": [
+"End timestamp local",
+"",
+"text"
+],
+"wellnessChronology.startTimestampGmt": [
+"Start timestamp UTC",
+"",
+"text"
+],
+"wellnessChronology.startTimestampLocal": [
+"Start timestamp local",
+"",
+"text"
+],
+"wellnessChronology.totalDurationInMillis": [
+"Total duration",
+"s",
+"number",
+0.001
+]
+},
+"steps": {
+"calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"stepGoal": [
+"Step goal",
+"",
+"number"
+],
+"totalDistance": [
+"Total distance",
+"m",
+"number"
+],
+"totalSteps": [
+"Total steps",
+"",
+"number"
+]
+},
+"stress": {
+"calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"values": [
+"Values",
+"",
+"other"
+]
+},
+"body_battery": {
+"bodyBatteryActivityEvent[].bodyBatteryImpact": [
+"Body battery impact",
+"",
+"number"
+],
+"bodyBatteryActivityEvent[].durationInMilliseconds": [
+"Body battery activity event: duration",
+"s",
+"number",
+0.001
+],
+"bodyBatteryActivityEvent[].eventStartTimeGmt": [
+"Event start time UTC",
+"",
+"text"
+],
+"bodyBatteryActivityEvent[].eventType": [
+"Event type",
+"",
+"text"
+],
+"bodyBatteryActivityEvent[].feedbackType": [
+"Feedback type",
+"",
+"text"
+],
+"bodyBatteryActivityEvent[].shortFeedback": [
+"Short feedback",
+"",
+"text"
+],
+"bodyBatteryActivityEvent[].timezoneOffset": [
+"Timezone offset",
+"s",
+"number",
+0.001
+],
+"bodyBatteryDynamicFeedbackEvent.bodyBatteryLevel": [
+"Body battery level",
+"",
+"text"
+],
+"bodyBatteryDynamicFeedbackEvent.eventTimestampGmt": [
+"Event timestamp UTC",
+"",
+"text"
+],
+"bodyBatteryDynamicFeedbackEvent.feedbackLongType": [
+"Feedback long type",
+"",
+"text"
+],
+"bodyBatteryDynamicFeedbackEvent.feedbackShortType": [
+"Feedback short type",
+"",
+"text"
+],
+"bodyBatteryValueDescriptorDTOList[].bodyBatteryValueDescriptorIndex": [
+"Body battery value descriptor index",
+"",
+"number"
+],
+"bodyBatteryValueDescriptorDTOList[].bodyBatteryValueDescriptorKey": [
+"Body battery value descriptor key",
+"",
+"text"
+],
+"bodyBatteryValuesArray": [
+"Body battery values array",
+"",
+"other"
+],
+"charged": [
+"Charged",
+"",
+"number"
+],
+"date": [
+"Date",
+"",
+"text"
+],
+"drained": [
+"Drained",
+"",
+"number"
+],
+"endOfDayBodyBatteryDynamicFeedbackEvent.bodyBatteryLevel": [
+"Body battery level",
+"",
+"text"
+],
+"endOfDayBodyBatteryDynamicFeedbackEvent.eventTimestampGmt": [
+"Event timestamp UTC",
+"",
+"text"
+],
+"endOfDayBodyBatteryDynamicFeedbackEvent.feedbackLongType": [
+"Feedback long type",
+"",
+"text"
+],
+"endOfDayBodyBatteryDynamicFeedbackEvent.feedbackShortType": [
+"Feedback short type",
+"",
+"text"
+],
+"endTimestampGMT": [
+"End timestamp UTC",
+"",
+"text"
+],
+"endTimestampLocal": [
+"End timestamp local",
+"",
+"text"
+],
+"startTimestampGMT": [
+"Start timestamp UTC",
+"",
+"text"
+],
+"startTimestampLocal": [
+"Start timestamp local",
+"",
+"text"
+]
+},
+"sleep_summaries": {
+"ageGroup": [
+"Age group",
+"",
+"text"
+],
+"autoSleepEndTimestampGMT": [
+"Auto sleep end timestamp UTC",
+"",
+"text"
+],
+"autoSleepStartTimestampGMT": [
+"Auto sleep start timestamp UTC",
+"",
+"text"
+],
+"averageRespirationValue": [
+"Average respiration",
+"br/min",
+"number"
+],
+"averageSpO2HRSleep": [
+"Average SpO₂ heart rate sleep",
+"",
+"number"
+],
+"averageSpO2Value": [
+"Average SpO₂",
+"%",
+"number"
+],
+"avgHeartRate": [
+"Average heart rate",
+"bpm",
+"number"
+],
+"avgSleepStress": [
+"Average sleep stress",
+"",
+"number"
+],
+"awakeCount": [
+"Awake count",
+"",
+"number"
+],
+"awakeSleepSeconds": [
+"Awake sleep",
+"s",
+"number"
+],
+"breathingDisruptionSeverity": [
+"Breathing disruption severity",
+"",
+"text"
+],
+"calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"dailyNapDTOS[].calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"dailyNapDTOS[].createTimestampGMT": [
+"Create timestamp UTC",
+"",
+"text"
+],
+"dailyNapDTOS[].deviceId": [
+"Device id",
+"",
+"number"
+],
+"dailyNapDTOS[].napEndTimeOffset": [
+"Nap end time offset",
+"min",
+"number"
+],
+"dailyNapDTOS[].napEndTimestampGMT": [
+"Nap end timestamp UTC",
+"",
+"text"
+],
+"dailyNapDTOS[].napFeedback": [
+"Nap feedback",
+"",
+"text"
+],
+"dailyNapDTOS[].napSource": [
+"Nap source",
+"",
+"number"
+],
+"dailyNapDTOS[].napStartTimeOffset": [
+"Nap start time offset",
+"min",
+"number"
+],
+"dailyNapDTOS[].napStartTimestampGMT": [
+"Nap start timestamp UTC",
+"",
+"text"
+],
+"dailyNapDTOS[].napTimeSec": [
+"Nap time",
+"s",
+"number"
+],
+"dailyNapDTOS[].updateTimestampGMT": [
+"Update timestamp UTC",
+"",
+"text"
+],
+"dailyNapDTOS[].userProfilePK": [
+"User profile pk",
+"",
+"number"
+],
+"deepSleepSeconds": [
+"Deep sleep",
+"s",
+"number"
+],
+"deviceRemCapable": [
+"Device REM capable",
+"",
+"text"
+],
+"highestRespirationValue": [
+"Highest respiration",
+"br/min",
+"number"
+],
+"highestSpO2Value": [
+"Highest SpO₂",
+"%",
+"number"
+],
+"id": [
+"Id",
+"",
+"number"
+],
+"kidSleepNote": [
+"Kid sleep note",
+"",
+"text"
+],
+"lightSleepSeconds": [
+"Light sleep",
+"s",
+"number"
+],
+"lowestRespirationValue": [
+"Lowest respiration",
+"br/min",
+"number"
+],
+"lowestSpO2Value": [
+"Lowest SpO₂",
+"%",
+"number"
+],
+"napTimeSeconds": [
+"Nap time",
+"s",
+"number"
+],
+"nextSleepNeed.actual": [
+"Next sleep need: actual",
+"",
+"number"
+],
+"nextSleepNeed.baseline": [
+"Next sleep need: baseline",
+"",
+"number"
+],
+"nextSleepNeed.calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"nextSleepNeed.deviceId": [
+"Device id",
+"",
+"number"
+],
+"nextSleepNeed.displayedForTheDay": [
+"Displayed for the day",
+"",
+"text"
+],
+"nextSleepNeed.feedback": [
+"Next sleep need: feedback",
+"",
+"text"
+],
+"nextSleepNeed.hrvAdjustment": [
+"HRV adjustment",
+"",
+"text"
+],
+"nextSleepNeed.napAdjustment": [
+"Nap adjustment",
+"",
+"text"
+],
+"nextSleepNeed.preferredActivityTracker": [
+"Preferred activity tracker",
+"",
+"text"
+],
+"nextSleepNeed.recommendedBedtimeEndMins": [
+"Recommended bedtime end minutes",
+"min",
+"number"
+],
+"nextSleepNeed.recommendedBedtimeStartMins": [
+"Recommended bedtime start minutes",
+"min",
+"number"
+],
+"nextSleepNeed.sleepHistoryAdjustment": [
+"Sleep history adjustment",
+"",
+"text"
+],
+"nextSleepNeed.timestampGmt": [
+"Timestamp UTC",
+"",
+"text"
+],
+"nextSleepNeed.trainingFeedback": [
+"Training feedback",
+"",
+"text"
+],
+"nextSleepNeed.userProfilePk": [
+"User profile pk",
+"",
+"number"
+],
+"numberOfEventsBelowThreshold": [
+"Number of events below threshold",
+"",
+"number"
+],
+"remSleepSeconds": [
+"REM sleep",
+"s",
+"number"
+],
+"sleepAlignment.calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"sleepAlignment.deviceId": [
+"Device id",
+"",
+"number"
+],
+"sleepAlignment.isPreferredActivityTracker": [
+"Is preferred activity tracker",
+"",
+"text"
+],
+"sleepAlignment.lastSleepMidpointMins": [
+"Last sleep midpoint minutes",
+"min",
+"number"
+],
+"sleepAlignment.optimalSleepWindowEndMins": [
+"Optimal sleep window end minutes",
+"min",
+"number"
+],
+"sleepAlignment.optimalSleepWindowMidpointMins": [
+"Optimal sleep window midpoint minutes",
+"min",
+"number"
+],
+"sleepAlignment.optimalSleepWindowStartMins": [
+"Optimal sleep window start minutes",
+"min",
+"number"
+],
+"sleepAlignment.sleepNeedBaselineMins": [
+"Sleep need baseline minutes",
+"min",
+"number"
+],
+"sleepAlignment.status": [
+"Sleep alignment: status",
+"",
+"text"
+],
+"sleepAlignment.userId": [
+"User id",
+"",
+"number"
+],
+"sleepEndTimestampGMT": [
+"Sleep end timestamp UTC",
+"",
+"text"
+],
+"sleepEndTimestampLocal": [
+"Sleep end timestamp local",
+"",
+"text"
+],
+"sleepFromDevice": [
+"Sleep from device",
+"",
+"text"
+],
+"sleepNeed.actual": [
+"Sleep need: actual",
+"",
+"number"
+],
+"sleepNeed.baseline": [
+"Sleep need: baseline",
+"",
+"number"
+],
+"sleepNeed.calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"sleepNeed.deviceId": [
+"Device id",
+"",
+"number"
+],
+"sleepNeed.displayedForTheDay": [
+"Displayed for the day",
+"",
+"text"
+],
+"sleepNeed.feedback": [
+"Sleep need: feedback",
+"",
+"text"
+],
+"sleepNeed.hrvAdjustment": [
+"HRV adjustment",
+"",
+"text"
+],
+"sleepNeed.napAdjustment": [
+"Nap adjustment",
+"",
+"text"
+],
+"sleepNeed.preferredActivityTracker": [
+"Preferred activity tracker",
+"",
+"text"
+],
+"sleepNeed.recommendedBedtimeEndMins": [
+"Recommended bedtime end minutes",
+"min",
+"number"
+],
+"sleepNeed.recommendedBedtimeStartMins": [
+"Recommended bedtime start minutes",
+"min",
+"number"
+],
+"sleepNeed.sleepHistoryAdjustment": [
+"Sleep history adjustment",
+"",
+"text"
+],
+"sleepNeed.timestampGmt": [
+"Timestamp UTC",
+"",
+"text"
+],
+"sleepNeed.trainingFeedback": [
+"Training feedback",
+"",
+"text"
+],
+"sleepNeed.userProfilePk": [
+"User profile pk",
+"",
+"number"
+],
+"sleepQualityTypePK": [
+"Sleep quality type pk",
+"",
+"text"
+],
+"sleepResultTypePK": [
+"Sleep result type pk",
+"",
+"text"
+],
+"sleepScoreFeedback": [
+"Sleep score feedback",
+"",
+"text"
+],
+"sleepScoreInsight": [
+"Sleep score insight",
+"",
+"text"
+],
+"sleepScorePersonalizedInsight": [
+"Sleep score personalized insight",
+"",
+"text"
+],
+"sleepScores": [
+"Sleep scores",
+"",
+"other"
+],
+"sleepStartTimestampGMT": [
+"Sleep start timestamp UTC",
+"",
+"text"
+],
+"sleepStartTimestampLocal": [
+"Sleep start timestamp local",
+"",
+"text"
+],
+"sleepTimeSeconds": [
+"Sleep time",
+"s",
+"number"
+],
+"sleepVersion": [
+"Sleep version",
+"",
+"number"
+],
+"sleepWindowConfirmationType": [
+"Sleep window confirmation type",
+"",
+"text"
+],
+"sleepWindowConfirmed": [
+"Sleep window confirmed",
+"",
+"text"
+],
+"spo2Threshold": [
+"SpO₂ threshold",
+"%",
+"number"
+],
+"unmeasurableSleepSeconds": [
+"Unmeasurable sleep",
+"s",
+"number"
+],
+"userNote": [
+"User note",
+"",
+"text"
+],
+"userProfilePK": [
+"User profile pk",
+"",
+"number"
+]
+},
+"hydration": {
+"activityIntakeInML": [
+"Activity intake",
+"ml",
+"number"
+],
+"calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"goalInML": [
+"Goal",
+"ml",
+"number"
+],
+"lastEntryTimestampLocal": [
+"Last entry timestamp local",
+"",
+"text"
+],
+"sweatLossInML": [
+"Sweat loss",
+"ml",
+"number"
+],
+"userId": [
+"User id",
+"",
+"number"
+],
+"valueInML": [
+"Value",
+"ml",
+"number"
+]
+},
+"hrv_summaries": {
+"baseline.balancedLow": [
+"Balanced low",
+"",
+"number"
+],
+"baseline.balancedUpper": [
+"Balanced upper",
+"",
+"number"
+],
+"baseline.lowUpper": [
+"Low upper",
+"",
+"number"
+],
+"baseline.markerValue": [
+"Baseline: marker",
+"",
+"number"
+],
+"calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"createTimeStamp": [
+"Create time stamp",
+"",
+"text"
+],
+"feedbackPhrase": [
+"Feedback phrase",
+"",
+"text"
+],
+"lastNight5MinHigh": [
+"Last night 5-minute high",
+"",
+"number"
+],
+"lastNightAvg": [
+"Last night average",
+"",
+"number"
+],
+"status": [
+"Status",
+"",
+"text"
+],
+"userProfilePk": [
+"User profile pk",
+"",
+"number"
+],
+"weeklyAvg": [
+"Weekly average",
+"",
+"number"
+]
+},
+"vo2_max": {
+"cycling.calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"cycling.vo2MaxPreciseValue": [
+"VO₂ maximum precise",
+"",
+"number"
+],
+"cycling.vo2MaxValue": [
+"VO₂ maximum",
+"",
+"number"
+],
+"generic.calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"generic.vo2MaxPreciseValue": [
+"VO₂ maximum precise",
+"",
+"number"
+],
+"generic.vo2MaxValue": [
+"VO₂ maximum",
+"",
+"number"
+],
+"rowing.calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"rowing.vo2MaxPreciseValue": [
+"VO₂ maximum precise",
+"",
+"number"
+],
+"rowing.vo2MaxValue": [
+"VO₂ maximum",
+"",
+"number"
+]
+},
+"weight": {
+"allWeightMetrics[].bmi": [
+"All weight metrics: BMI",
+"",
+"number"
+],
+"allWeightMetrics[].bodyFat": [
+"Body fat",
+"",
+"number"
+],
+"allWeightMetrics[].bodyWater": [
+"Body water",
+"",
+"number"
+],
+"allWeightMetrics[].boneMass": [
+"Bone mass",
+"",
+"number"
+],
+"allWeightMetrics[].calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"allWeightMetrics[].date": [
+"All weight metrics: date",
+"s",
+"number",
+0.001
+],
+"allWeightMetrics[].metabolicAge": [
+"Metabolic age",
+"",
+"number"
+],
+"allWeightMetrics[].muscleMass": [
+"Muscle mass",
+"",
+"number"
+],
+"allWeightMetrics[].physiqueRating": [
+"Physique rating",
+"",
+"number"
+],
+"allWeightMetrics[].timestampGMT": [
+"Timestamp UTC",
+"s",
+"number",
+0.001
+],
+"allWeightMetrics[].visceralFat": [
+"Visceral fat",
+"",
+"number"
+],
+"allWeightMetrics[].weight": [
+"All weight metrics: weight",
+"kg",
+"number"
+],
+"allWeightMetrics[].weightDelta": [
+"Weight delta",
+"",
+"number"
+],
+"latestWeight.bmi": [
+"Latest weight: BMI",
+"",
+"number"
+],
+"latestWeight.bodyFat": [
+"Body fat",
+"",
+"number"
+],
+"latestWeight.bodyWater": [
+"Body water",
+"",
+"number"
+],
+"latestWeight.boneMass": [
+"Bone mass",
+"",
+"number"
+],
+"latestWeight.calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"latestWeight.date": [
+"Latest weight: date",
+"s",
+"number",
+0.001
+],
+"latestWeight.metabolicAge": [
+"Metabolic age",
+"",
+"number"
+],
+"latestWeight.muscleMass": [
+"Muscle mass",
+"",
+"number"
+],
+"latestWeight.physiqueRating": [
+"Physique rating",
+"",
+"number"
+],
+"latestWeight.timestampGMT": [
+"Timestamp UTC",
+"s",
+"number",
+0.001
+],
+"latestWeight.visceralFat": [
+"Visceral fat",
+"",
+"number"
+],
+"latestWeight.weight": [
+"Latest weight: weight",
+"kg",
+"number"
+],
+"latestWeight.weightDelta": [
+"Weight delta",
+"",
+"number"
+],
+"maxWeight": [
+"Maximum weight",
+"",
+"number"
+],
+"minWeight": [
+"Minimum weight",
+"",
+"number"
+],
+"nextDateWeight.bmi": [
+"Next date weight: BMI",
+"",
+"number"
+],
+"nextDateWeight.bodyFat": [
+"Body fat",
+"",
+"number"
+],
+"nextDateWeight.bodyWater": [
+"Body water",
+"",
+"number"
+],
+"nextDateWeight.boneMass": [
+"Bone mass",
+"",
+"number"
+],
+"nextDateWeight.calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"nextDateWeight.date": [
+"Next date weight: date",
+"s",
+"number",
+0.001
+],
+"nextDateWeight.metabolicAge": [
+"Metabolic age",
+"",
+"number"
+],
+"nextDateWeight.muscleMass": [
+"Muscle mass",
+"",
+"number"
+],
+"nextDateWeight.physiqueRating": [
+"Physique rating",
+"",
+"number"
+],
+"nextDateWeight.timestampGMT": [
+"Timestamp UTC",
+"s",
+"number",
+0.001
+],
+"nextDateWeight.visceralFat": [
+"Visceral fat",
+"",
+"number"
+],
+"nextDateWeight.weight": [
+"Next date weight: weight",
+"kg",
+"number"
+],
+"nextDateWeight.weightDelta": [
+"Weight delta",
+"",
+"number"
+],
+"numOfWeightEntries": [
+"Number of weight entries",
+"",
+"number"
+],
+"previousDateWeight.bmi": [
+"Previous date weight: BMI",
+"",
+"number"
+],
+"previousDateWeight.bodyFat": [
+"Body fat",
+"",
+"number"
+],
+"previousDateWeight.bodyWater": [
+"Body water",
+"",
+"number"
+],
+"previousDateWeight.boneMass": [
+"Bone mass",
+"",
+"number"
+],
+"previousDateWeight.calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"previousDateWeight.date": [
+"Previous date weight: date",
+"s",
+"number",
+0.001
+],
+"previousDateWeight.metabolicAge": [
+"Metabolic age",
+"",
+"number"
+],
+"previousDateWeight.muscleMass": [
+"Muscle mass",
+"",
+"number"
+],
+"previousDateWeight.physiqueRating": [
+"Physique rating",
+"",
+"number"
+],
+"previousDateWeight.timestampGMT": [
+"Timestamp UTC",
+"s",
+"number",
+0.001
+],
+"previousDateWeight.visceralFat": [
+"Visceral fat",
+"",
+"number"
+],
+"previousDateWeight.weight": [
+"Previous date weight: weight",
+"kg",
+"number"
+],
+"previousDateWeight.weightDelta": [
+"Weight delta",
+"",
+"number"
+],
+"summaryDate": [
+"Summary date",
+"",
+"text"
+],
+"totalAverage.bmi": [
+"Total average: BMI",
+"",
+"number"
+],
+"totalAverage.bodyFat": [
+"Body fat",
+"%",
+"number"
+],
+"totalAverage.bodyWater": [
+"Body water",
+"%",
+"number"
+],
+"totalAverage.boneMass": [
+"Bone mass",
+"",
+"number"
+],
+"totalAverage.from": [
+"Total average: from",
+"s",
+"number",
+0.001
+],
+"totalAverage.metabolicAge": [
+"Metabolic age",
+"",
+"number"
+],
+"totalAverage.muscleMass": [
+"Muscle mass",
+"",
+"number"
+],
+"totalAverage.physiqueRating": [
+"Physique rating",
+"",
+"number"
+],
+"totalAverage.until": [
+"Total average: until",
+"s",
+"number",
+0.001
+],
+"totalAverage.visceralFat": [
+"Visceral fat",
+"",
+"number"
+],
+"totalAverage.weight": [
+"Total average: weight",
+"",
+"number"
+]
+},
+"weight_all": {
+"bmi": [
+"BMI",
+"",
+"number"
+],
+"bodyFat": [
+"Body fat",
+"",
+"number"
+],
+"bodyWater": [
+"Body water",
+"",
+"number"
+],
+"boneMass": [
+"Bone mass",
+"",
+"number"
+],
+"calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"date": [
+"Date",
+"s",
+"number",
+0.001
+],
+"metabolicAge": [
+"Metabolic age",
+"",
+"number"
+],
+"muscleMass": [
+"Muscle mass",
+"",
+"number"
+],
+"physiqueRating": [
+"Physique rating",
+"",
+"number"
+],
+"timestampGMT": [
+"Timestamp UTC",
+"s",
+"number",
+0.001
+],
+"visceralFat": [
+"Visceral fat",
+"",
+"number"
+],
+"weight": [
+"Weight",
+"kg",
+"number"
+],
+"weightDelta": [
+"Weight delta",
+"",
+"number"
+]
+},
+"weight_goals": {
+"userGoalRanges[].endDate.date": [
+"End date: date",
+"",
+"text"
+],
+"userGoalRanges[].endDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"userGoalRanges[].highWeightGoalInGrams": [
+"High weight goal",
+"kg",
+"number",
+0.001
+],
+"userGoalRanges[].lowWeightGoalInGrams": [
+"Low weight goal",
+"kg",
+"number",
+0.001
+],
+"userGoalRanges[].startDate.date": [
+"Start date: date",
+"",
+"text"
+],
+"userGoalRanges[].startDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"userGoalRanges[].trackingPeriodType": [
+"Tracking period type",
+"",
+"text"
+],
+"userGoalRanges[].userGoalCategory": [
+"User goal category",
+"",
+"text"
+],
+"userGoalRanges[].userGoalType": [
+"User goal type",
+"",
+"text"
+],
+"userGoalRanges[].weekNum": [
+"Week number",
+"",
+"number"
+],
+"userGoals[].createDate.date": [
+"Create date: date",
+"",
+"text"
+],
+"userGoals[].createDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"userGoals[].endDate.date": [
+"End date: date",
+"",
+"text"
+],
+"userGoals[].endDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"userGoals[].goalName": [
+"Goal name",
+"",
+"text"
+],
+"userGoals[].goalValue": [
+"User goals: goal",
+"kg",
+"number",
+0.001
+],
+"userGoals[].startDate.date": [
+"Start date: date",
+"",
+"text"
+],
+"userGoals[].startDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"userGoals[].trackingPeriodType": [
+"Tracking period type",
+"",
+"text"
+],
+"userGoals[].updateDate.date": [
+"Update date: date",
+"",
+"text"
+],
+"userGoals[].updateDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"userGoals[].userGoalCategory": [
+"User goal category",
+"",
+"text"
+],
+"userGoals[].userGoalType": [
+"User goal type",
+"",
+"text"
+]
+},
+"wellness_activity_summaries": {
+"activityName": [
+"Activity name",
+"",
+"text"
+],
+"activityUuid.baseUUID": [
+"Base uuid",
+"",
+"text"
+],
+"activityUuid.leastSignificantBits": [
+"Least significant bits",
+"",
+"number"
+],
+"activityUuid.mostSignificantBits": [
+"Most significant bits",
+"",
+"number"
+],
+"calendarDate.date": [
+"Calendar date: date",
+"",
+"text"
+],
+"calendarDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"deviceMetaData.deviceId": [
+"Device id",
+"",
+"number"
+],
+"deviceMetaData.deviceName": [
+"Device name",
+"",
+"text"
+],
+"deviceMetaData.deviceTypeId": [
+"Device type id",
+"",
+"number"
+],
+"deviceMetaData.deviceVersion": [
+"Device version",
+"",
+"text"
+],
+"deviceMetaData.deviceVersionId": [
+"Device version id",
+"",
+"number"
+],
+"endTimestampGMT.date": [
+"End timestamp UTC: date",
+"",
+"text"
+],
+"endTimestampGMT.localDate": [
+"Local date",
+"",
+"text"
+],
+"endTimestampLocal.date": [
+"End timestamp local: date",
+"",
+"text"
+],
+"endTimestampLocal.localDate": [
+"Local date",
+"",
+"text"
+],
+"notes": [
+"Notes",
+"",
+"text"
+],
+"rulePK": [
+"Rule pk",
+"",
+"number"
+],
+"startTimestampGMT.date": [
+"Start timestamp UTC: date",
+"",
+"text"
+],
+"startTimestampGMT.localDate": [
+"Local date",
+"",
+"text"
+],
+"startTimestampLocal.date": [
+"Start timestamp local: date",
+"",
+"text"
+],
+"startTimestampLocal.localDate": [
+"Local date",
+"",
+"text"
+],
+"summaryTypeDataList[].avgValue": [
+"Summary type data list: average",
+"",
+"number"
+],
+"summaryTypeDataList[].maxValue": [
+"Summary type data list: maximum",
+"",
+"number"
+],
+"summaryTypeDataList[].minValue": [
+"Summary type data list: minimum",
+"",
+"number"
+],
+"summaryTypeDataList[].summaryType": [
+"Summary type",
+"",
+"text"
+],
+"timeInZoneList[].millisInZone": [
+"Millis in zone",
+"s",
+"number",
+0.001
+],
+"timeInZoneList[].zoneLowBoundary": [
+"Zone low boundary",
+"",
+"number"
+],
+"timeInZoneList[].zoneNumber": [
+"Zone number",
+"",
+"number"
+],
+"userProfilePk": [
+"User profile pk",
+"",
+"number"
+],
+"wellnessActivityType": [
+"Wellness activity type",
+"",
+"text"
+]
+},
+"user_summary": {
+"abnormalHeartRateAlertsCount": [
+"Abnormal heart rate alerts count",
+"",
+"number"
+],
+"activeKilocalories": [
+"Active kilocalories",
+"kcal",
+"number"
+],
+"activeSeconds": [
+"Active",
+"s",
+"number"
+],
+"activityStressDuration": [
+"Activity stress duration",
+"s",
+"number"
+],
+"activityStressPercentage": [
+"Activity stress percentage",
+"%",
+"number"
+],
+"averageMonitoringEnvironmentAltitude": [
+"Average monitoring environment altitude",
+"",
+"number"
+],
+"averageSpo2": [
+"Average SpO₂",
+"",
+"number"
+],
+"averageStressLevel": [
+"Average stress level",
+"",
+"number"
+],
+"avgWakingRespirationValue": [
+"Average waking respiration",
+"br/min",
+"number"
+],
+"bmrKilocalories": [
+"BMR kilocalories",
+"kcal",
+"number"
+],
+"bodyBatteryActivityEventList[].bodyBatteryImpact": [
+"Body battery impact",
+"",
+"number"
+],
+"bodyBatteryActivityEventList[].durationInMilliseconds": [
+"Body battery activity event list: duration",
+"s",
+"number",
+0.001
+],
+"bodyBatteryActivityEventList[].eventStartTimeGmt": [
+"Event start time UTC",
+"",
+"text"
+],
+"bodyBatteryActivityEventList[].eventType": [
+"Event type",
+"",
+"text"
+],
+"bodyBatteryActivityEventList[].feedbackType": [
+"Feedback type",
+"",
+"text"
+],
+"bodyBatteryActivityEventList[].shortFeedback": [
+"Short feedback",
+"",
+"text"
+],
+"bodyBatteryActivityEventList[].timezoneOffset": [
+"Timezone offset",
+"s",
+"number",
+0.001
+],
+"bodyBatteryAtWakeTime": [
+"Body battery at wake time",
+"",
+"number"
+],
+"bodyBatteryChargedValue": [
+"Body battery charged",
+"",
+"number"
+],
+"bodyBatteryDrainedValue": [
+"Body battery drained",
+"",
+"number"
+],
+"bodyBatteryDuringSleep": [
+"Body battery during sleep",
+"",
+"number"
+],
+"bodyBatteryDynamicFeedbackEvent.bodyBatteryLevel": [
+"Body battery level",
+"",
+"text"
+],
+"bodyBatteryDynamicFeedbackEvent.eventTimestampGmt": [
+"Event timestamp UTC",
+"",
+"text"
+],
+"bodyBatteryDynamicFeedbackEvent.feedbackLongType": [
+"Feedback long type",
+"",
+"text"
+],
+"bodyBatteryDynamicFeedbackEvent.feedbackShortType": [
+"Feedback short type",
+"",
+"text"
+],
+"bodyBatteryHighestValue": [
+"Body battery highest",
+"",
+"number"
+],
+"bodyBatteryLowestValue": [
+"Body battery lowest",
+"",
+"number"
+],
+"bodyBatteryMostRecentValue": [
+"Body battery most recent",
+"",
+"number"
+],
+"bodyBatteryVersion": [
+"Body battery version",
+"",
+"number"
+],
+"calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"consumedKilocalories": [
+"Consumed kilocalories",
+"kcal",
+"number"
+],
+"dailyPushesGoal": [
+"Daily pushes goal",
+"",
+"number"
+],
+"dailyStepGoal": [
+"Daily step goal",
+"",
+"number"
+],
+"displayName": [
+"Display name",
+"",
+"text"
+],
+"durationInMilliseconds": [
+"Duration",
+"s",
+"number",
+0.001
+],
+"endOfDayBodyBatteryDynamicFeedbackEvent.bodyBatteryLevel": [
+"Body battery level",
+"",
+"text"
+],
+"endOfDayBodyBatteryDynamicFeedbackEvent.eventTimestampGmt": [
+"Event timestamp UTC",
+"",
+"text"
+],
+"endOfDayBodyBatteryDynamicFeedbackEvent.feedbackLongType": [
+"Feedback long type",
+"",
+"text"
+],
+"endOfDayBodyBatteryDynamicFeedbackEvent.feedbackShortType": [
+"Feedback short type",
+"",
+"text"
+],
+"floorsAscended": [
+"Floors ascended",
+"",
+"number"
+],
+"floorsAscendedInMeters": [
+"Floors ascended",
+"m",
+"number"
+],
+"floorsDescended": [
+"Floors descended",
+"",
+"number"
+],
+"floorsDescendedInMeters": [
+"Floors descended",
+"m",
+"number"
+],
+"highStressDuration": [
+"High stress duration",
+"s",
+"number"
+],
+"highStressPercentage": [
+"High stress percentage",
+"%",
+"number"
+],
+"highestRespirationValue": [
+"Highest respiration",
+"br/min",
+"number"
+],
+"highlyActiveSeconds": [
+"Highly active",
+"s",
+"number"
+],
+"hydrationGoalInML": [
+"Hydration goal",
+"ml",
+"number"
+],
+"hydrationValueInML": [
+"Hydration value",
+"ml",
+"number"
+],
+"includesActivityData": [
+"Includes activity data",
+"",
+"text"
+],
+"includesCalorieConsumedData": [
+"Includes calorie consumed data",
+"",
+"text"
+],
+"includesWellnessData": [
+"Includes wellness data",
+"",
+"text"
+],
+"intensityMinutesGoal": [
+"Intensity minutes goal",
+"",
+"number"
+],
+"isJetLagDay": [
+"Is jet lag day",
+"",
+"text"
+],
+"jetLagTripName": [
+"Jet lag trip name",
+"",
+"text"
+],
+"lastSevenDaysAvgRestingHeartRate": [
+"Last seven days average resting heart rate",
+"bpm",
+"number"
+],
+"lastSyncTimestampGMT": [
+"Last sync timestamp UTC",
+"",
+"text"
+],
+"latestRespirationTimeGMT": [
+"Latest respiration time UTC",
+"",
+"text"
+],
+"latestRespirationValue": [
+"Latest respiration",
+"br/min",
+"number"
+],
+"latestSpo2": [
+"Latest SpO₂",
+"",
+"number"
+],
+"latestSpo2ReadingTimeGmt": [
+"Latest SpO₂ reading time UTC",
+"",
+"text"
+],
+"latestSpo2ReadingTimeLocal": [
+"Latest SpO₂ reading time local",
+"",
+"text"
+],
+"lowStressDuration": [
+"Low stress duration",
+"s",
+"number"
+],
+"lowStressPercentage": [
+"Low stress percentage",
+"%",
+"number"
+],
+"lowestRespirationValue": [
+"Lowest respiration",
+"br/min",
+"number"
+],
+"lowestSpo2": [
+"Lowest SpO₂",
+"",
+"number"
+],
+"maxAvgHeartRate": [
+"Maximum average heart rate",
+"bpm",
+"number"
+],
+"maxHeartRate": [
+"Maximum heart rate",
+"bpm",
+"number"
+],
+"maxStressLevel": [
+"Maximum stress level",
+"",
+"number"
+],
+"measurableAsleepDuration": [
+"Measurable asleep duration",
+"s",
+"number"
+],
+"measurableAwakeDuration": [
+"Measurable awake duration",
+"s",
+"number"
+],
+"mediumStressDuration": [
+"Medium stress duration",
+"s",
+"number"
+],
+"mediumStressPercentage": [
+"Medium stress percentage",
+"%",
+"number"
+],
+"minAvgHeartRate": [
+"Minimum average heart rate",
+"bpm",
+"number"
+],
+"minHeartRate": [
+"Minimum heart rate",
+"bpm",
+"number"
+],
+"moderateIntensityMinutes": [
+"Moderate intensity minutes",
+"min",
+"number"
+],
+"netCalorieGoal": [
+"Net calorie goal",
+"",
+"number"
+],
+"remainingKilocalories": [
+"Remaining kilocalories",
+"kcal",
+"number"
+],
+"respirationAlgorithmVersion": [
+"Respiration algorithm version",
+"",
+"number"
+],
+"restStressDuration": [
+"Rest stress duration",
+"s",
+"number"
+],
+"restStressPercentage": [
+"Rest stress percentage",
+"%",
+"number"
+],
+"restingHeartRate": [
+"Resting heart rate",
+"bpm",
+"number"
+],
+"sedentarySeconds": [
+"Sedentary",
+"s",
+"number"
+],
+"sleepingSeconds": [
+"Sleeping",
+"s",
+"number"
+],
+"source": [
+"Source",
+"",
+"text"
+],
+"stressDuration": [
+"Stress duration",
+"s",
+"number"
+],
+"stressPercentage": [
+"Stress percentage",
+"%",
+"number"
+],
+"stressQualifier": [
+"Stress qualifier",
+"",
+"text"
+],
+"totalDistanceMeters": [
+"Total distance meters",
+"m",
+"number"
+],
+"totalKilocalories": [
+"Total kilocalories",
+"kcal",
+"number"
+],
+"totalPushDistance": [
+"Total push distance",
+"m",
+"number"
+],
+"totalPushes": [
+"Total pushes",
+"",
+"number"
+],
+"totalSteps": [
+"Total steps",
+"",
+"number"
+],
+"totalStressDuration": [
+"Total stress duration",
+"s",
+"number"
+],
+"uncategorizedStressDuration": [
+"Uncategorized stress duration",
+"s",
+"number"
+],
+"uncategorizedStressPercentage": [
+"Uncategorized stress percentage",
+"%",
+"number"
+],
+"userDailySummaryId": [
+"User daily summary id",
+"",
+"number"
+],
+"userFloorsAscendedGoal": [
+"User floors ascended goal",
+"",
+"number"
+],
+"userProfileId": [
+"User profile id",
+"",
+"number"
+],
+"uuid": [
+"Uuid",
+"",
+"text"
+],
+"vigorousIntensityMinutes": [
+"Vigorous intensity minutes",
+"min",
+"number"
+],
+"wellnessDescription": [
+"Wellness description",
+"",
+"text"
+],
+"wellnessDistanceMeters": [
+"Wellness distance meters",
+"m",
+"number"
+],
+"wellnessEndTimeGmt": [
+"Wellness end time UTC",
+"",
+"text"
+],
+"wellnessEndTimeLocal": [
+"Wellness end time local",
+"",
+"text"
+],
+"wellnessStartTimeGmt": [
+"Wellness start time UTC",
+"",
+"text"
+],
+"wellnessStartTimeLocal": [
+"Wellness start time local",
+"",
+"text"
+]
+},
+"sleep": {
+"ageGroup": [
+"Age group",
+"",
+"text"
+],
+"autoSleepEndTimestampGMT": [
+"Auto sleep end timestamp UTC",
+"",
+"text"
+],
+"autoSleepStartTimestampGMT": [
+"Auto sleep start timestamp UTC",
+"",
+"text"
+],
+"averageRespirationValue": [
+"Average respiration",
+"br/min",
+"number"
+],
+"averageSpO2HRSleep": [
+"Average SpO₂ heart rate sleep",
+"",
+"number"
+],
+"averageSpO2Value": [
+"Average SpO₂",
+"%",
+"number"
+],
+"avgHeartRate": [
+"Average heart rate",
+"bpm",
+"number"
+],
+"avgSleepStress": [
+"Average sleep stress",
+"",
+"number"
+],
+"awakeCount": [
+"Awake count",
+"",
+"number"
+],
+"awakeSleepSeconds": [
+"Awake sleep",
+"s",
+"number"
+],
+"breathingDisruptionSeverity": [
+"Breathing disruption severity",
+"",
+"text"
+],
+"calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"dailyNapDTOS[].calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"dailyNapDTOS[].createTimestampGMT": [
+"Create timestamp UTC",
+"",
+"text"
+],
+"dailyNapDTOS[].deviceId": [
+"Device id",
+"",
+"number"
+],
+"dailyNapDTOS[].napEndTimeOffset": [
+"Nap end time offset",
+"min",
+"number"
+],
+"dailyNapDTOS[].napEndTimestampGMT": [
+"Nap end timestamp UTC",
+"",
+"text"
+],
+"dailyNapDTOS[].napFeedback": [
+"Nap feedback",
+"",
+"text"
+],
+"dailyNapDTOS[].napSource": [
+"Nap source",
+"",
+"number"
+],
+"dailyNapDTOS[].napStartTimeOffset": [
+"Nap start time offset",
+"min",
+"number"
+],
+"dailyNapDTOS[].napStartTimestampGMT": [
+"Nap start timestamp UTC",
+"",
+"text"
+],
+"dailyNapDTOS[].napTimeSec": [
+"Nap time",
+"s",
+"number"
+],
+"dailyNapDTOS[].updateTimestampGMT": [
+"Update timestamp UTC",
+"",
+"text"
+],
+"dailyNapDTOS[].userProfilePK": [
+"User profile pk",
+"",
+"number"
+],
+"deepSleepSeconds": [
+"Deep sleep",
+"s",
+"number"
+],
+"deviceRemCapable": [
+"Device REM capable",
+"",
+"text"
+],
+"highestRespirationValue": [
+"Highest respiration",
+"br/min",
+"number"
+],
+"highestSpO2Value": [
+"Highest SpO₂",
+"%",
+"number"
+],
+"id": [
+"Id",
+"",
+"number"
+],
+"kidSleepNote": [
+"Kid sleep note",
+"",
+"text"
+],
+"lightSleepSeconds": [
+"Light sleep",
+"s",
+"number"
+],
+"lowestRespirationValue": [
+"Lowest respiration",
+"br/min",
+"number"
+],
+"lowestSpO2Value": [
+"Lowest SpO₂",
+"%",
+"number"
+],
+"napTimeSeconds": [
+"Nap time",
+"s",
+"number"
+],
+"nextSleepNeed.actual": [
+"Next sleep need: actual",
+"",
+"number"
+],
+"nextSleepNeed.baseline": [
+"Next sleep need: baseline",
+"",
+"number"
+],
+"nextSleepNeed.calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"nextSleepNeed.deviceId": [
+"Device id",
+"",
+"number"
+],
+"nextSleepNeed.displayedForTheDay": [
+"Displayed for the day",
+"",
+"text"
+],
+"nextSleepNeed.feedback": [
+"Next sleep need: feedback",
+"",
+"text"
+],
+"nextSleepNeed.hrvAdjustment": [
+"HRV adjustment",
+"",
+"text"
+],
+"nextSleepNeed.napAdjustment": [
+"Nap adjustment",
+"",
+"text"
+],
+"nextSleepNeed.preferredActivityTracker": [
+"Preferred activity tracker",
+"",
+"text"
+],
+"nextSleepNeed.recommendedBedtimeEndMins": [
+"Recommended bedtime end minutes",
+"min",
+"number"
+],
+"nextSleepNeed.recommendedBedtimeStartMins": [
+"Recommended bedtime start minutes",
+"min",
+"number"
+],
+"nextSleepNeed.sleepHistoryAdjustment": [
+"Sleep history adjustment",
+"",
+"text"
+],
+"nextSleepNeed.timestampGmt": [
+"Timestamp UTC",
+"",
+"text"
+],
+"nextSleepNeed.trainingFeedback": [
+"Training feedback",
+"",
+"text"
+],
+"nextSleepNeed.userProfilePk": [
+"User profile pk",
+"",
+"number"
+],
+"numberOfEventsBelowThreshold": [
+"Number of events below threshold",
+"",
+"number"
+],
+"remSleepSeconds": [
+"REM sleep",
+"s",
+"number"
+],
+"sleepAlignment.calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"sleepAlignment.deviceId": [
+"Device id",
+"",
+"number"
+],
+"sleepAlignment.isPreferredActivityTracker": [
+"Is preferred activity tracker",
+"",
+"text"
+],
+"sleepAlignment.lastSleepMidpointMins": [
+"Last sleep midpoint minutes",
+"min",
+"number"
+],
+"sleepAlignment.optimalSleepWindowEndMins": [
+"Optimal sleep window end minutes",
+"min",
+"number"
+],
+"sleepAlignment.optimalSleepWindowMidpointMins": [
+"Optimal sleep window midpoint minutes",
+"min",
+"number"
+],
+"sleepAlignment.optimalSleepWindowStartMins": [
+"Optimal sleep window start minutes",
+"min",
+"number"
+],
+"sleepAlignment.sleepNeedBaselineMins": [
+"Sleep need baseline minutes",
+"min",
+"number"
+],
+"sleepAlignment.status": [
+"Sleep alignment: status",
+"",
+"text"
+],
+"sleepAlignment.userId": [
+"User id",
+"",
+"number"
+],
+"sleepEndTimestampGMT": [
+"Sleep end timestamp UTC",
+"",
+"text"
+],
+"sleepEndTimestampLocal": [
+"Sleep end timestamp local",
+"",
+"text"
+],
+"sleepFromDevice": [
+"Sleep from device",
+"",
+"text"
+],
+"sleepNeed.actual": [
+"Sleep need: actual",
+"",
+"number"
+],
+"sleepNeed.baseline": [
+"Sleep need: baseline",
+"",
+"number"
+],
+"sleepNeed.calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"sleepNeed.deviceId": [
+"Device id",
+"",
+"number"
+],
+"sleepNeed.displayedForTheDay": [
+"Displayed for the day",
+"",
+"text"
+],
+"sleepNeed.feedback": [
+"Sleep need: feedback",
+"",
+"text"
+],
+"sleepNeed.hrvAdjustment": [
+"HRV adjustment",
+"",
+"text"
+],
+"sleepNeed.napAdjustment": [
+"Nap adjustment",
+"",
+"text"
+],
+"sleepNeed.preferredActivityTracker": [
+"Preferred activity tracker",
+"",
+"text"
+],
+"sleepNeed.recommendedBedtimeEndMins": [
+"Recommended bedtime end minutes",
+"min",
+"number"
+],
+"sleepNeed.recommendedBedtimeStartMins": [
+"Recommended bedtime start minutes",
+"min",
+"number"
+],
+"sleepNeed.sleepHistoryAdjustment": [
+"Sleep history adjustment",
+"",
+"text"
+],
+"sleepNeed.timestampGmt": [
+"Timestamp UTC",
+"",
+"text"
+],
+"sleepNeed.trainingFeedback": [
+"Training feedback",
+"",
+"text"
+],
+"sleepNeed.userProfilePk": [
+"User profile pk",
+"",
+"number"
+],
+"sleepQualityTypePK": [
+"Sleep quality type pk",
+"",
+"text"
+],
+"sleepResultTypePK": [
+"Sleep result type pk",
+"",
+"text"
+],
+"sleepScoreFeedback": [
+"Sleep score feedback",
+"",
+"text"
+],
+"sleepScoreInsight": [
+"Sleep score insight",
+"",
+"text"
+],
+"sleepScorePersonalizedInsight": [
+"Sleep score personalized insight",
+"",
+"text"
+],
+"sleepScores": [
+"Sleep scores",
+"",
+"other"
+],
+"sleepStartTimestampGMT": [
+"Sleep start timestamp UTC",
+"",
+"text"
+],
+"sleepStartTimestampLocal": [
+"Sleep start timestamp local",
+"",
+"text"
+],
+"sleepTimeSeconds": [
+"Sleep time",
+"s",
+"number"
+],
+"sleepVersion": [
+"Sleep version",
+"",
+"number"
+],
+"sleepWindowConfirmationType": [
+"Sleep window confirmation type",
+"",
+"text"
+],
+"sleepWindowConfirmed": [
+"Sleep window confirmed",
+"",
+"text"
+],
+"spo2Threshold": [
+"SpO₂ threshold",
+"%",
+"number"
+],
+"unmeasurableSleepSeconds": [
+"Unmeasurable sleep",
+"s",
+"number"
+],
+"userNote": [
+"User note",
+"",
+"text"
+],
+"userProfilePK": [
+"User profile pk",
+"",
+"number"
+]
+},
+"heart_rate": {
+"abnormalHRValuesArray": [
+"Abnormal HRV alues array",
+"",
+"other"
+],
+"abnormalHrThresholdValue": [
+"Abnormal heart rate threshold",
+"",
+"number"
+],
+"calendarDate.date": [
+"Calendar date: date",
+"",
+"text"
+],
+"calendarDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"endTimestampGMT.date": [
+"End timestamp UTC: date",
+"",
+"text"
+],
+"endTimestampGMT.localDate": [
+"Local date",
+"",
+"text"
+],
+"endTimestampLocal.date": [
+"End timestamp local: date",
+"",
+"text"
+],
+"endTimestampLocal.localDate": [
+"Local date",
+"",
+"text"
+],
+"heartRateValueDescriptors[].index": [
+"Heart rate value descriptors: index",
+"",
+"number"
+],
+"heartRateValueDescriptors[].key": [
+"Heart rate value descriptors: key",
+"",
+"text"
+],
+"heartRateValues": [
+"Heart rate",
+"",
+"other"
+],
+"lastSevenDaysAvgRestingHeartRate": [
+"Last seven days average resting heart rate",
+"bpm",
+"number"
+],
+"lowAbnormalHrThresholdValue": [
+"Low abnormal heart rate threshold",
+"",
+"number"
+],
+"maxHeartRate": [
+"Maximum heart rate",
+"bpm",
+"number"
+],
+"minHeartRate": [
+"Minimum heart rate",
+"bpm",
+"number"
+],
+"restingHeartRate": [
+"Resting heart rate",
+"bpm",
+"number"
+],
+"startTimestampGMT.date": [
+"Start timestamp UTC: date",
+"",
+"text"
+],
+"startTimestampGMT.localDate": [
+"Local date",
+"",
+"text"
+],
+"startTimestampLocal.date": [
+"Start timestamp local: date",
+"",
+"text"
+],
+"startTimestampLocal.localDate": [
+"Local date",
+"",
+"text"
+],
+"userProfilePK": [
+"User profile pk",
+"",
+"number"
+]
+},
+"hrv": {
+"endTimestampGMT": [
+"End timestamp UTC",
+"",
+"text"
+],
+"endTimestampLocal": [
+"End timestamp local",
+"",
+"text"
+],
+"hrvReadings[].hrvValue": [
+"HRV readings: HRV",
+"",
+"number"
+],
+"hrvReadings[].readingTimeGMT": [
+"Reading time UTC",
+"",
+"text"
+],
+"hrvReadings[].readingTimeLocal": [
+"Reading time local",
+"",
+"text"
+],
+"hrvSummary.baseline.balancedLow": [
+"Balanced low",
+"",
+"number"
+],
+"hrvSummary.baseline.balancedUpper": [
+"Balanced upper",
+"",
+"number"
+],
+"hrvSummary.baseline.lowUpper": [
+"Low upper",
+"",
+"number"
+],
+"hrvSummary.baseline.markerValue": [
+"Baseline: marker",
+"",
+"number"
+],
+"hrvSummary.calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"hrvSummary.createTimeStamp": [
+"Create time stamp",
+"",
+"text"
+],
+"hrvSummary.feedbackPhrase": [
+"Feedback phrase",
+"",
+"text"
+],
+"hrvSummary.lastNight5MinHigh": [
+"Last night 5-minute high",
+"",
+"number"
+],
+"hrvSummary.lastNightAvg": [
+"Last night average",
+"",
+"number"
+],
+"hrvSummary.status": [
+"HRV summary: status",
+"",
+"text"
+],
+"hrvSummary.weeklyAvg": [
+"Weekly average",
+"",
+"number"
+],
+"sleepEndTimestampGMT": [
+"Sleep end timestamp UTC",
+"",
+"text"
+],
+"sleepEndTimestampLocal": [
+"Sleep end timestamp local",
+"",
+"text"
+],
+"sleepStartTimestampGMT": [
+"Sleep start timestamp UTC",
+"",
+"text"
+],
+"sleepStartTimestampLocal": [
+"Sleep start timestamp local",
+"",
+"text"
+],
+"startTimestampGMT": [
+"Start timestamp UTC",
+"",
+"text"
+],
+"startTimestampLocal": [
+"Start timestamp local",
+"",
+"text"
+],
+"userProfilePk": [
+"User profile pk",
+"",
+"number"
+]
+},
+"spo2": {
+"averageSpO2": [
+"Average SpO₂",
+"%",
+"number"
+],
+"avgSleepSpO2": [
+"Average sleep SpO₂",
+"%",
+"number"
+],
+"avgTomorrowSleepSpO2": [
+"Average tomorrow sleep SpO₂",
+"%",
+"number"
+],
+"calendarDate": [
+"Calendar date",
+"",
+"text"
+],
+"endTimestampGMT": [
+"End timestamp UTC",
+"",
+"text"
+],
+"endTimestampLocal": [
+"End timestamp local",
+"",
+"text"
+],
+"lastSevenDaysAvgSpO2": [
+"Last seven days average SpO₂",
+"%",
+"number"
+],
+"latestSpO2": [
+"Latest SpO₂",
+"%",
+"number"
+],
+"latestSpO2TimestampGMT": [
+"Latest SpO₂ timestamp UTC",
+"",
+"text"
+],
+"latestSpO2TimestampLocal": [
+"Latest SpO₂ timestamp local",
+"",
+"text"
+],
+"lowestSpO2": [
+"Lowest SpO₂",
+"%",
+"number"
+],
+"monitoringEnvironmentValues": [
+"Monitoring environment",
+"",
+"other"
+],
+"monitoringEnvironmentValuesDescriptorList[].monEnvValueDescIndex": [
+"Mon env value desc index",
+"",
+"number"
+],
+"monitoringEnvironmentValuesDescriptorList[].monEnvValueDescKey": [
+"Mon env value desc key",
+"",
+"text"
+],
+"sleepEndTimestampGMT": [
+"Sleep end timestamp UTC",
+"",
+"text"
+],
+"sleepEndTimestampLocal": [
+"Sleep end timestamp local",
+"",
+"text"
+],
+"sleepStartTimestampGMT": [
+"Sleep start timestamp UTC",
+"",
+"text"
+],
+"sleepStartTimestampLocal": [
+"Sleep start timestamp local",
+"",
+"text"
+],
+"spO2HourlyAverages": [
+"SpO₂ hourly averages",
+"",
+"other"
+],
+"spO2HourlyAveragesDescriptorList[].spo2ValueDescIndex": [
+"SpO₂ value desc index",
+"",
+"number"
+],
+"spO2HourlyAveragesDescriptorList[].spo2ValueDescKey": [
+"SpO₂ value desc key",
+"",
+"text"
+],
+"spO2SingleValues": [
+"SpO₂ single",
+"",
+"other"
+],
+"spO2SingleValuesDescriptorList[].spo2ValueDescriptorIndex": [
+"SpO₂ value descriptor index",
+"",
+"number"
+],
+"spO2SingleValuesDescriptorList[].spo2ValueDescriptorKey": [
+"SpO₂ value descriptor key",
+"",
+"text"
+],
+"startTimestampGMT": [
+"Start timestamp UTC",
+"",
+"text"
+],
+"startTimestampLocal": [
+"Start timestamp local",
+"",
+"text"
+],
+"tomorrowSleepEndTimestampGMT": [
+"Tomorrow sleep end timestamp UTC",
+"",
+"text"
+],
+"tomorrowSleepEndTimestampLocal": [
+"Tomorrow sleep end timestamp local",
+"",
+"text"
+],
+"tomorrowSleepStartTimestampGMT": [
+"Tomorrow sleep start timestamp UTC",
+"",
+"text"
+],
+"tomorrowSleepStartTimestampLocal": [
+"Tomorrow sleep start timestamp local",
+"",
+"text"
+],
+"userProfilePK": [
+"User profile pk",
+"",
+"number"
+]
+},
+"fitness_age": {
+"achievableFitnessAge": [
+"Achievable fitness age",
+"",
+"number"
+],
+"chronologicalAge": [
+"Chronological age",
+"",
+"number"
+],
+"components": [
+"Components",
+"",
+"other"
+],
+"fitnessAge": [
+"Fitness age",
+"",
+"number"
+],
+"invalidReason": [
+"Invalid reason",
+"",
+"text"
+],
+"lastUpdated": [
+"Last updated",
+"",
+"text"
+],
+"previousFitnessAge": [
+"Previous fitness age",
+"",
+"number"
+]
+},
+"food_logs": {
+"dailyNutritionContent.calories": [
+"Calories",
+"kcal",
+"number"
+],
+"dailyNutritionContent.caloriesPercentage": [
+"Calories percentage",
+"%",
+"number"
+],
+"dailyNutritionContent.carbs": [
+"Carbs",
+"g",
+"number"
+],
+"dailyNutritionContent.fat": [
+"Fat",
+"g",
+"number"
+],
+"dailyNutritionContent.protein": [
+"Protein",
+"g",
+"number"
+],
+"dailyNutritionGoals.adjustedCalories": [
+"Adjusted calories",
+"kcal",
+"number"
+],
+"dailyNutritionGoals.adjustedCarbs": [
+"Adjusted carbs",
+"g",
+"number"
+],
+"dailyNutritionGoals.adjustedFat": [
+"Adjusted fat",
+"g",
+"number"
+],
+"dailyNutritionGoals.adjustedProtein": [
+"Adjusted protein",
+"g",
+"number"
+],
+"dailyNutritionGoals.calories": [
+"Daily nutrition goals: calories",
+"kcal",
+"number"
+],
+"dailyNutritionGoals.carbs": [
+"Daily nutrition goals: carbs",
+"g",
+"number"
+],
+"dailyNutritionGoals.fat": [
+"Daily nutrition goals: fat",
+"g",
+"number"
+],
+"dailyNutritionGoals.protein": [
+"Daily nutrition goals: protein",
+"g",
+"number"
+],
+"dayEndTime.hour": [
+"Day end time: hour",
+"",
+"number"
+],
+"dayEndTime.minute": [
+"Day end time: minute",
+"",
+"number"
+],
+"dayEndTime.nano": [
+"Day end time: nano",
+"",
+"number"
+],
+"dayEndTime.second": [
+"Day end time: second",
+"",
+"number"
+],
+"dayStartTime.hour": [
+"Day start time: hour",
+"",
+"number"
+],
+"dayStartTime.minute": [
+"Day start time: minute",
+"",
+"number"
+],
+"dayStartTime.nano": [
+"Day start time: nano",
+"",
+"number"
+],
+"dayStartTime.second": [
+"Day start time: second",
+"",
+"number"
+],
+"loggedFoodsWithServingSizes[].foodImages[].imageType": [
+"Image type",
+"",
+"text"
+],
+"loggedFoodsWithServingSizes[].foodImages[].imageUrl": [
+"Image url",
+"",
+"text"
+],
+"loggedFoodsWithServingSizes[].foodMetaData.brandName": [
+"Brand name",
+"",
+"text"
+],
+"loggedFoodsWithServingSizes[].foodMetaData.customFoodType": [
+"Custom food type",
+"",
+"text"
+],
+"loggedFoodsWithServingSizes[].foodMetaData.foodId": [
+"Food id",
+"",
+"text"
+],
+"loggedFoodsWithServingSizes[].foodMetaData.foodImageUrl": [
+"Food image url",
+"",
+"text"
+],
+"loggedFoodsWithServingSizes[].foodMetaData.foodName": [
+"Food name",
+"",
+"text"
+],
+"loggedFoodsWithServingSizes[].foodMetaData.foodType": [
+"Food type",
+"",
+"text"
+],
+"loggedFoodsWithServingSizes[].foodMetaData.imageUuid": [
+"Image uuid",
+"",
+"text"
+],
+"loggedFoodsWithServingSizes[].foodMetaData.languageCode": [
+"Language code",
+"",
+"text"
+],
+"loggedFoodsWithServingSizes[].foodMetaData.regionCode": [
+"Region code",
+"",
+"text"
+],
+"loggedFoodsWithServingSizes[].foodMetaData.source": [
+"Food meta data: source",
+"",
+"text"
+],
+"loggedFoodsWithServingSizes[].isFavorite": [
+"Is favorite",
+"",
+"text"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].addedSugars": [
+"Added sugars",
+"g",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].calcium": [
+"Nutrition contents: calcium",
+"mg",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].calories": [
+"Nutrition contents: calories",
+"kcal",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].carbs": [
+"Nutrition contents: carbs",
+"g",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].cholesterol": [
+"Nutrition contents: cholesterol",
+"mg",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].fat": [
+"Nutrition contents: fat",
+"g",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].fiber": [
+"Nutrition contents: fiber",
+"g",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].iron": [
+"Nutrition contents: iron",
+"mg",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].monounsaturatedFat": [
+"Monounsaturated fat",
+"g",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].numberOfUnits": [
+"Number of units",
+"",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].polyunsaturatedFat": [
+"Polyunsaturated fat",
+"g",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].potassium": [
+"Nutrition contents: potassium",
+"mg",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].protein": [
+"Nutrition contents: protein",
+"g",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].saturatedFat": [
+"Saturated fat",
+"g",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].servingId": [
+"Serving id",
+"",
+"text"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].servingUnit": [
+"Serving unit",
+"",
+"text"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].sodium": [
+"Nutrition contents: sodium",
+"mg",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].sugar": [
+"Nutrition contents: sugar",
+"g",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].transFat": [
+"Trans fat",
+"g",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].unitHasServing": [
+"Unit has serving",
+"",
+"text"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].vitaminA": [
+"Vitamin a",
+"mcg",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].vitaminC": [
+"Vitamin c",
+"mg",
+"number"
+],
+"loggedFoodsWithServingSizes[].nutritionContents[].vitaminD": [
+"Vitamin d",
+"mcg",
+"number"
+],
+"mealDate": [
+"Meal date",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].customMealId": [
+"Custom meal id",
+"",
+"number"
+],
+"mealDetails[].loggedFoods[].foodImages[].imageType": [
+"Image type",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].foodImages[].imageUrl": [
+"Image url",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].foodInactive": [
+"Food inactive",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].foodMetaData.brandName": [
+"Brand name",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].foodMetaData.customFoodType": [
+"Custom food type",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].foodMetaData.foodId": [
+"Food id",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].foodMetaData.foodImageUrl": [
+"Food image url",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].foodMetaData.foodName": [
+"Food name",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].foodMetaData.foodType": [
+"Food type",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].foodMetaData.imageUuid": [
+"Image uuid",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].foodMetaData.languageCode": [
+"Language code",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].foodMetaData.regionCode": [
+"Region code",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].foodMetaData.source": [
+"Food meta data: source",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].id": [
+"Logged foods: id",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].isFavorite": [
+"Is favorite",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].logCategory": [
+"Log category",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].logId": [
+"Log id",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].logSource": [
+"Log source",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].logTimestamp": [
+"Log timestamp",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].mealDateTimeWithOffset": [
+"Meal date time with offset",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].mealId": [
+"Meal id",
+"",
+"number"
+],
+"mealDetails[].loggedFoods[].mealTime": [
+"Meal time",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].nutritionContent.addedSugars": [
+"Added sugars",
+"g",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.calcium": [
+"Nutrition content: calcium",
+"mg",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.calories": [
+"Nutrition content: calories",
+"kcal",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.carbs": [
+"Nutrition content: carbs",
+"g",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.cholesterol": [
+"Nutrition content: cholesterol",
+"mg",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.fat": [
+"Nutrition content: fat",
+"g",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.fiber": [
+"Nutrition content: fiber",
+"g",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.iron": [
+"Nutrition content: iron",
+"mg",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.monounsaturatedFat": [
+"Monounsaturated fat",
+"g",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.numberOfUnits": [
+"Number of units",
+"",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.polyunsaturatedFat": [
+"Polyunsaturated fat",
+"g",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.potassium": [
+"Nutrition content: potassium",
+"mg",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.protein": [
+"Nutrition content: protein",
+"g",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.saturatedFat": [
+"Saturated fat",
+"g",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.servingId": [
+"Serving id",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].nutritionContent.servingUnit": [
+"Serving unit",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].nutritionContent.sodium": [
+"Nutrition content: sodium",
+"mg",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.sugar": [
+"Nutrition content: sugar",
+"g",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.transFat": [
+"Trans fat",
+"g",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.unitHasServing": [
+"Unit has serving",
+"",
+"text"
+],
+"mealDetails[].loggedFoods[].nutritionContent.vitaminA": [
+"Vitamin a",
+"mcg",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.vitaminC": [
+"Vitamin c",
+"mg",
+"number"
+],
+"mealDetails[].loggedFoods[].nutritionContent.vitaminD": [
+"Vitamin d",
+"mcg",
+"number"
+],
+"mealDetails[].loggedFoods[].servingQty": [
+"Serving qty",
+"",
+"number"
+],
+"mealDetails[].loggedFoods[].type": [
+"Logged foods: type",
+"",
+"text"
+],
+"mealDetails[].meal.defaultMealName": [
+"Default meal name",
+"",
+"text"
+],
+"mealDetails[].meal.displayOrder": [
+"Display order",
+"",
+"number"
+],
+"mealDetails[].meal.endTime.hour": [
+"End time: hour",
+"",
+"number"
+],
+"mealDetails[].meal.endTime.minute": [
+"End time: minute",
+"",
+"number"
+],
+"mealDetails[].meal.endTime.nano": [
+"End time: nano",
+"",
+"number"
+],
+"mealDetails[].meal.endTime.second": [
+"End time: second",
+"",
+"number"
+],
+"mealDetails[].meal.goals.adjustedCalories": [
+"Adjusted calories",
+"kcal",
+"number"
+],
+"mealDetails[].meal.goals.adjustedCarbs": [
+"Adjusted carbs",
+"g",
+"number"
+],
+"mealDetails[].meal.goals.adjustedFat": [
+"Adjusted fat",
+"g",
+"number"
+],
+"mealDetails[].meal.goals.adjustedProtein": [
+"Adjusted protein",
+"g",
+"number"
+],
+"mealDetails[].meal.goals.calories": [
+"Goals: calories",
+"kcal",
+"number"
+],
+"mealDetails[].meal.goals.carbs": [
+"Goals: carbs",
+"g",
+"number"
+],
+"mealDetails[].meal.goals.fat": [
+"Goals: fat",
+"g",
+"number"
+],
+"mealDetails[].meal.goals.protein": [
+"Goals: protein",
+"g",
+"number"
+],
+"mealDetails[].meal.mealId": [
+"Meal id",
+"",
+"number"
+],
+"mealDetails[].meal.mealIndex": [
+"Meal index",
+"",
+"number"
+],
+"mealDetails[].meal.mealName": [
+"Meal name",
+"",
+"text"
+],
+"mealDetails[].meal.startTime.hour": [
+"Start time: hour",
+"",
+"number"
+],
+"mealDetails[].meal.startTime.minute": [
+"Start time: minute",
+"",
+"number"
+],
+"mealDetails[].meal.startTime.nano": [
+"Start time: nano",
+"",
+"number"
+],
+"mealDetails[].meal.startTime.second": [
+"Start time: second",
+"",
+"number"
+],
+"mealDetails[].meal.translated": [
+"Meal: translated",
+"",
+"text"
+],
+"mealDetails[].mealNutritionContent.calories": [
+"Meal nutrition content: calories",
+"kcal",
+"number"
+],
+"mealDetails[].mealNutritionContent.caloriesPercentage": [
+"Calories percentage",
+"%",
+"number"
+],
+"mealDetails[].mealNutritionContent.carbs": [
+"Meal nutrition content: carbs",
+"g",
+"number"
+],
+"mealDetails[].mealNutritionContent.fat": [
+"Meal nutrition content: fat",
+"g",
+"number"
+],
+"mealDetails[].mealNutritionContent.protein": [
+"Meal nutrition content: protein",
+"g",
+"number"
+],
+"mealDetails[].mealNutritionGoals.adjustedCalories": [
+"Adjusted calories",
+"kcal",
+"number"
+],
+"mealDetails[].mealNutritionGoals.adjustedCarbs": [
+"Adjusted carbs",
+"g",
+"number"
+],
+"mealDetails[].mealNutritionGoals.adjustedFat": [
+"Adjusted fat",
+"g",
+"number"
+],
+"mealDetails[].mealNutritionGoals.adjustedProtein": [
+"Adjusted protein",
+"g",
+"number"
+],
+"mealDetails[].mealNutritionGoals.calories": [
+"Meal nutrition goals: calories",
+"kcal",
+"number"
+],
+"mealDetails[].mealNutritionGoals.carbs": [
+"Meal nutrition goals: carbs",
+"g",
+"number"
+],
+"mealDetails[].mealNutritionGoals.fat": [
+"Meal nutrition goals: fat",
+"g",
+"number"
+],
+"mealDetails[].mealNutritionGoals.protein": [
+"Meal nutrition goals: protein",
+"g",
+"number"
+]
+},
+"menstrual_cycle_summary": {
+"analysis.cycleTypeAnalysis.cycleLengthDeviationDays": [
+"Cycle length deviation days",
+"",
+"number"
+],
+"analysis.cycleTypeAnalysis.cycleStartDate.date": [
+"Cycle start date: date",
+"",
+"text"
+],
+"analysis.cycleTypeAnalysis.cycleStartDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"analysis.cycleTypeAnalysis.cycleType": [
+"Cycle type",
+"",
+"text"
+],
+"analysis.cycleTypeAnalysis.cycleVariability": [
+"Cycle variability",
+"",
+"number"
+],
+"analysis.cycleTypeAnalysis.cycleVariabilityClassifier": [
+"Cycle variability classifier",
+"",
+"text"
+],
+"analysis.cycleTypeAnalysis.follicularLengthDeviationDays": [
+"Follicular length deviation days",
+"",
+"number"
+],
+"analysis.cycleTypeAnalysis.hasAmenorrhea": [
+"Has amenorrhea",
+"",
+"text"
+],
+"analysis.cycleTypeAnalysis.isAtypical": [
+"Is atypical",
+"",
+"text"
+],
+"analysis.cycleTypeAnalysis.lutealLengthDeviationDays": [
+"Luteal length deviation days",
+"",
+"number"
+],
+"analysis.cycleTypeAnalysis.medianCycleLength": [
+"Median cycle length",
+"",
+"number"
+],
+"analysis.cycleTypeAnalysis.medianCycleLengthClassifier": [
+"Median cycle length classifier",
+"",
+"text"
+],
+"analysis.cycleTypeAnalysis.periodLengthDeviationDays": [
+"Period length deviation days",
+"",
+"number"
+],
+"analysis.cycleTypeAnalysis.prolongedPeriods": [
+"Prolonged periods",
+"",
+"number"
+],
+"analysis.cycleTypeAnalysis.prolongedPeriodsClassifier": [
+"Prolonged periods classifier",
+"",
+"text"
+],
+"analysis.perimenopauseDetected": [
+"Perimenopause detected",
+"",
+"text"
+],
+"currentPhase": [
+"Current phase",
+"",
+"number"
+],
+"cycleType": [
+"Cycle type",
+"",
+"text"
+],
+"dayInCycle": [
+"Day in cycle",
+"",
+"number"
+],
+"daysUntilNextPhase": [
+"Days until next phase",
+"",
+"number"
+],
+"deliveryDate.date": [
+"Delivery date: date",
+"",
+"text"
+],
+"deliveryDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"dueDate.date": [
+"Due date: date",
+"",
+"text"
+],
+"dueDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"educationContentMod": [
+"Education content mod",
+"",
+"number"
+],
+"endDate.date": [
+"End date: date",
+"",
+"text"
+],
+"endDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"feedbackPhrase": [
+"Feedback phrase",
+"",
+"text"
+],
+"fertileWindowStart": [
+"Fertile window start",
+"",
+"number"
+],
+"isSkinTempMct": [
+"Is skin temp mct",
+"",
+"text"
+],
+"lengthOfCurrentPhase": [
+"Length of current phase",
+"",
+"number"
+],
+"lengthOfFertileWindow": [
+"Length of fertile window",
+"",
+"number"
+],
+"lutealPhaseStart": [
+"Luteal phase start",
+"",
+"number"
+],
+"numberOfWeek": [
+"Number of week",
+"",
+"number"
+],
+"overlapCycleList[].periodLength": [
+"Period length",
+"",
+"number"
+],
+"overlapCycleList[].startDate.date": [
+"Start date: date",
+"",
+"text"
+],
+"overlapCycleList[].startDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"periodLength": [
+"Period length",
+"",
+"number"
+],
+"predictedCycle": [
+"Predicted cycle",
+"",
+"text"
+],
+"predictedCycleLength": [
+"Predicted cycle length",
+"",
+"number"
+],
+"predictedOvulationDate.date": [
+"Predicted ovulation date: date",
+"",
+"text"
+],
+"predictedOvulationDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"pregnancyCycle": [
+"Pregnancy cycle",
+"",
+"text"
+],
+"startDate.date": [
+"Start date: date",
+"",
+"text"
+],
+"startDate.localDate": [
+"Local date",
+"",
+"text"
+]
+},
+"menstrual_cycle_day_view": {
+"dayLog.babyMovements[].count": [
+"Baby movements: count",
+"",
+"number"
+],
+"dayLog.babyMovements[].duration": [
+"Baby movements: duration",
+"s",
+"number"
+],
+"dayLog.babyMovements[].movementType": [
+"Movement type",
+"",
+"text"
+],
+"dayLog.babyMovements[].startTimestamp.date": [
+"Start timestamp: date",
+"",
+"text"
+],
+"dayLog.babyMovements[].startTimestamp.localDate": [
+"Local date",
+"",
+"text"
+],
+"dayLog.calendarDate.date": [
+"Calendar date: date",
+"",
+"text"
+],
+"dayLog.calendarDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"dayLog.discharge": [
+"Day log: discharge",
+"",
+"other"
+],
+"dayLog.flow": [
+"Day log: flow",
+"",
+"text"
+],
+"dayLog.hasBabyMovement": [
+"Has baby movement",
+"",
+"text"
+],
+"dayLog.hasGlucoseLog": [
+"Has glucose log",
+"",
+"text"
+],
+"dayLog.moods": [
+"Day log: moods",
+"",
+"other"
+],
+"dayLog.notes": [
+"Day log: notes",
+"",
+"text"
+],
+"dayLog.ovulationDay": [
+"Ovulation day",
+"",
+"text"
+],
+"dayLog.reportTimestamp.date": [
+"Report timestamp: date",
+"",
+"text"
+],
+"dayLog.reportTimestamp.localDate": [
+"Local date",
+"",
+"text"
+],
+"dayLog.sexDrive": [
+"Sex drive",
+"",
+"text"
+],
+"dayLog.sexualActivity": [
+"Sexual activity",
+"",
+"text"
+],
+"dayLog.symptoms": [
+"Day log: symptoms",
+"",
+"other"
+],
+"dayLog.userProfilePk": [
+"User profile pk",
+"",
+"number"
+],
+"daySummary.analysis.cycleTypeAnalysis.cycleLengthDeviationDays": [
+"Cycle length deviation days",
+"",
+"number"
+],
+"daySummary.analysis.cycleTypeAnalysis.cycleStartDate.date": [
+"Cycle start date: date",
+"",
+"text"
+],
+"daySummary.analysis.cycleTypeAnalysis.cycleStartDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"daySummary.analysis.cycleTypeAnalysis.cycleType": [
+"Cycle type",
+"",
+"text"
+],
+"daySummary.analysis.cycleTypeAnalysis.cycleVariability": [
+"Cycle variability",
+"",
+"number"
+],
+"daySummary.analysis.cycleTypeAnalysis.cycleVariabilityClassifier": [
+"Cycle variability classifier",
+"",
+"text"
+],
+"daySummary.analysis.cycleTypeAnalysis.follicularLengthDeviationDays": [
+"Follicular length deviation days",
+"",
+"number"
+],
+"daySummary.analysis.cycleTypeAnalysis.hasAmenorrhea": [
+"Has amenorrhea",
+"",
+"text"
+],
+"daySummary.analysis.cycleTypeAnalysis.isAtypical": [
+"Is atypical",
+"",
+"text"
+],
+"daySummary.analysis.cycleTypeAnalysis.lutealLengthDeviationDays": [
+"Luteal length deviation days",
+"",
+"number"
+],
+"daySummary.analysis.cycleTypeAnalysis.medianCycleLength": [
+"Median cycle length",
+"",
+"number"
+],
+"daySummary.analysis.cycleTypeAnalysis.medianCycleLengthClassifier": [
+"Median cycle length classifier",
+"",
+"text"
+],
+"daySummary.analysis.cycleTypeAnalysis.periodLengthDeviationDays": [
+"Period length deviation days",
+"",
+"number"
+],
+"daySummary.analysis.cycleTypeAnalysis.prolongedPeriods": [
+"Prolonged periods",
+"",
+"number"
+],
+"daySummary.analysis.cycleTypeAnalysis.prolongedPeriodsClassifier": [
+"Prolonged periods classifier",
+"",
+"text"
+],
+"daySummary.analysis.perimenopauseDetected": [
+"Perimenopause detected",
+"",
+"text"
+],
+"daySummary.currentPhase": [
+"Current phase",
+"",
+"number"
+],
+"daySummary.cycleType": [
+"Cycle type",
+"",
+"text"
+],
+"daySummary.dayInCycle": [
+"Day in cycle",
+"",
+"number"
+],
+"daySummary.daysUntilNextPhase": [
+"Days until next phase",
+"",
+"number"
+],
+"daySummary.deliveryDate.date": [
+"Delivery date: date",
+"",
+"text"
+],
+"daySummary.deliveryDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"daySummary.dueDate.date": [
+"Due date: date",
+"",
+"text"
+],
+"daySummary.dueDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"daySummary.educationContentMod": [
+"Education content mod",
+"",
+"number"
+],
+"daySummary.endDate.date": [
+"End date: date",
+"",
+"text"
+],
+"daySummary.endDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"daySummary.feedbackPhrase": [
+"Feedback phrase",
+"",
+"text"
+],
+"daySummary.fertileWindowStart": [
+"Fertile window start",
+"",
+"number"
+],
+"daySummary.isSkinTempMct": [
+"Is skin temp mct",
+"",
+"text"
+],
+"daySummary.lengthOfCurrentPhase": [
+"Length of current phase",
+"",
+"number"
+],
+"daySummary.lengthOfFertileWindow": [
+"Length of fertile window",
+"",
+"number"
+],
+"daySummary.lutealPhaseStart": [
+"Luteal phase start",
+"",
+"number"
+],
+"daySummary.numberOfWeek": [
+"Number of week",
+"",
+"number"
+],
+"daySummary.overlapCycleList[].periodLength": [
+"Period length",
+"",
+"number"
+],
+"daySummary.overlapCycleList[].startDate.date": [
+"Start date: date",
+"",
+"text"
+],
+"daySummary.overlapCycleList[].startDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"daySummary.periodLength": [
+"Period length",
+"",
+"number"
+],
+"daySummary.predictedCycle": [
+"Predicted cycle",
+"",
+"text"
+],
+"daySummary.predictedCycleLength": [
+"Predicted cycle length",
+"",
+"number"
+],
+"daySummary.predictedOvulationDate.date": [
+"Predicted ovulation date: date",
+"",
+"text"
+],
+"daySummary.predictedOvulationDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"daySummary.pregnancyCycle": [
+"Pregnancy cycle",
+"",
+"text"
+],
+"daySummary.startDate.date": [
+"Start date: date",
+"",
+"text"
+],
+"daySummary.startDate.localDate": [
+"Local date",
+"",
+"text"
+],
+"weightGoals.highWeightGoalInGrams": [
+"High weight goal",
+"kg",
+"number",
+0.001
+],
+"weightGoals.lowWeightGoalInGrams": [
+"Low weight goal",
+"kg",
+"number",
+0.001
+],
+"weightGoals.weekNum": [
+"Week number",
+"",
+"number"
+]
+},
+"profile_settings": {
+"availableTrainingDays": [
+"Available training days",
+"",
+"other"
+],
+"dateFormat.displayFormat": [
+"Display format",
+"",
+"text"
+],
+"dateFormat.formatId": [
+"Format id",
+"",
+"number"
+],
+"dateFormat.formatKey": [
+"Format key",
+"",
+"text"
+],
+"dateFormat.groupingUsed": [
+"Grouping used",
+"",
+"text"
+],
+"dateFormat.maxFraction": [
+"Maximum fraction",
+"",
+"number"
+],
+"dateFormat.minFraction": [
+"Minimum fraction",
+"",
+"number"
+],
+"displayName": [
+"Display name",
+"",
+"text"
+],
+"firstDayOfWeek.dayId": [
+"Day id",
+"",
+"number"
+],
+"firstDayOfWeek.dayName": [
+"Day name",
+"",
+"text"
+],
+"firstDayOfWeek.isPossibleFirstDay": [
+"Is possible first day",
+"",
+"text"
+],
+"firstDayOfWeek.sortOrder": [
+"Sort order",
+"",
+"number"
+],
+"glucoseMeasurementUnit": [
+"Glucose measurement unit",
+"",
+"text"
+],
+"golfDistanceUnit": [
+"Golf distance unit",
+"",
+"text"
+],
+"golfElevationUnit": [
+"Golf elevation unit",
+"",
+"text"
+],
+"golfSpeedUnit": [
+"Golf speed unit",
+"",
+"text"
+],
+"heartRateFormat.displayFormat": [
+"Display format",
+"",
+"text"
+],
+"heartRateFormat.formatId": [
+"Format id",
+"",
+"number"
+],
+"heartRateFormat.formatKey": [
+"Format key",
+"",
+"text"
+],
+"heartRateFormat.groupingUsed": [
+"Grouping used",
+"",
+"text"
+],
+"heartRateFormat.maxFraction": [
+"Maximum fraction",
+"",
+"number"
+],
+"heartRateFormat.minFraction": [
+"Minimum fraction",
+"",
+"number"
+],
+"hydrationContainers[].name": [
+"Hydration containers: name",
+"",
+"text"
+],
+"hydrationContainers[].unit": [
+"Hydration containers: unit",
+"",
+"text"
+],
+"hydrationContainers[].volume": [
+"Hydration containers: volume",
+"",
+"number"
+],
+"hydrationMeasurementUnit": [
+"Hydration measurement unit",
+"",
+"text"
+],
+"measurementSystem": [
+"Measurement system",
+"",
+"text"
+],
+"numberFormat": [
+"Number format",
+"",
+"text"
+],
+"powerFormat.displayFormat": [
+"Display format",
+"",
+"text"
+],
+"powerFormat.formatId": [
+"Format id",
+"",
+"number"
+],
+"powerFormat.formatKey": [
+"Format key",
+"",
+"text"
+],
+"powerFormat.groupingUsed": [
+"Grouping used",
+"",
+"text"
+],
+"powerFormat.maxFraction": [
+"Maximum fraction",
+"",
+"number"
+],
+"powerFormat.minFraction": [
+"Minimum fraction",
+"",
+"number"
+],
+"preferredLocale": [
+"Preferred locale",
+"",
+"text"
+],
+"preferredLongTrainingDays": [
+"Preferred long training days",
+"",
+"other"
+],
+"timeFormat.displayFormat": [
+"Display format",
+"",
+"text"
+],
+"timeFormat.formatId": [
+"Format id",
+"",
+"number"
+],
+"timeFormat.formatKey": [
+"Format key",
+"",
+"text"
+],
+"timeFormat.groupingUsed": [
+"Grouping used",
+"",
+"text"
+],
+"timeFormat.maxFraction": [
+"Maximum fraction",
+"",
+"number"
+],
+"timeFormat.minFraction": [
+"Minimum fraction",
+"",
+"number"
+],
+"timeZone": [
+"Time zone",
+"",
+"text"
+],
+"wheelchairModeEnabled": [
+"Wheelchair mode enabled",
+"",
+"text"
+]
+},
+"heart_rate_zones": {
+"lactateThresholdHeartRateUsed": [
+"Lactate threshold heart rate used",
+"",
+"number"
+],
+"maxHeartRateUsed": [
+"Maximum heart rate used",
+"",
+"number"
+],
+"restingHeartRateUsed": [
+"Resting heart rate used",
+"",
+"number"
+],
+"restingHrAutoUpdateUsed": [
+"Resting heart rate auto update used",
+"",
+"text"
+],
+"sport": [
+"Sport",
+"",
+"text"
+],
+"trainingMethod": [
+"Training method",
+"",
+"text"
+],
+"zone1Floor": [
+"Zone 1 floor",
+"",
+"number"
+],
+"zone2Floor": [
+"Zone 2 floor",
+"",
+"number"
+],
+"zone3Floor": [
+"Zone 3 floor",
+"",
+"number"
+],
+"zone4Floor": [
+"Zone 4 floor",
+"",
+"number"
+],
+"zone5Floor": [
+"Zone 5 floor",
+"",
+"number"
+]
+},
+"activity_detail": {
+"accessControlRuleDTO.typeId": [
+"Type id",
+"",
+"number"
+],
+"accessControlRuleDTO.typeKey": [
+"Type key",
+"",
+"text"
+],
+"activityId": [
+"Activity id",
+"",
+"number"
+],
+"activityName": [
+"Activity name",
+"",
+"text"
+],
+"activityTypeDTO.parentTypeId": [
+"Parent type id",
+"",
+"number"
+],
+"activityTypeDTO.typeId": [
+"Type id",
+"",
+"number"
+],
+"activityTypeDTO.typeKey": [
+"Type key",
+"",
+"text"
+],
+"activityUUID.uuid": [
+"Activity uuid: uuid",
+"",
+"text"
+],
+"description": [
+"Description",
+"",
+"text"
+],
+"deviceDisplayUnitsDTO.distanceDisplayMeasure": [
+"Distance display measure",
+"",
+"text"
+],
+"deviceDisplayUnitsDTO.elevationDisplayMeasure": [
+"Elevation display measure",
+"",
+"text"
+],
+"deviceDisplayUnitsDTO.speedDisplayMeasure": [
+"Speed display measure",
+"",
+"text"
+],
+"deviceDisplayUnitsDTO.verticalSpeedDisplayMeasure": [
+"Vertical speed display measure",
+"",
+"text"
+],
+"diveInfo.buddy": [
+"Dive info: buddy",
+"",
+"text"
+],
+"diveInfo.current": [
+"Dive info: current",
+"",
+"text"
+],
+"diveInfo.diveGases[].gasIndex": [
+"Gas index",
+"",
+"number"
+],
+"diveInfo.diveGases[].gasMode": [
+"Gas mode",
+"",
+"number"
+],
+"diveInfo.diveGases[].heliumContent": [
+"Helium content",
+"%",
+"number"
+],
+"diveInfo.diveGases[].oxygenContent": [
+"Oxygen content",
+"%",
+"number"
+],
+"diveInfo.diveGases[].sacRate": [
+"Sac rate",
+"",
+"number"
+],
+"diveInfo.diveGases[].status": [
+"Dive gases: status",
+"",
+"number"
+],
+"diveInfo.diveGases[].tankEndingPressure": [
+"Tank ending pressure",
+"",
+"number"
+],
+"diveInfo.diveGases[].tankEndingPressureUnit.unitKey": [
+"Unit key",
+"",
+"text"
+],
+"diveInfo.diveGases[].tankSize": [
+"Tank size",
+"",
+"number"
+],
+"diveInfo.diveGases[].tankSizeUnit.unitKey": [
+"Unit key",
+"",
+"text"
+],
+"diveInfo.diveGases[].tankStartingPressure": [
+"Tank starting pressure",
+"",
+"number"
+],
+"diveInfo.diveGases[].tankStartingPressureUnit.unitKey": [
+"Unit key",
+"",
+"text"
+],
+"diveInfo.diveGases[].tankType": [
+"Tank type",
+"",
+"text"
+],
+"diveInfo.diveGases[].volume": [
+"Dive gases: volume",
+"",
+"number"
+],
+"diveInfo.diveGases[].volumeUnit.unitKey": [
+"Unit key",
+"",
+"text"
+],
+"diveInfo.diveSettings.ccrHighSetpoint": [
+"Ccr high setpoint",
+"",
+"number"
+],
+"diveInfo.diveSettings.ccrHighSetpointDepth": [
+"Ccr high setpoint depth",
+"m",
+"number"
+],
+"diveInfo.diveSettings.ccrHighSetpointSwitchMode": [
+"Ccr high setpoint switch mode",
+"",
+"number"
+],
+"diveInfo.diveSettings.ccrLowSetpoint": [
+"Ccr low setpoint",
+"",
+"number"
+],
+"diveInfo.diveSettings.ccrLowSetpointDepth": [
+"Ccr low setpoint depth",
+"m",
+"number"
+],
+"diveInfo.diveSettings.ccrLowSetpointSwitchMode": [
+"Ccr low setpoint switch mode",
+"",
+"number"
+],
+"diveInfo.diveSettings.gfHigh": [
+"Gf high",
+"%",
+"number"
+],
+"diveInfo.diveSettings.gfLow": [
+"Gf low",
+"%",
+"number"
+],
+"diveInfo.diveSettings.model": [
+"Dive settings: model",
+"",
+"number"
+],
+"diveInfo.diveSettings.name": [
+"Dive settings: name",
+"",
+"text"
+],
+"diveInfo.diveSettings.waterDensity": [
+"Water density",
+"",
+"number"
+],
+"diveInfo.diveSettings.waterType": [
+"Water type",
+"",
+"number"
+],
+"diveInfo.entryType": [
+"Entry type",
+"",
+"text"
+],
+"diveInfo.equipments": [
+"Dive info: equipments",
+"",
+"text"
+],
+"diveInfo.exposureSuit": [
+"Exposure suit",
+"",
+"text"
+],
+"diveInfo.suitThickness": [
+"Suit thickness",
+"",
+"number"
+],
+"diveInfo.surfaceCondition": [
+"Surface condition",
+"",
+"text"
+],
+"diveInfo.totalSurfaceTime": [
+"Total surface time",
+"s",
+"number"
+],
+"diveInfo.visibility": [
+"Dive info: visibility",
+"",
+"number"
+],
+"diveInfo.visibilityUnit.unitKey": [
+"Unit key",
+"",
+"text"
+],
+"diveInfo.weight": [
+"Dive info: weight",
+"",
+"number"
+],
+"diveInfo.weightUnit.unitKey": [
+"Unit key",
+"",
+"text"
+],
+"eventTypeDTO.typeId": [
+"Type id",
+"",
+"number"
+],
+"eventTypeDTO.typeKey": [
+"Type key",
+"",
+"text"
+],
+"isMultiSportParent": [
+"Is multi sport parent",
+"",
+"text"
+],
+"locationName": [
+"Location name",
+"",
+"text"
+],
+"metadataDTO.activityImages[].expirationTimestamp": [
+"Expiration timestamp",
+"",
+"number"
+],
+"metadataDTO.activityImages[].mediumUrl": [
+"Medium url",
+"",
+"text"
+],
+"metadataDTO.activityImages[].smallUrl": [
+"Small url",
+"",
+"text"
+],
+"metadataDTO.activityImages[].url": [
+"Activity images: url",
+"",
+"text"
+],
+"metadataDTO.autoCalcCalories": [
+"Auto calc calories",
+"",
+"text"
+],
+"metadataDTO.calendarEventInfo.completionTargetUnitType": [
+"Completion target unit type",
+"",
+"text"
+],
+"metadataDTO.calendarEventInfo.completionTargetValue": [
+"Completion target",
+"s",
+"number"
+],
+"metadataDTO.calendarEventInfo.customGoalUnitType": [
+"Custom goal unit type",
+"",
+"text"
+],
+"metadataDTO.calendarEventInfo.customGoalValue": [
+"Custom goal",
+"s",
+"number"
+],
+"metadataDTO.childActivityTypes": [
+"Child activity types",
+"",
+"other"
+],
+"metadataDTO.childIds": [
+"Child ids",
+"",
+"other"
+],
+"metadataDTO.eBikeAssistModeInfoDTOList[].ebikeAssistMode": [
+"Ebike assist mode",
+"",
+"number"
+],
+"metadataDTO.eBikeAssistModeInfoDTOList[].ebikeAssistModeName": [
+"Ebike assist mode name",
+"",
+"text"
+],
+"metadataDTO.eBikeBatteryRemaining": [
+"E bike battery remaining",
+"%",
+"number"
+],
+"metadataDTO.eBikeBatteryUsage": [
+"E bike battery usage",
+"%",
+"number"
+],
+"metadataDTO.eBikeMaxAssistModes": [
+"E bike maximum assist modes",
+"",
+"number"
+],
+"metadataDTO.elevationCorrected": [
+"Elevation corrected",
+"",
+"text"
+],
+"metadataDTO.favorite": [
+"Favorite",
+"",
+"text"
+],
+"metadataDTO.fileFormat.formatId": [
+"Format id",
+"",
+"number"
+],
+"metadataDTO.fileFormat.formatKey": [
+"Format key",
+"",
+"text"
+],
+"metadataDTO.gcj02": [
+"Gcj 02",
+"",
+"text"
+],
+"metadataDTO.hasMultiDayActivities": [
+"Has multi day activities",
+"",
+"text"
+],
+"metadataDTO.hasRunPowerWindData": [
+"Has run power wind data",
+"",
+"text"
+],
+"metadataDTO.isOriginal": [
+"Is original",
+"",
+"text"
+],
+"metadataDTO.isWheelchair": [
+"Is wheelchair",
+"",
+"text"
+],
+"metadataDTO.lapCount": [
+"Lap count",
+"",
+"number"
+],
+"metadataDTO.lastUpdateDate": [
+"Last update date",
+"",
+"text"
+],
+"metadataDTO.manualActivity": [
+"Manual activity",
+"",
+"text"
+],
+"metadataDTO.manufacturer": [
+"Manufacturer",
+"",
+"text"
+],
+"metadataDTO.personalRecord": [
+"Personal record",
+"",
+"text"
+],
+"metadataDTO.runPowerWindDataEnabled": [
+"Run power wind data enabled",
+"",
+"text"
+],
+"metadataDTO.sensors[].antplusDeviceType": [
+"Antplus device type",
+"",
+"text"
+],
+"metadataDTO.sensors[].batteryLevel": [
+"Battery level",
+"%",
+"number"
+],
+"metadataDTO.sensors[].batteryStatus": [
+"Battery status",
+"",
+"text"
+],
+"metadataDTO.sensors[].bleDeviceType": [
+"Ble device type",
+"",
+"text"
+],
+"metadataDTO.sensors[].bodyLocation": [
+"Body location",
+"",
+"text"
+],
+"metadataDTO.sensors[].fitProductNumber": [
+"Fit product number",
+"",
+"number"
+],
+"metadataDTO.sensors[].localDeviceType": [
+"Local device type",
+"",
+"text"
+],
+"metadataDTO.sensors[].manufacturer": [
+"Sensors: manufacturer",
+"",
+"text"
+],
+"metadataDTO.sensors[].productName": [
+"Product name",
+"",
+"text"
+],
+"metadataDTO.sensors[].serialNumber": [
+"Serial number",
+"",
+"number"
+],
+"metadataDTO.sensors[].sku": [
+"Sensors: sku",
+"",
+"text"
+],
+"metadataDTO.sensors[].softwareVersion": [
+"Software version",
+"",
+"number"
+],
+"metadataDTO.sensors[].sourceType": [
+"Source type",
+"",
+"text"
+],
+"metadataDTO.specializedWorkoutCategories": [
+"Specialized workout categories",
+"",
+"other"
+],
+"metadataDTO.trimmed": [
+"Trimmed",
+"",
+"text"
+],
+"metadataDTO.uploadedDate": [
+"Uploaded date",
+"",
+"text"
+],
+"metadataDTO.userInfoDto.displayname": [
+"User info: displayname",
+"",
+"text"
+],
+"metadataDTO.userInfoDto.fullname": [
+"User info: fullname",
+"",
+"text"
+],
+"metadataDTO.userInfoDto.profileImageUrlLarge": [
+"Profile image url large",
+"",
+"text"
+],
+"metadataDTO.userInfoDto.profileImageUrlMedium": [
+"Profile image url medium",
+"",
+"text"
+],
+"metadataDTO.userInfoDto.profileImageUrlSmall": [
+"Profile image url small",
+"",
+"text"
+],
+"metadataDTO.userInfoDto.userProfilePk": [
+"User profile pk",
+"",
+"number"
+],
+"metadataDTO.videoUrl": [
+"Video url",
+"",
+"text"
+],
+"parentId": [
+"Parent id",
+"",
+"number"
+],
+"parentName": [
+"Parent name",
+"",
+"text"
+],
+"splitSummaries[].activeSets": [
+"Active sets",
+"",
+"number"
+],
+"splitSummaries[].activityTrainingLoad": [
+"Activity training load",
+"",
+"number"
+],
+"splitSummaries[].aerobicTrainingEffectMessage": [
+"Aerobic training effect message",
+"",
+"text"
+],
+"splitSummaries[].anaerobicTrainingEffect": [
+"Anaerobic training effect",
+"",
+"number"
+],
+"splitSummaries[].anaerobicTrainingEffectMessage": [
+"Anaerobic training effect message",
+"",
+"text"
+],
+"splitSummaries[].averageBikeCadence": [
+"Average bike cadence",
+"",
+"number"
+],
+"splitSummaries[].averageDepth": [
+"Average depth",
+"m",
+"number"
+],
+"splitSummaries[].averageElevationGain": [
+"Average elevation gain",
+"m",
+"number"
+],
+"splitSummaries[].averageGforce": [
+"Average gforce",
+"",
+"number"
+],
+"splitSummaries[].averageHR": [
+"Average heart rate",
+"bpm",
+"number"
+],
+"splitSummaries[].averageMovingSpeed": [
+"Average moving speed",
+"m/s",
+"number"
+],
+"splitSummaries[].averagePower": [
+"Average power",
+"W",
+"number"
+],
+"splitSummaries[].averagePowerTarget": [
+"Average power target",
+"W",
+"number"
+],
+"splitSummaries[].averageRunCadence": [
+"Average run cadence",
+"",
+"number"
+],
+"splitSummaries[].averageSWOLF": [
+"Average SWOLF",
+"",
+"number"
+],
+"splitSummaries[].averageSeatedCadence": [
+"Average seated cadence",
+"",
+"number"
+],
+"splitSummaries[].averageSeatedPower": [
+"Average seated power",
+"W",
+"number"
+],
+"splitSummaries[].averageSpeed": [
+"Average speed",
+"m/s",
+"number"
+],
+"splitSummaries[].averageStandingCadence": [
+"Average standing cadence",
+"",
+"number"
+],
+"splitSummaries[].averageStandingPower": [
+"Average standing power",
+"W",
+"number"
+],
+"splitSummaries[].averageStrokeCadence": [
+"Average stroke cadence",
+"",
+"number"
+],
+"splitSummaries[].averageStrokeDistance": [
+"Average stroke distance",
+"m",
+"number"
+],
+"splitSummaries[].averageStrokes": [
+"Average strokes",
+"",
+"number"
+],
+"splitSummaries[].averageSwimCadence": [
+"Average swim cadence",
+"",
+"number"
+],
+"splitSummaries[].averageTemperature": [
+"Average temperature",
+"",
+"number"
+],
+"splitSummaries[].avgDistanceToMaxSpeed": [
+"Average distance to maximum speed",
+"m/s",
+"number"
+],
+"splitSummaries[].avgEbikeAssistLevelPercent": [
+"Average ebike assist level percent",
+"%",
+"number"
+],
+"splitSummaries[].avgElapsedDurationVerticalSpeed": [
+"Average elapsed duration vertical speed",
+"m/s",
+"number"
+],
+"splitSummaries[].avgElevation": [
+"Average elevation",
+"m",
+"number"
+],
+"splitSummaries[].avgFlow": [
+"Average flow",
+"",
+"number"
+],
+"splitSummaries[].avgForce": [
+"Average force",
+"",
+"number"
+],
+"splitSummaries[].avgGradeAdjustedSpeed": [
+"Average grade adjusted speed",
+"m/s",
+"number"
+],
+"splitSummaries[].avgGrit": [
+"Average grit",
+"",
+"number"
+],
+"splitSummaries[].avgJumpRopeCadence": [
+"Average jump rope cadence",
+"",
+"number"
+],
+"splitSummaries[].avgMaxAcceleration": [
+"Average maximum acceleration",
+"m/s",
+"number"
+],
+"splitSummaries[].avgMaxSpeed": [
+"Average maximum speed",
+"m/s",
+"number"
+],
+"splitSummaries[].avgPackWeight": [
+"Average pack weight",
+"kg",
+"number",
+0.001
+],
+"splitSummaries[].avgReactionTime": [
+"Average reaction time",
+"s",
+"number"
+],
+"splitSummaries[].avgRespirationRate": [
+"Average respiration rate",
+"br/min",
+"number"
+],
+"splitSummaries[].avgSolarChargePercent": [
+"Average solar charge percent",
+"%",
+"number"
+],
+"splitSummaries[].avgSpo2": [
+"Average SpO₂",
+"%",
+"number"
+],
+"splitSummaries[].avgStanceTime": [
+"Average stance time",
+"s",
+"number",
+0.001
+],
+"splitSummaries[].avgStanceTimePercent": [
+"Average stance time percent",
+"%",
+"number"
+],
+"splitSummaries[].avgStepFrequency": [
+"Average step frequency",
+"",
+"number"
+],
+"splitSummaries[].avgStepLength": [
+"Average step length",
+"m",
+"number"
+],
+"splitSummaries[].avgStress": [
+"Average stress",
+"",
+"number"
+],
+"splitSummaries[].avgVerticalSpeed": [
+"Average vertical speed",
+"m/s",
+"number"
+],
+"splitSummaries[].avgWheelchairCadence": [
+"Average wheelchair cadence",
+"",
+"number"
+],
+"splitSummaries[].beginPackWeight": [
+"Begin pack weight",
+"kg",
+"number",
+0.001
+],
+"splitSummaries[].beginPotentialStamina": [
+"Begin potential stamina",
+"",
+"number"
+],
+"splitSummaries[].bmrCalories": [
+"BMR calories",
+"kcal",
+"number"
+],
+"splitSummaries[].bottomTime": [
+"Bottom time",
+"s",
+"number"
+],
+"splitSummaries[].calories": [
+"Split summaries: calories",
+"kcal",
+"number"
+],
+"splitSummaries[].caloriesConsumed": [
+"Calories consumed",
+"kcal",
+"number"
+],
+"splitSummaries[].caloriesEstimated": [
+"Calories estimated",
+"kcal",
+"number"
+],
+"splitSummaries[].carbonOffset": [
+"Carbon offset",
+"g",
+"number"
+],
+"splitSummaries[].decoDive": [
+"Deco dive",
+"",
+"text"
+],
+"splitSummaries[].differenceBodyBattery": [
+"Difference body battery",
+"",
+"number"
+],
+"splitSummaries[].differenceStress": [
+"Difference stress",
+"",
+"number"
+],
+"splitSummaries[].directFunctionalThresholdPower": [
+"Direct functional threshold power",
+"W",
+"number"
+],
+"splitSummaries[].directWorkoutComplianceScore": [
+"Direct workout compliance score",
+"",
+"number"
+],
+"splitSummaries[].directWorkoutFeel": [
+"Direct workout feel",
+"",
+"number"
+],
+"splitSummaries[].directWorkoutRpe": [
+"Direct workout rpe",
+"",
+"number"
+],
+"splitSummaries[].distance": [
+"Split summaries: distance",
+"m",
+"number"
+],
+"splitSummaries[].distancePerStroke": [
+"Distance per stroke",
+"m",
+"number"
+],
+"splitSummaries[].diveAlert": [
+"Dive alert",
+"",
+"text"
+],
+"splitSummaries[].diveCount": [
+"Dive count",
+"",
+"number"
+],
+"splitSummaries[].duration": [
+"Split summaries: duration",
+"s",
+"number"
+],
+"splitSummaries[].elapsedDuration": [
+"Elapsed duration",
+"s",
+"number"
+],
+"splitSummaries[].elevationGain": [
+"Elevation gain",
+"m",
+"number"
+],
+"splitSummaries[].elevationLoss": [
+"Elevation loss",
+"m",
+"number"
+],
+"splitSummaries[].endCns": [
+"End cns",
+"",
+"number"
+],
+"splitSummaries[].endLatitude": [
+"End latitude",
+"",
+"number"
+],
+"splitSummaries[].endLongitude": [
+"End longitude",
+"",
+"number"
+],
+"splitSummaries[].endN2": [
+"End n 2",
+"",
+"number"
+],
+"splitSummaries[].endPotentialStamina": [
+"End potential stamina",
+"",
+"number"
+],
+"splitSummaries[].endStress": [
+"End stress",
+"",
+"number"
+],
+"splitSummaries[].floorsClimbed": [
+"Floors climbed",
+"",
+"number"
+],
+"splitSummaries[].floorsDescended": [
+"Floors descended",
+"",
+"number"
+],
+"splitSummaries[].flow": [
+"Split summaries: flow",
+"",
+"number"
+],
+"splitSummaries[].functionalThresholdPower": [
+"Functional threshold power",
+"W",
+"number"
+],
+"splitSummaries[].gainSolarActivityTime": [
+"Gain solar activity time",
+"s",
+"number"
+],
+"splitSummaries[].gamesWon": [
+"Games won",
+"",
+"number"
+],
+"splitSummaries[].gctAirTimeRatio": [
+"Gct air time ratio",
+"%",
+"number"
+],
+"splitSummaries[].grit": [
+"Split summaries: grit",
+"",
+"number"
+],
+"splitSummaries[].groundContactBalanceLeft": [
+"Ground contact balance left",
+"",
+"number"
+],
+"splitSummaries[].groundContactTime": [
+"Ground contact time",
+"s",
+"number",
+0.001
+],
+"splitSummaries[].impactLoad": [
+"Impact load",
+"m",
+"number"
+],
+"splitSummaries[].intensityFactor": [
+"Intensity factor",
+"%",
+"number"
+],
+"splitSummaries[].isDecoDive": [
+"Is deco dive",
+"",
+"text"
+],
+"splitSummaries[].jumpCount": [
+"Jump count",
+"",
+"number"
+],
+"splitSummaries[].lactateThresholdHeartRate": [
+"Lactate threshold heart rate",
+"bpm",
+"number"
+],
+"splitSummaries[].lactateThresholdSpeed": [
+"Lactate threshold speed",
+"m/s",
+"number"
+],
+"splitSummaries[].leftBalance": [
+"Left balance",
+"",
+"number"
+],
+"splitSummaries[].leftPedalSmoothness": [
+"Left pedal smoothness",
+"",
+"number"
+],
+"splitSummaries[].leftPlatformCenterOffset": [
+"Left platform center offset",
+"",
+"number"
+],
+"splitSummaries[].leftPowerPhaseArcCenter": [
+"Left power phase arc center",
+"",
+"number"
+],
+"splitSummaries[].leftPowerPhaseArcLength": [
+"Left power phase arc length",
+"",
+"number"
+],
+"splitSummaries[].leftPowerPhaseEnd": [
+"Left power phase end",
+"",
+"number"
+],
+"splitSummaries[].leftPowerPhasePeakArcCenter": [
+"Left power phase peak arc center",
+"",
+"number"
+],
+"splitSummaries[].leftPowerPhasePeakArcLength": [
+"Left power phase peak arc length",
+"",
+"number"
+],
+"splitSummaries[].leftPowerPhasePeakEnd": [
+"Left power phase peak end",
+"",
+"number"
+],
+"splitSummaries[].leftPowerPhasePeakStart": [
+"Left power phase peak start",
+"",
+"number"
+],
+"splitSummaries[].leftPowerPhaseStart": [
+"Left power phase start",
+"",
+"number"
+],
+"splitSummaries[].leftTorqueEffectiveness": [
+"Left torque effectiveness",
+"",
+"number"
+],
+"splitSummaries[].longestPoolApneaInterval": [
+"Longest pool apnea interval",
+"s",
+"number"
+],
+"splitSummaries[].maxAcceleration": [
+"Maximum acceleration",
+"m/s",
+"number"
+],
+"splitSummaries[].maxBikeCadence": [
+"Maximum bike cadence",
+"",
+"number"
+],
+"splitSummaries[].maxBottomTime": [
+"Maximum bottom time",
+"s",
+"number"
+],
+"splitSummaries[].maxDepth": [
+"Maximum depth",
+"m",
+"number"
+],
+"splitSummaries[].maxDistance": [
+"Maximum distance",
+"m",
+"number"
+],
+"splitSummaries[].maxDistanceWithPrecision": [
+"Maximum distance with precision",
+"m",
+"number"
+],
+"splitSummaries[].maxDuration": [
+"Maximum duration",
+"s",
+"number"
+],
+"splitSummaries[].maxElevation": [
+"Maximum elevation",
+"m",
+"number"
+],
+"splitSummaries[].maxElevationGain": [
+"Maximum elevation gain",
+"m",
+"number"
+],
+"splitSummaries[].maxForce": [
+"Maximum force",
+"",
+"number"
+],
+"splitSummaries[].maxGforce": [
+"Maximum gforce",
+"",
+"number"
+],
+"splitSummaries[].maxGradeValue.scale": [
+"Maximum grade: scale",
+"",
+"text"
+],
+"splitSummaries[].maxGradeValue.valueKey": [
+"Value key",
+"",
+"text"
+],
+"splitSummaries[].maxHR": [
+"Maximum heart rate",
+"bpm",
+"number"
+],
+"splitSummaries[].maxJumpRopeCadence": [
+"Maximum jump rope cadence",
+"",
+"number"
+],
+"splitSummaries[].maxLapAvgRunCadence": [
+"Maximum lap average run cadence",
+"",
+"number"
+],
+"splitSummaries[].maxLapRepCount": [
+"Maximum lap rep count",
+"",
+"number"
+],
+"splitSummaries[].maxPackWeight": [
+"Maximum pack weight",
+"kg",
+"number",
+0.001
+],
+"splitSummaries[].maxPisteDifficulty": [
+"Maximum piste difficulty",
+"",
+"text"
+],
+"splitSummaries[].maxPower": [
+"Maximum power",
+"W",
+"number"
+],
+"splitSummaries[].maxPowerTwentyMinutes": [
+"Maximum power twenty minutes",
+"min",
+"number"
+],
+"splitSummaries[].maxRespirationRate": [
+"Maximum respiration rate",
+"br/min",
+"number"
+],
+"splitSummaries[].maxRunCadence": [
+"Maximum run cadence",
+"",
+"number"
+],
+"splitSummaries[].maxSeatedCadence": [
+"Maximum seated cadence",
+"",
+"number"
+],
+"splitSummaries[].maxSeatedPower": [
+"Maximum seated power",
+"W",
+"number"
+],
+"splitSummaries[].maxSpeed": [
+"Maximum speed",
+"m/s",
+"number"
+],
+"splitSummaries[].maxSpo2": [
+"Maximum SpO₂",
+"%",
+"number"
+],
+"splitSummaries[].maxStandingCadence": [
+"Maximum standing cadence",
+"",
+"number"
+],
+"splitSummaries[].maxStandingPower": [
+"Maximum standing power",
+"W",
+"number"
+],
+"splitSummaries[].maxStepFrequency": [
+"Maximum step frequency",
+"",
+"number"
+],
+"splitSummaries[].maxStepLength": [
+"Maximum step length",
+"m",
+"number"
+],
+"splitSummaries[].maxStress": [
+"Maximum stress",
+"",
+"number"
+],
+"splitSummaries[].maxStrokeCadence": [
+"Maximum stroke cadence",
+"",
+"number"
+],
+"splitSummaries[].maxSwimCadence": [
+"Maximum swim cadence",
+"",
+"number"
+],
+"splitSummaries[].maxTemperature": [
+"Maximum temperature",
+"",
+"number"
+],
+"splitSummaries[].maxVerticalSpeed": [
+"Maximum vertical speed",
+"m/s",
+"number"
+],
+"splitSummaries[].maxWheelchairCadence": [
+"Maximum wheelchair cadence",
+"",
+"number"
+],
+"splitSummaries[].messageIndex": [
+"Message index",
+"",
+"number"
+],
+"splitSummaries[].minActivityLapDuration": [
+"Minimum activity lap duration",
+"s",
+"number"
+],
+"splitSummaries[].minAvailableStamina": [
+"Minimum available stamina",
+"",
+"number"
+],
+"splitSummaries[].minElevation": [
+"Minimum elevation",
+"m",
+"number"
+],
+"splitSummaries[].minHR": [
+"Minimum heart rate",
+"bpm",
+"number"
+],
+"splitSummaries[].minPower": [
+"Minimum power",
+"W",
+"number"
+],
+"splitSummaries[].minReactionTime": [
+"Minimum reaction time",
+"s",
+"number"
+],
+"splitSummaries[].minRespirationRate": [
+"Minimum respiration rate",
+"br/min",
+"number"
+],
+"splitSummaries[].minSWOLF": [
+"Minimum SWOLF",
+"",
+"number"
+],
+"splitSummaries[].minSpo2": [
+"Minimum SpO₂",
+"%",
+"number"
+],
+"splitSummaries[].minStanceTime": [
+"Minimum stance time",
+"s",
+"number",
+0.001
+],
+"splitSummaries[].minTemperature": [
+"Minimum temperature",
+"",
+"number"
+],
+"splitSummaries[].minimumStrokes": [
+"Minimum strokes",
+"",
+"number"
+],
+"splitSummaries[].mode": [
+"Split summaries: mode",
+"",
+"text"
+],
+"splitSummaries[].moderateIntensityMinutes": [
+"Moderate intensity minutes",
+"min",
+"number"
+],
+"splitSummaries[].movingDuration": [
+"Moving duration",
+"s",
+"number"
+],
+"splitSummaries[].noOfSplits": [
+"No of splits",
+"",
+"number"
+],
+"splitSummaries[].normalizedForce": [
+"Normalized force",
+"",
+"number"
+],
+"splitSummaries[].normalizedPower": [
+"Normalized power",
+"W",
+"number"
+],
+"splitSummaries[].numClimbSends": [
+"Number climb sends",
+"",
+"number"
+],
+"splitSummaries[].numClimbsAttempted": [
+"Number climbs attempted",
+"",
+"number"
+],
+"splitSummaries[].numClimbsCompleted": [
+"Number climbs completed",
+"",
+"number"
+],
+"splitSummaries[].numFalls": [
+"Number falls",
+"",
+"number"
+],
+"splitSummaries[].numberOfActiveLengths": [
+"Number of active lengths",
+"",
+"number"
+],
+"splitSummaries[].packWeightCalories": [
+"Pack weight calories",
+"kcal",
+"number"
+],
+"splitSummaries[].perceivedWorkoutEffort": [
+"Perceived workout effort",
+"",
+"number"
+],
+"splitSummaries[].poolApneaBreathHoldDuration": [
+"Pool apnea breath hold duration",
+"s",
+"number"
+],
+"splitSummaries[].poolLength": [
+"Pool length",
+"",
+"number"
+],
+"splitSummaries[].recoveryHeartRate": [
+"Recovery heart rate",
+"bpm",
+"number"
+],
+"splitSummaries[].riderPosition": [
+"Rider position",
+"",
+"number"
+],
+"splitSummaries[].rightBalance": [
+"Right balance",
+"",
+"number"
+],
+"splitSummaries[].rightPedalSmoothness": [
+"Right pedal smoothness",
+"",
+"number"
+],
+"splitSummaries[].rightPlatformCenterOffset": [
+"Right platform center offset",
+"",
+"number"
+],
+"splitSummaries[].rightPowerPhaseArcCenter": [
+"Right power phase arc center",
+"",
+"number"
+],
+"splitSummaries[].rightPowerPhaseArcLength": [
+"Right power phase arc length",
+"",
+"number"
+],
+"splitSummaries[].rightPowerPhaseEnd": [
+"Right power phase end",
+"",
+"number"
+],
+"splitSummaries[].rightPowerPhasePeakArcCenter": [
+"Right power phase peak arc center",
+"",
+"number"
+],
+"splitSummaries[].rightPowerPhasePeakArcLength": [
+"Right power phase peak arc length",
+"",
+"number"
+],
+"splitSummaries[].rightPowerPhasePeakEnd": [
+"Right power phase peak end",
+"",
+"number"
+],
+"splitSummaries[].rightPowerPhasePeakStart": [
+"Right power phase peak start",
+"",
+"number"
+],
+"splitSummaries[].rightPowerPhaseStart": [
+"Right power phase start",
+"",
+"number"
+],
+"splitSummaries[].rightTorqueEffectiveness": [
+"Right torque effectiveness",
+"",
+"number"
+],
+"splitSummaries[].seatedTime": [
+"Seated time",
+"s",
+"number"
+],
+"splitSummaries[].splitType": [
+"Split type",
+"",
+"text"
+],
+"splitSummaries[].standingCount": [
+"Standing count",
+"",
+"number"
+],
+"splitSummaries[].standingTime": [
+"Standing time",
+"s",
+"number"
+],
+"splitSummaries[].startCns": [
+"Start cns",
+"",
+"number"
+],
+"splitSummaries[].startLatitude": [
+"Start latitude",
+"",
+"number"
+],
+"splitSummaries[].startLongitude": [
+"Start longitude",
+"",
+"number"
+],
+"splitSummaries[].startN2": [
+"Start n 2",
+"",
+"number"
+],
+"splitSummaries[].startStress": [
+"Start stress",
+"",
+"number"
+],
+"splitSummaries[].startTimeGMT": [
+"Start time UTC",
+"",
+"text"
+],
+"splitSummaries[].startTimeGMTDoubleValue": [
+"Start time UTC double",
+"",
+"number"
+],
+"splitSummaries[].startTimeLocal": [
+"Start time local",
+"",
+"text"
+],
+"splitSummaries[].stepSpeedLoss": [
+"Step speed loss",
+"m",
+"number"
+],
+"splitSummaries[].stepSpeedLossPercent": [
+"Step speed loss percent",
+"%",
+"number"
+],
+"splitSummaries[].steps": [
+"Split summaries: steps",
+"",
+"number"
+],
+"splitSummaries[].strideLength": [
+"Stride length",
+"cm",
+"number"
+],
+"splitSummaries[].strokeCadence": [
+"Stroke cadence",
+"",
+"number"
+],
+"splitSummaries[].strokeDistance": [
+"Stroke distance",
+"m",
+"number"
+],
+"splitSummaries[].surfaceInterval": [
+"Surface interval",
+"s",
+"number"
+],
+"splitSummaries[].surfaceTypeUnpavedPercentage": [
+"Surface type unpaved percentage",
+"%",
+"number"
+],
+"splitSummaries[].swimStraightnessExtraDistance": [
+"Swim straightness extra distance",
+"m",
+"number"
+],
+"splitSummaries[].swimStraightnessScore": [
+"Swim straightness score",
+"",
+"number"
+],
+"splitSummaries[].targetAverageSpeed": [
+"Target average speed",
+"m/s",
+"number"
+],
+"splitSummaries[].targetDistance": [
+"Target distance",
+"m",
+"number"
+],
+"splitSummaries[].targetDuration": [
+"Target duration",
+"s",
+"number"
+],
+"splitSummaries[].totalExerciseReps": [
+"Total exercise reps",
+"",
+"number"
+],
+"splitSummaries[].totalNumberOfStrokes": [
+"Total number of strokes",
+"",
+"number"
+],
+"splitSummaries[].totalReps": [
+"Total reps",
+"",
+"number"
+],
+"splitSummaries[].totalSets": [
+"Total sets",
+"",
+"number"
+],
+"splitSummaries[].totalWork": [
+"Total work",
+"kcal",
+"number"
+],
+"splitSummaries[].trainingEffect": [
+"Training effect",
+"",
+"number"
+],
+"splitSummaries[].trainingEffectLabel": [
+"Training effect label",
+"",
+"text"
+],
+"splitSummaries[].trainingStressScore": [
+"Training stress score",
+"",
+"number"
+],
+"splitSummaries[].unitOfPoolLength.unitKey": [
+"Unit key",
+"",
+"text"
+],
+"splitSummaries[].verticalOscillation": [
+"Vertical oscillation",
+"cm",
+"number"
+],
+"splitSummaries[].verticalRatio": [
+"Vertical ratio",
+"",
+"number"
+],
+"splitSummaries[].vigorousIntensityMinutes": [
+"Vigorous intensity minutes",
+"min",
+"number"
+],
+"splitSummaries[].waterConsumed": [
+"Water consumed",
+"ml",
+"number"
+],
+"splitSummaries[].waterEstimated": [
+"Water estimated",
+"ml",
+"number"
+],
+"splitSummaries[].weightedMeanBestFiveMaxSpeedOverTenSeconds": [
+"Weighted mean best five maximum speed over ten",
+"s",
+"number"
+],
+"summaryDTO.activeSets": [
+"Active sets",
+"",
+"number"
+],
+"summaryDTO.activityTrainingLoad": [
+"Activity training load",
+"",
+"number"
+],
+"summaryDTO.aerobicTrainingEffectMessage": [
+"Aerobic training effect message",
+"",
+"text"
+],
+"summaryDTO.anaerobicTrainingEffect": [
+"Anaerobic training effect",
+"",
+"number"
+],
+"summaryDTO.anaerobicTrainingEffectMessage": [
+"Anaerobic training effect message",
+"",
+"text"
+],
+"summaryDTO.averageBikeCadence": [
+"Average bike cadence",
+"",
+"number"
+],
+"summaryDTO.averageDepth": [
+"Average depth",
+"m",
+"number"
+],
+"summaryDTO.averageGforce": [
+"Average gforce",
+"",
+"number"
+],
+"summaryDTO.averageHR": [
+"Average heart rate",
+"bpm",
+"number"
+],
+"summaryDTO.averageMovingSpeed": [
+"Average moving speed",
+"m/s",
+"number"
+],
+"summaryDTO.averagePower": [
+"Average power",
+"W",
+"number"
+],
+"summaryDTO.averageRunCadence": [
+"Average run cadence",
+"",
+"number"
+],
+"summaryDTO.averageSWOLF": [
+"Average SWOLF",
+"",
+"number"
+],
+"summaryDTO.averageSeatedCadence": [
+"Average seated cadence",
+"",
+"number"
+],
+"summaryDTO.averageSeatedPower": [
+"Average seated power",
+"W",
+"number"
+],
+"summaryDTO.averageSpeed": [
+"Average speed",
+"m/s",
+"number"
+],
+"summaryDTO.averageStandingCadence": [
+"Average standing cadence",
+"",
+"number"
+],
+"summaryDTO.averageStandingPower": [
+"Average standing power",
+"W",
+"number"
+],
+"summaryDTO.averageStrokeCadence": [
+"Average stroke cadence",
+"",
+"number"
+],
+"summaryDTO.averageStrokeDistance": [
+"Average stroke distance",
+"m",
+"number"
+],
+"summaryDTO.averageStrokes": [
+"Average strokes",
+"",
+"number"
+],
+"summaryDTO.averageSwimCadence": [
+"Average swim cadence",
+"",
+"number"
+],
+"summaryDTO.averageTemperature": [
+"Average temperature",
+"",
+"number"
+],
+"summaryDTO.avgEbikeAssistLevelPercent": [
+"Average ebike assist level percent",
+"%",
+"number"
+],
+"summaryDTO.avgElapsedDurationVerticalSpeed": [
+"Average elapsed duration vertical speed",
+"m/s",
+"number"
+],
+"summaryDTO.avgElevation": [
+"Average elevation",
+"m",
+"number"
+],
+"summaryDTO.avgFlow": [
+"Average flow",
+"",
+"number"
+],
+"summaryDTO.avgForce": [
+"Average force",
+"",
+"number"
+],
+"summaryDTO.avgGradeAdjustedSpeed": [
+"Average grade adjusted speed",
+"m/s",
+"number"
+],
+"summaryDTO.avgGrit": [
+"Average grit",
+"",
+"number"
+],
+"summaryDTO.avgJumpRopeCadence": [
+"Average jump rope cadence",
+"",
+"number"
+],
+"summaryDTO.avgRespirationRate": [
+"Average respiration rate",
+"br/min",
+"number"
+],
+"summaryDTO.avgSolarChargePercent": [
+"Average solar charge percent",
+"%",
+"number"
+],
+"summaryDTO.avgSpo2": [
+"Average SpO₂",
+"%",
+"number"
+],
+"summaryDTO.avgStress": [
+"Average stress",
+"",
+"number"
+],
+"summaryDTO.avgVerticalSpeed": [
+"Average vertical speed",
+"m/s",
+"number"
+],
+"summaryDTO.avgWheelchairCadence": [
+"Average wheelchair cadence",
+"",
+"number"
+],
+"summaryDTO.beginPackWeight": [
+"Begin pack weight",
+"kg",
+"number",
+0.001
+],
+"summaryDTO.beginPotentialStamina": [
+"Begin potential stamina",
+"",
+"number"
+],
+"summaryDTO.bmrCalories": [
+"BMR calories",
+"kcal",
+"number"
+],
+"summaryDTO.bottomTime": [
+"Bottom time",
+"s",
+"number"
+],
+"summaryDTO.calories": [
+"Calories",
+"kcal",
+"number"
+],
+"summaryDTO.caloriesConsumed": [
+"Calories consumed",
+"kcal",
+"number"
+],
+"summaryDTO.caloriesEstimated": [
+"Calories estimated",
+"kcal",
+"number"
+],
+"summaryDTO.carbonOffset": [
+"Carbon offset",
+"g",
+"number"
+],
+"summaryDTO.decoDive": [
+"Deco dive",
+"",
+"text"
+],
+"summaryDTO.differenceBodyBattery": [
+"Difference body battery",
+"",
+"number"
+],
+"summaryDTO.differenceStress": [
+"Difference stress",
+"",
+"number"
+],
+"summaryDTO.directFunctionalThresholdPower": [
+"Direct functional threshold power",
+"W",
+"number"
+],
+"summaryDTO.directWorkoutComplianceScore": [
+"Direct workout compliance score",
+"",
+"number"
+],
+"summaryDTO.directWorkoutFeel": [
+"Direct workout feel",
+"",
+"number"
+],
+"summaryDTO.directWorkoutRpe": [
+"Direct workout rpe",
+"",
+"number"
+],
+"summaryDTO.distance": [
+"Distance",
+"m",
+"number"
+],
+"summaryDTO.distancePerStroke": [
+"Distance per stroke",
+"m",
+"number"
+],
+"summaryDTO.diveAlert": [
+"Dive alert",
+"",
+"text"
+],
+"summaryDTO.diveCount": [
+"Dive count",
+"",
+"number"
+],
+"summaryDTO.duration": [
+"Duration",
+"s",
+"number"
+],
+"summaryDTO.elapsedDuration": [
+"Elapsed duration",
+"s",
+"number"
+],
+"summaryDTO.elevationGain": [
+"Elevation gain",
+"m",
+"number"
+],
+"summaryDTO.elevationLoss": [
+"Elevation loss",
+"m",
+"number"
+],
+"summaryDTO.endCns": [
+"End cns",
+"",
+"number"
+],
+"summaryDTO.endLatitude": [
+"End latitude",
+"",
+"number"
+],
+"summaryDTO.endLongitude": [
+"End longitude",
+"",
+"number"
+],
+"summaryDTO.endN2": [
+"End n 2",
+"",
+"number"
+],
+"summaryDTO.endPotentialStamina": [
+"End potential stamina",
+"",
+"number"
+],
+"summaryDTO.endStress": [
+"End stress",
+"",
+"number"
+],
+"summaryDTO.floorsClimbed": [
+"Floors climbed",
+"",
+"number"
+],
+"summaryDTO.floorsDescended": [
+"Floors descended",
+"",
+"number"
+],
+"summaryDTO.flow": [
+"Flow",
+"",
+"number"
+],
+"summaryDTO.functionalThresholdPower": [
+"Functional threshold power",
+"W",
+"number"
+],
+"summaryDTO.gainSolarActivityTime": [
+"Gain solar activity time",
+"s",
+"number"
+],
+"summaryDTO.grit": [
+"Grit",
+"",
+"number"
+],
+"summaryDTO.groundContactBalanceLeft": [
+"Ground contact balance left",
+"",
+"number"
+],
+"summaryDTO.groundContactTime": [
+"Ground contact time",
+"s",
+"number",
+0.001
+],
+"summaryDTO.impactLoad": [
+"Impact load",
+"m",
+"number"
+],
+"summaryDTO.intensityFactor": [
+"Intensity factor",
+"%",
+"number"
+],
+"summaryDTO.isDecoDive": [
+"Is deco dive",
+"",
+"text"
+],
+"summaryDTO.jumpCount": [
+"Jump count",
+"",
+"number"
+],
+"summaryDTO.lactateThresholdHeartRate": [
+"Lactate threshold heart rate",
+"bpm",
+"number"
+],
+"summaryDTO.lactateThresholdSpeed": [
+"Lactate threshold speed",
+"m/s",
+"number"
+],
+"summaryDTO.leftBalance": [
+"Left balance",
+"",
+"number"
+],
+"summaryDTO.leftPedalSmoothness": [
+"Left pedal smoothness",
+"",
+"number"
+],
+"summaryDTO.leftPlatformCenterOffset": [
+"Left platform center offset",
+"",
+"number"
+],
+"summaryDTO.leftPowerPhaseArcCenter": [
+"Left power phase arc center",
+"",
+"number"
+],
+"summaryDTO.leftPowerPhaseArcLength": [
+"Left power phase arc length",
+"",
+"number"
+],
+"summaryDTO.leftPowerPhaseEnd": [
+"Left power phase end",
+"",
+"number"
+],
+"summaryDTO.leftPowerPhasePeakArcCenter": [
+"Left power phase peak arc center",
+"",
+"number"
+],
+"summaryDTO.leftPowerPhasePeakArcLength": [
+"Left power phase peak arc length",
+"",
+"number"
+],
+"summaryDTO.leftPowerPhasePeakEnd": [
+"Left power phase peak end",
+"",
+"number"
+],
+"summaryDTO.leftPowerPhasePeakStart": [
+"Left power phase peak start",
+"",
+"number"
+],
+"summaryDTO.leftPowerPhaseStart": [
+"Left power phase start",
+"",
+"number"
+],
+"summaryDTO.leftTorqueEffectiveness": [
+"Left torque effectiveness",
+"",
+"number"
+],
+"summaryDTO.longestPoolApneaInterval": [
+"Longest pool apnea interval",
+"s",
+"number"
+],
+"summaryDTO.maxBikeCadence": [
+"Maximum bike cadence",
+"",
+"number"
+],
+"summaryDTO.maxBottomTime": [
+"Maximum bottom time",
+"s",
+"number"
+],
+"summaryDTO.maxDepth": [
+"Maximum depth",
+"m",
+"number"
+],
+"summaryDTO.maxElevation": [
+"Maximum elevation",
+"m",
+"number"
+],
+"summaryDTO.maxForce": [
+"Maximum force",
+"",
+"number"
+],
+"summaryDTO.maxGforce": [
+"Maximum gforce",
+"",
+"number"
+],
+"summaryDTO.maxHR": [
+"Maximum heart rate",
+"bpm",
+"number"
+],
+"summaryDTO.maxJumpRopeCadence": [
+"Maximum jump rope cadence",
+"",
+"number"
+],
+"summaryDTO.maxLapAvgRunCadence": [
+"Maximum lap average run cadence",
+"",
+"number"
+],
+"summaryDTO.maxLapRepCount": [
+"Maximum lap rep count",
+"",
+"number"
+],
+"summaryDTO.maxPower": [
+"Maximum power",
+"W",
+"number"
+],
+"summaryDTO.maxPowerTwentyMinutes": [
+"Maximum power twenty minutes",
+"min",
+"number"
+],
+"summaryDTO.maxRespirationRate": [
+"Maximum respiration rate",
+"br/min",
+"number"
+],
+"summaryDTO.maxRunCadence": [
+"Maximum run cadence",
+"",
+"number"
+],
+"summaryDTO.maxSeatedCadence": [
+"Maximum seated cadence",
+"",
+"number"
+],
+"summaryDTO.maxSeatedPower": [
+"Maximum seated power",
+"W",
+"number"
+],
+"summaryDTO.maxSpeed": [
+"Maximum speed",
+"m/s",
+"number"
+],
+"summaryDTO.maxSpo2": [
+"Maximum SpO₂",
+"%",
+"number"
+],
+"summaryDTO.maxStandingCadence": [
+"Maximum standing cadence",
+"",
+"number"
+],
+"summaryDTO.maxStandingPower": [
+"Maximum standing power",
+"W",
+"number"
+],
+"summaryDTO.maxStress": [
+"Maximum stress",
+"",
+"number"
+],
+"summaryDTO.maxStrokeCadence": [
+"Maximum stroke cadence",
+"",
+"number"
+],
+"summaryDTO.maxSwimCadence": [
+"Maximum swim cadence",
+"",
+"number"
+],
+"summaryDTO.maxTemperature": [
+"Maximum temperature",
+"",
+"number"
+],
+"summaryDTO.maxVerticalSpeed": [
+"Maximum vertical speed",
+"m/s",
+"number"
+],
+"summaryDTO.maxWheelchairCadence": [
+"Maximum wheelchair cadence",
+"",
+"number"
+],
+"summaryDTO.minActivityLapDuration": [
+"Minimum activity lap duration",
+"s",
+"number"
+],
+"summaryDTO.minAvailableStamina": [
+"Minimum available stamina",
+"",
+"number"
+],
+"summaryDTO.minElevation": [
+"Minimum elevation",
+"m",
+"number"
+],
+"summaryDTO.minHR": [
+"Minimum heart rate",
+"bpm",
+"number"
+],
+"summaryDTO.minPower": [
+"Minimum power",
+"W",
+"number"
+],
+"summaryDTO.minRespirationRate": [
+"Minimum respiration rate",
+"br/min",
+"number"
+],
+"summaryDTO.minSWOLF": [
+"Minimum SWOLF",
+"",
+"number"
+],
+"summaryDTO.minSpo2": [
+"Minimum SpO₂",
+"%",
+"number"
+],
+"summaryDTO.minTemperature": [
+"Minimum temperature",
+"",
+"number"
+],
+"summaryDTO.minimumStrokes": [
+"Minimum strokes",
+"",
+"number"
+],
+"summaryDTO.moderateIntensityMinutes": [
+"Moderate intensity minutes",
+"min",
+"number"
+],
+"summaryDTO.movingDuration": [
+"Moving duration",
+"s",
+"number"
+],
+"summaryDTO.normalizedForce": [
+"Normalized force",
+"",
+"number"
+],
+"summaryDTO.normalizedPower": [
+"Normalized power",
+"W",
+"number"
+],
+"summaryDTO.numberOfActiveLengths": [
+"Number of active lengths",
+"",
+"number"
+],
+"summaryDTO.packWeightCalories": [
+"Pack weight calories",
+"kcal",
+"number"
+],
+"summaryDTO.perceivedWorkoutEffort": [
+"Perceived workout effort",
+"",
+"number"
+],
+"summaryDTO.poolApneaBreathHoldDuration": [
+"Pool apnea breath hold duration",
+"s",
+"number"
+],
+"summaryDTO.poolLength": [
+"Pool length",
+"",
+"number"
+],
+"summaryDTO.recoveryHeartRate": [
+"Recovery heart rate",
+"bpm",
+"number"
+],
+"summaryDTO.riderPosition": [
+"Rider position",
+"",
+"number"
+],
+"summaryDTO.rightBalance": [
+"Right balance",
+"",
+"number"
+],
+"summaryDTO.rightPedalSmoothness": [
+"Right pedal smoothness",
+"",
+"number"
+],
+"summaryDTO.rightPlatformCenterOffset": [
+"Right platform center offset",
+"",
+"number"
+],
+"summaryDTO.rightPowerPhaseArcCenter": [
+"Right power phase arc center",
+"",
+"number"
+],
+"summaryDTO.rightPowerPhaseArcLength": [
+"Right power phase arc length",
+"",
+"number"
+],
+"summaryDTO.rightPowerPhaseEnd": [
+"Right power phase end",
+"",
+"number"
+],
+"summaryDTO.rightPowerPhasePeakArcCenter": [
+"Right power phase peak arc center",
+"",
+"number"
+],
+"summaryDTO.rightPowerPhasePeakArcLength": [
+"Right power phase peak arc length",
+"",
+"number"
+],
+"summaryDTO.rightPowerPhasePeakEnd": [
+"Right power phase peak end",
+"",
+"number"
+],
+"summaryDTO.rightPowerPhasePeakStart": [
+"Right power phase peak start",
+"",
+"number"
+],
+"summaryDTO.rightPowerPhaseStart": [
+"Right power phase start",
+"",
+"number"
+],
+"summaryDTO.rightTorqueEffectiveness": [
+"Right torque effectiveness",
+"",
+"number"
+],
+"summaryDTO.seatedTime": [
+"Seated time",
+"s",
+"number"
+],
+"summaryDTO.standingCount": [
+"Standing count",
+"",
+"number"
+],
+"summaryDTO.standingTime": [
+"Standing time",
+"s",
+"number"
+],
+"summaryDTO.startCns": [
+"Start cns",
+"",
+"number"
+],
+"summaryDTO.startLatitude": [
+"Start latitude",
+"",
+"number"
+],
+"summaryDTO.startLongitude": [
+"Start longitude",
+"",
+"number"
+],
+"summaryDTO.startN2": [
+"Start n 2",
+"",
+"number"
+],
+"summaryDTO.startStress": [
+"Start stress",
+"",
+"number"
+],
+"summaryDTO.startTimeGMT": [
+"Start time UTC",
+"",
+"text"
+],
+"summaryDTO.startTimeGMTDoubleValue": [
+"Start time UTC double",
+"",
+"number"
+],
+"summaryDTO.startTimeLocal": [
+"Start time local",
+"",
+"text"
+],
+"summaryDTO.stepSpeedLoss": [
+"Step speed loss",
+"m",
+"number"
+],
+"summaryDTO.stepSpeedLossPercent": [
+"Step speed loss percent",
+"%",
+"number"
+],
+"summaryDTO.steps": [
+"Steps",
+"",
+"number"
+],
+"summaryDTO.strideLength": [
+"Stride length",
+"cm",
+"number"
+],
+"summaryDTO.strokeCadence": [
+"Stroke cadence",
+"",
+"number"
+],
+"summaryDTO.strokeDistance": [
+"Stroke distance",
+"m",
+"number"
+],
+"summaryDTO.surfaceInterval": [
+"Surface interval",
+"s",
+"number"
+],
+"summaryDTO.surfaceTypeUnpavedPercentage": [
+"Surface type unpaved percentage",
+"%",
+"number"
+],
+"summaryDTO.targetAverageSpeed": [
+"Target average speed",
+"m/s",
+"number"
+],
+"summaryDTO.targetDistance": [
+"Target distance",
+"m",
+"number"
+],
+"summaryDTO.targetDuration": [
+"Target duration",
+"s",
+"number"
+],
+"summaryDTO.totalExerciseReps": [
+"Total exercise reps",
+"",
+"number"
+],
+"summaryDTO.totalNumberOfStrokes": [
+"Total number of strokes",
+"",
+"number"
+],
+"summaryDTO.totalReps": [
+"Total reps",
+"",
+"number"
+],
+"summaryDTO.totalSets": [
+"Total sets",
+"",
+"number"
+],
+"summaryDTO.totalWork": [
+"Total work",
+"kcal",
+"number"
+],
+"summaryDTO.trainingEffect": [
+"Training effect",
+"",
+"number"
+],
+"summaryDTO.trainingEffectLabel": [
+"Training effect label",
+"",
+"text"
+],
+"summaryDTO.trainingStressScore": [
+"Training stress score",
+"",
+"number"
+],
+"summaryDTO.unitOfPoolLength.unitKey": [
+"Unit key",
+"",
+"text"
+],
+"summaryDTO.verticalOscillation": [
+"Vertical oscillation",
+"cm",
+"number"
+],
+"summaryDTO.verticalRatio": [
+"Vertical ratio",
+"",
+"number"
+],
+"summaryDTO.vigorousIntensityMinutes": [
+"Vigorous intensity minutes",
+"min",
+"number"
+],
+"summaryDTO.waterConsumed": [
+"Water consumed",
+"ml",
+"number"
+],
+"summaryDTO.waterEstimated": [
+"Water estimated",
+"ml",
+"number"
+],
+"timeZoneUnitDTO.timeZone": [
+"Time zone",
+"",
+"text"
+],
+"timeZoneUnitDTO.unitId": [
+"Unit id",
+"",
+"number"
+],
+"timeZoneUnitDTO.unitKey": [
+"Unit key",
+"",
+"text"
+],
+"userProfileId": [
+"User profile id",
+"",
+"number"
+],
+"videoGameInfo.name": [
+"Video game info: name",
+"",
+"text"
+],
+"videoGameInfo.type": [
+"Video game info: type",
+"",
+"text"
+]
+},
+"activity_workouts": {
+"index": [
+"Index",
+"",
+"number"
+],
+"manufacturer": [
+"Manufacturer",
+"",
+"text"
+],
+"multisportSet": [
+"Multisport set",
+"",
+"number"
+],
+"sport": [
+"Sport",
+"",
+"text"
+],
+"steps[].durationType": [
+"Duration type",
+"",
+"text"
+],
+"steps[].durationValue": [
+"Steps: duration",
+"s",
+"number"
+],
+"steps[].equipmentType": [
+"Equipment type",
+"",
+"text"
+],
+"steps[].exerciseCategory": [
+"Exercise category",
+"",
+"text"
+],
+"steps[].exerciseName": [
+"Exercise name",
+"",
+"text"
+],
+"steps[].exerciseWeightValue": [
+"Exercise weight",
+"kg",
+"number"
+],
+"steps[].intensity": [
+"Steps: intensity",
+"",
+"text"
+],
+"steps[].name": [
+"Steps: name",
+"",
+"text"
+],
+"steps[].notes": [
+"Steps: notes",
+"",
+"text"
+],
+"steps[].stepIndex": [
+"Step index",
+"",
+"number"
+],
+"steps[].targetType": [
+"Target type",
+"",
+"text"
+],
+"steps[].targetValue": [
+"Steps: target",
+"s",
+"number"
+],
+"steps[].targetValueHigh": [
+"Target value high",
+"bpm",
+"number"
+],
+"steps[].targetValueLow": [
+"Target value low",
+"m/s",
+"number"
+],
+"steps[].weightDisplayUnit": [
+"Weight display unit",
+"",
+"text"
+],
+"timeCreated": [
+"Time created",
+"",
+"text"
+],
+"workoutName": [
+"Workout name",
+"",
+"text"
+],
+"workoutPhrase": [
+"Workout phrase",
+"",
+"text"
+]
+},
+"activities": {
+"activeLengths": [
+"Active lengths",
+"",
+"number"
+],
+"activeSets": [
+"Active sets",
+"",
+"number"
+],
+"activityId": [
+"Activity id",
+"",
+"number"
+],
+"activityLikeAuthors[].displayname": [
+"Activity like authors: displayname",
+"",
+"text"
+],
+"activityLikeAuthors[].fullname": [
+"Activity like authors: fullname",
+"",
+"text"
+],
+"activityLikeAuthors[].profileImageUrlLarge": [
+"Profile image url large",
+"",
+"text"
+],
+"activityLikeAuthors[].profileImageUrlMedium": [
+"Profile image url medium",
+"",
+"text"
+],
+"activityLikeAuthors[].profileImageUrlSmall": [
+"Profile image url small",
+"",
+"text"
+],
+"activityLikeAuthors[].userProfilePk": [
+"User profile pk",
+"",
+"number"
+],
+"activityLikeDisplayNames": [
+"Activity like display names",
+"",
+"other"
+],
+"activityLikeFullNames": [
+"Activity like full names",
+"",
+"other"
+],
+"activityLikeProfileImageUrls": [
+"Activity like profile image urls",
+"",
+"other"
+],
+"activityName": [
+"Activity name",
+"",
+"text"
+],
+"activityTrainingLoad": [
+"Activity training load",
+"",
+"number"
+],
+"activityType.parentTypeId": [
+"Parent type id",
+"",
+"number"
+],
+"activityType.typeId": [
+"Type id",
+"",
+"number"
+],
+"activityType.typeKey": [
+"Type key",
+"",
+"text"
+],
+"activityUUID": [
+"Activity uuid",
+"",
+"text"
+],
+"aerobicTrainingEffect": [
+"Aerobic training effect",
+"",
+"number"
+],
+"aerobicTrainingEffectMessage": [
+"Aerobic training effect message",
+"",
+"text"
+],
+"anaerobicTrainingEffect": [
+"Anaerobic training effect",
+"",
+"number"
+],
+"anaerobicTrainingEffectMessage": [
+"Anaerobic training effect message",
+"",
+"text"
+],
+"autoCalcCalories": [
+"Auto calc calories",
+"",
+"text"
+],
+"averageBikingCadenceInRevPerMinute": [
+"Average biking cadence in rev per minute",
+"",
+"number"
+],
+"averageHR": [
+"Average heart rate",
+"bpm",
+"number"
+],
+"averageRunningCadenceInStepsPerMinute": [
+"Average running cadence in steps per minute",
+"",
+"number"
+],
+"averageSpeed": [
+"Average speed",
+"m/s",
+"number"
+],
+"averageSwimCadenceInStrokesPerMinute": [
+"Average swim cadence in strokes per minute",
+"",
+"number"
+],
+"averageSwolf": [
+"Average swolf",
+"",
+"number"
+],
+"avgDepth": [
+"Average depth",
+"cm",
+"number"
+],
+"avgDoubleCadence": [
+"Average double cadence",
+"",
+"number"
+],
+"avgElevation": [
+"Average elevation",
+"m",
+"number"
+],
+"avgFlow": [
+"Average flow",
+"",
+"number"
+],
+"avgForce": [
+"Average force",
+"",
+"number"
+],
+"avgFractionalCadence": [
+"Average fractional cadence",
+"",
+"number"
+],
+"avgGradeAdjustedSpeed": [
+"Average grade adjusted speed",
+"m/s",
+"number"
+],
+"avgGrit": [
+"Average grit",
+"",
+"number"
+],
+"avgGroundContactBalance": [
+"Average ground contact balance",
+"",
+"number"
+],
+"avgGroundContactTime": [
+"Average ground contact time",
+"s",
+"number",
+0.001
+],
+"avgJumpRopeCadence": [
+"Average jump rope cadence",
+"",
+"number"
+],
+"avgLeftBalance": [
+"Average left balance",
+"",
+"number"
+],
+"avgPower": [
+"Average power",
+"W",
+"number"
+],
+"avgRespirationRate": [
+"Average respiration rate",
+"br/min",
+"number"
+],
+"avgSeatedPower": [
+"Average seated power",
+"W",
+"number"
+],
+"avgStandingPower": [
+"Average standing power",
+"W",
+"number"
+],
+"avgStepSpeedLoss": [
+"Average step speed loss",
+"cm",
+"number"
+],
+"avgStepSpeedLossPercent": [
+"Average step speed loss percent",
+"%",
+"number"
+],
+"avgStress": [
+"Average stress",
+"",
+"number"
+],
+"avgStrideLength": [
+"Average stride length",
+"cm",
+"number"
+],
+"avgStrokeCadence": [
+"Average stroke cadence",
+"",
+"number"
+],
+"avgStrokeDistance": [
+"Average stroke distance",
+"cm",
+"number"
+],
+"avgStrokes": [
+"Average strokes",
+"",
+"number"
+],
+"avgVerticalOscillation": [
+"Average vertical oscillation",
+"cm",
+"number"
+],
+"avgVerticalRatio": [
+"Average vertical ratio",
+"",
+"number"
+],
+"avgVerticalSpeed": [
+"Average vertical speed",
+"m/s",
+"number"
+],
+"avgWheelchairCadence": [
+"Average wheelchair cadence",
+"",
+"number"
+],
+"beginPackWeight": [
+"Begin pack weight",
+"kg",
+"number",
+0.001
+],
+"beginTimestamp": [
+"Begin timestamp",
+"s",
+"number",
+0.001
+],
+"bmrCalories": [
+"BMR calories",
+"kcal",
+"number"
+],
+"bottomTime": [
+"Bottom time",
+"s",
+"number"
+],
+"calories": [
+"Calories",
+"kcal",
+"number"
+],
+"caloriesConsumed": [
+"Calories consumed",
+"",
+"number"
+],
+"caloriesEstimated": [
+"Calories estimated",
+"",
+"number"
+],
+"carbonOffset": [
+"Carbon offset",
+"g",
+"number"
+],
+"commentedByUser": [
+"Commented by user",
+"",
+"text"
+],
+"comments[].activityCommentLikeAuthors[].displayname": [
+"Activity comment like authors: displayname",
+"",
+"text"
+],
+"comments[].activityCommentLikeAuthors[].fullname": [
+"Activity comment like authors: fullname",
+"",
+"text"
+],
+"comments[].activityCommentLikeAuthors[].profileImageUrlLarge": [
+"Profile image url large",
+"",
+"text"
+],
+"comments[].activityCommentLikeAuthors[].profileImageUrlMedium": [
+"Profile image url medium",
+"",
+"text"
+],
+"comments[].activityCommentLikeAuthors[].profileImageUrlSmall": [
+"Profile image url small",
+"",
+"text"
+],
+"comments[].activityCommentLikeAuthors[].userProfilePk": [
+"User profile pk",
+"",
+"number"
+],
+"comments[].activityCommentLikeCount": [
+"Activity comment like count",
+"",
+"number"
+],
+"comments[].activityCommentLikeDisplayNames": [
+"Activity comment like display names",
+"",
+"other"
+],
+"comments[].activityCommentLikeFullNames": [
+"Activity comment like full names",
+"",
+"other"
+],
+"comments[].activityCommentLikedByUser": [
+"Activity comment liked by user",
+"",
+"text"
+],
+"comments[].activityCommentPk": [
+"Activity comment pk",
+"",
+"number"
+],
+"comments[].activityId": [
+"Activity id",
+"",
+"number"
+],
+"comments[].authorDisplayName": [
+"Author display name",
+"",
+"text"
+],
+"comments[].authorFullName": [
+"Author full name",
+"",
+"text"
+],
+"comments[].authorImageUrl": [
+"Author image url",
+"",
+"text"
+],
+"comments[].authorPro": [
+"Author pro",
+"",
+"text"
+],
+"comments[].authorSocProfilePk": [
+"Author soc profile pk",
+"",
+"number"
+],
+"comments[].authorUserProfilePk": [
+"Author user profile pk",
+"",
+"number"
+],
+"comments[].body": [
+"Comments: body",
+"",
+"text"
+],
+"comments[].conversationCommentPk": [
+"Conversation comment pk",
+"",
+"number"
+],
+"comments[].conversationCommentUuid": [
+"Conversation comment uuid",
+"",
+"text"
+],
+"comments[].conversationUuid": [
+"Conversation uuid",
+"",
+"text"
+],
+"comments[].createDate": [
+"Create date",
+"",
+"text"
+],
+"comments[].groupPk": [
+"Group pk",
+"",
+"number"
+],
+"comments[].lastUpdatedDate": [
+"Last updated date",
+"",
+"text"
+],
+"comments[].requestorCanDelete": [
+"Requestor can delete",
+"",
+"text"
+],
+"comments[].requestorCanEdit": [
+"Requestor can edit",
+"",
+"text"
+],
+"decoDive": [
+"Deco dive",
+"",
+"text"
+],
+"description": [
+"Description",
+"",
+"text"
+],
+"deviceDisplayUnitsDTO.distanceDisplayMeasure": [
+"Distance display measure",
+"",
+"text"
+],
+"deviceDisplayUnitsDTO.elevationDisplayMeasure": [
+"Elevation display measure",
+"",
+"text"
+],
+"deviceDisplayUnitsDTO.speedDisplayMeasure": [
+"Speed display measure",
+"",
+"text"
+],
+"deviceDisplayUnitsDTO.verticalSpeedDisplayMeasure": [
+"Vertical speed display measure",
+"",
+"text"
+],
+"differenceBodyBattery": [
+"Difference body battery",
+"",
+"number"
+],
+"differenceStress": [
+"Difference stress",
+"",
+"number"
+],
+"distance": [
+"Distance",
+"m",
+"number"
+],
+"diveCount": [
+"Dive count",
+"",
+"number"
+],
+"diveNumber": [
+"Dive number",
+"",
+"number"
+],
+"duration": [
+"Duration",
+"s",
+"number"
+],
+"elapsedDuration": [
+"Elapsed duration",
+"s",
+"number"
+],
+"elevationCorrected": [
+"Elevation corrected",
+"",
+"text"
+],
+"elevationGain": [
+"Elevation gain",
+"m",
+"number"
+],
+"elevationLoss": [
+"Elevation loss",
+"m",
+"number"
+],
+"endCns": [
+"End cns",
+"",
+"number"
+],
+"endLatitude": [
+"End latitude",
+"",
+"number"
+],
+"endLongitude": [
+"End longitude",
+"",
+"number"
+],
+"endN2": [
+"End n 2",
+"",
+"number"
+],
+"endStress": [
+"End stress",
+"",
+"number"
+],
+"endTimeGMT": [
+"End time UTC",
+"",
+"text"
+],
+"eventType.typeId": [
+"Type id",
+"",
+"number"
+],
+"eventType.typeKey": [
+"Type key",
+"",
+"text"
+],
+"excludeFromPowerCurveReports": [
+"Exclude from power curve reports",
+"",
+"text"
+],
+"fastestSplit_100": [
+"Fastest split 100",
+"s",
+"number"
+],
+"fastestSplit_1000": [
+"Fastest split 1000",
+"s",
+"number"
+],
+"fastestSplit_10000": [
+"Fastest split 10000",
+"s",
+"number"
+],
+"fastestSplit_1500": [
+"Fastest split 1500",
+"s",
+"number"
+],
+"fastestSplit_1508": [
+"Fastest split 1508",
+"s",
+"number"
+],
+"fastestSplit_1609": [
+"Fastest split 1609",
+"s",
+"number"
+],
+"fastestSplit_21098": [
+"Fastest split 21098",
+"s",
+"number"
+],
+"fastestSplit_400": [
+"Fastest split 400",
+"s",
+"number"
+],
+"fastestSplit_40000": [
+"Fastest split 40000",
+"s",
+"number"
+],
+"fastestSplit_42195": [
+"Fastest split 42195",
+"s",
+"number"
+],
+"fastestSplit_457": [
+"Fastest split 457",
+"s",
+"number"
+],
+"fastestSplit_5000": [
+"Fastest split 5000",
+"s",
+"number"
+],
+"fastestSplit_750": [
+"Fastest split 750",
+"s",
+"number"
+],
+"fastestSplit_91": [
+"Fastest split 91",
+"s",
+"number"
+],
+"fastestSplit_914": [
+"Fastest split 914",
+"s",
+"number"
+],
+"favorite": [
+"Favorite",
+"",
+"text"
+],
+"floorsClimbed": [
+"Floors climbed",
+"",
+"number"
+],
+"floorsDescended": [
+"Floors descended",
+"",
+"number"
+],
+"flow": [
+"Flow",
+"",
+"number"
+],
+"gameName": [
+"Game name",
+"",
+"text"
+],
+"gameType": [
+"Game type",
+"",
+"text"
+],
+"getlactateThresholdSpeed": [
+"Getlactate threshold speed",
+"s",
+"number",
+0.001
+],
+"grit": [
+"Grit",
+"",
+"number"
+],
+"hasImages": [
+"Has images",
+"",
+"text"
+],
+"hasPolyline": [
+"Has polyline",
+"",
+"text"
+],
+"hasSeedFirstbeatProfile": [
+"Has seed firstbeat profile",
+"",
+"text"
+],
+"hasVideo": [
+"Has video",
+"",
+"text"
+],
+"hrTimeInZone_1": [
+"Heart rate time in zone 1",
+"s",
+"number"
+],
+"hrTimeInZone_2": [
+"Heart rate time in zone 2",
+"s",
+"number"
+],
+"hrTimeInZone_3": [
+"Heart rate time in zone 3",
+"s",
+"number"
+],
+"hrTimeInZone_4": [
+"Heart rate time in zone 4",
+"s",
+"number"
+],
+"hrTimeInZone_5": [
+"Heart rate time in zone 5",
+"s",
+"number"
+],
+"impactLoad": [
+"Impact load",
+"m",
+"number"
+],
+"intensityFactor": [
+"Intensity factor",
+"%",
+"number"
+],
+"isAutoCalcCalories": [
+"Is auto calc calories",
+"",
+"text"
+],
+"isDecoDive": [
+"Is deco dive",
+"",
+"text"
+],
+"isElevationCorrected": [
+"Is elevation corrected",
+"",
+"text"
+],
+"isFavorite": [
+"Is favorite",
+"",
+"text"
+],
+"isManualActivity": [
+"Is manual activity",
+"",
+"text"
+],
+"isPR": [
+"Is pr",
+"",
+"text"
+],
+"isParent": [
+"Is parent",
+"",
+"text"
+],
+"jumpCount": [
+"Jump count",
+"",
+"number"
+],
+"lactateThresholdBpm": [
+"Lactate threshold bpm",
+"bpm",
+"number"
+],
+"lapCount": [
+"Lap count",
+"",
+"number"
+],
+"leftBalance": [
+"Left balance",
+"",
+"number"
+],
+"likedByUser": [
+"Liked by user",
+"",
+"text"
+],
+"locationName": [
+"Location name",
+"",
+"text"
+],
+"longestPoolApneaInterval": [
+"Longest pool apnea interval",
+"s",
+"number"
+],
+"manualActivity": [
+"Manual activity",
+"",
+"text"
+],
+"manufacturer": [
+"Manufacturer",
+"",
+"text"
+],
+"max20MinPower": [
+"Maximum 20-minute power",
+"W",
+"number"
+],
+"maxAvgPower_1": [
+"Maximum average power 1",
+"W",
+"number"
+],
+"maxAvgPower_10": [
+"Maximum average power 10",
+"W",
+"number"
+],
+"maxAvgPower_120": [
+"Maximum average power 120",
+"W",
+"number"
+],
+"maxAvgPower_1200": [
+"Maximum average power 1200",
+"W",
+"number"
+],
+"maxAvgPower_1800": [
+"Maximum average power 1800",
+"W",
+"number"
+],
+"maxAvgPower_18000": [
+"Maximum average power 18000",
+"W",
+"number"
+],
+"maxAvgPower_2": [
+"Maximum average power 2",
+"W",
+"number"
+],
+"maxAvgPower_20": [
+"Maximum average power 20",
+"W",
+"number"
+],
+"maxAvgPower_30": [
+"Maximum average power 30",
+"W",
+"number"
+],
+"maxAvgPower_300": [
+"Maximum average power 300",
+"W",
+"number"
+],
+"maxAvgPower_3600": [
+"Maximum average power 3600",
+"W",
+"number"
+],
+"maxAvgPower_5": [
+"Maximum average power 5",
+"W",
+"number"
+],
+"maxAvgPower_60": [
+"Maximum average power 60",
+"W",
+"number"
+],
+"maxAvgPower_600": [
+"Maximum average power 600",
+"W",
+"number"
+],
+"maxAvgPower_7200": [
+"Maximum average power 7200",
+"W",
+"number"
+],
+"maxBikingCadenceInRevPerMinute": [
+"Maximum biking cadence in rev per minute",
+"",
+"number"
+],
+"maxBottomTime": [
+"Maximum bottom time",
+"s",
+"number"
+],
+"maxDepth": [
+"Maximum depth",
+"cm",
+"number"
+],
+"maxDoubleCadence": [
+"Maximum double cadence",
+"",
+"number"
+],
+"maxElevation": [
+"Maximum elevation",
+"m",
+"number"
+],
+"maxForce": [
+"Maximum force",
+"",
+"number"
+],
+"maxFractionalCadence": [
+"Maximum fractional cadence",
+"",
+"number"
+],
+"maxFtp": [
+"Maximum ftp",
+"W",
+"number"
+],
+"maxHR": [
+"Maximum heart rate",
+"bpm",
+"number"
+],
+"maxJumpRopeCadence": [
+"Maximum jump rope cadence",
+"",
+"number"
+],
+"maxLapAvgRunCadence": [
+"Maximum lap average run cadence",
+"",
+"number"
+],
+"maxPower": [
+"Maximum power",
+"W",
+"number"
+],
+"maxRespirationRate": [
+"Maximum respiration rate",
+"br/min",
+"number"
+],
+"maxRunningCadenceInStepsPerMinute": [
+"Maximum running cadence in steps per minute",
+"",
+"number"
+],
+"maxSeatedPower": [
+"Maximum seated power",
+"W",
+"number"
+],
+"maxSpeed": [
+"Maximum speed",
+"m/s",
+"number"
+],
+"maxStandingPower": [
+"Maximum standing power",
+"W",
+"number"
+],
+"maxStress": [
+"Maximum stress",
+"",
+"number"
+],
+"maxStrokeCadence": [
+"Maximum stroke cadence",
+"",
+"number"
+],
+"maxSwimCadenceInStrokesPerMinute": [
+"Maximum swim cadence in strokes per minute",
+"",
+"number"
+],
+"maxTemperature": [
+"Maximum temperature",
+"",
+"number"
+],
+"maxVerticalSpeed": [
+"Maximum vertical speed",
+"m/s",
+"number"
+],
+"maxWheelchairCadence": [
+"Maximum wheelchair cadence",
+"",
+"number"
+],
+"minActivityLapDuration": [
+"Minimum activity lap duration",
+"s",
+"number"
+],
+"minElevation": [
+"Minimum elevation",
+"m",
+"number"
+],
+"minRespirationRate": [
+"Minimum respiration rate",
+"br/min",
+"number"
+],
+"minStrokes": [
+"Minimum strokes",
+"",
+"number"
+],
+"minTemperature": [
+"Minimum temperature",
+"",
+"number"
+],
+"moderateIntensityMinutes": [
+"Moderate intensity minutes",
+"min",
+"number"
+],
+"movingDuration": [
+"Moving duration",
+"s",
+"number"
+],
+"multiDayActivityUUIDs": [
+"Multi day activity uui ds",
+"",
+"other"
+],
+"normPower": [
+"Norm power",
+"W",
+"number"
+],
+"normalizedForce": [
+"Normalized force",
+"",
+"number"
+],
+"numberOfActivityComments": [
+"Number of activity comments",
+"",
+"number"
+],
+"numberOfActivityLikes": [
+"Number of activity likes",
+"",
+"number"
+],
+"ownerDisplayName": [
+"Owner display name",
+"",
+"text"
+],
+"ownerFullName": [
+"Owner full name",
+"",
+"text"
+],
+"ownerId": [
+"Owner id",
+"",
+"number"
+],
+"ownerProfileImageUrlLarge": [
+"Owner profile image url large",
+"",
+"text"
+],
+"ownerProfileImageUrlMedium": [
+"Owner profile image url medium",
+"",
+"text"
+],
+"ownerProfileImageUrlSmall": [
+"Owner profile image url small",
+"",
+"text"
+],
+"packWeightCalories": [
+"Pack weight calories",
+"kcal",
+"number"
+],
+"parent": [
+"Parent",
+"",
+"text"
+],
+"parentId": [
+"Parent id",
+"",
+"number"
+],
+"poolApneaBreathHoldDuration": [
+"Pool apnea breath hold duration",
+"s",
+"number"
+],
+"poolLength": [
+"Pool length",
+"cm",
+"number"
+],
+"powerTimeInZone_1": [
+"Power time in zone 1",
+"s",
+"number"
+],
+"powerTimeInZone_2": [
+"Power time in zone 2",
+"s",
+"number"
+],
+"powerTimeInZone_3": [
+"Power time in zone 3",
+"s",
+"number"
+],
+"powerTimeInZone_4": [
+"Power time in zone 4",
+"s",
+"number"
+],
+"powerTimeInZone_5": [
+"Power time in zone 5",
+"s",
+"number"
+],
+"powerTimeInZone_6": [
+"Power time in zone 6",
+"s",
+"number"
+],
+"powerTimeInZone_7": [
+"Power time in zone 7",
+"s",
+"number"
+],
+"pr": [
+"Pr",
+"",
+"text"
+],
+"privacy.typeId": [
+"Type id",
+"",
+"number"
+],
+"privacy.typeKey": [
+"Type key",
+"",
+"text"
+],
+"qualifyingDive": [
+"Qualifying dive",
+"",
+"text"
+],
+"requestorRelationship": [
+"Requestor relationship",
+"",
+"text"
+],
+"rightBalance": [
+"Right balance",
+"",
+"number"
+],
+"seatedTime": [
+"Seated time",
+"s",
+"number"
+],
+"splitSummaries[].averageElevationGain": [
+"Average elevation gain",
+"m",
+"number"
+],
+"splitSummaries[].averageSpeed": [
+"Average speed",
+"m/s",
+"number"
+],
+"splitSummaries[].avgDistanceToMaxSpeed": [
+"Average distance to maximum speed",
+"m/s",
+"number"
+],
+"splitSummaries[].avgGroundContactBalanceLeft": [
+"Average ground contact balance left",
+"",
+"number"
+],
+"splitSummaries[].avgGroundContactTime": [
+"Average ground contact time",
+"s",
+"number",
+0.001
+],
+"splitSummaries[].avgPackWeight": [
+"Average pack weight",
+"kg",
+"number",
+0.001
+],
+"splitSummaries[].avgReactionTime": [
+"Average reaction time",
+"s",
+"number"
+],
+"splitSummaries[].avgStanceTimePercent": [
+"Average stance time percent",
+"%",
+"number"
+],
+"splitSummaries[].avgStepFrequency": [
+"Average step frequency",
+"",
+"number"
+],
+"splitSummaries[].avgStepLength": [
+"Average step length",
+"m",
+"number"
+],
+"splitSummaries[].avgStress": [
+"Average stress",
+"",
+"number"
+],
+"splitSummaries[].avgStressDraw": [
+"Average stress draw",
+"",
+"number"
+],
+"splitSummaries[].avgStressLoss": [
+"Average stress loss",
+"",
+"number"
+],
+"splitSummaries[].avgStressWin": [
+"Average stress win",
+"",
+"number"
+],
+"splitSummaries[].distance": [
+"Split summaries: distance",
+"m",
+"number"
+],
+"splitSummaries[].duration": [
+"Split summaries: duration",
+"s",
+"number"
+],
+"splitSummaries[].elevationLoss": [
+"Elevation loss",
+"m",
+"number"
+],
+"splitSummaries[].gamesAverageWon": [
+"Games average won",
+"",
+"number"
+],
+"splitSummaries[].gamesNotWon": [
+"Games not won",
+"",
+"number"
+],
+"splitSummaries[].gamesWon": [
+"Games won",
+"",
+"number"
+],
+"splitSummaries[].maxDistance": [
+"Maximum distance",
+"m",
+"number"
+],
+"splitSummaries[].maxDistanceWithPrecision": [
+"Maximum distance with precision",
+"m",
+"number"
+],
+"splitSummaries[].maxDuration": [
+"Maximum duration",
+"s",
+"number"
+],
+"splitSummaries[].maxElevationGain": [
+"Maximum elevation gain",
+"m",
+"number"
+],
+"splitSummaries[].maxGradeValue.scale": [
+"Maximum grade: scale",
+"",
+"text"
+],
+"splitSummaries[].maxGradeValue.valueKey": [
+"Value key",
+"",
+"text"
+],
+"splitSummaries[].maxPackWeight": [
+"Maximum pack weight",
+"kg",
+"number",
+0.001
+],
+"splitSummaries[].maxSpeed": [
+"Maximum speed",
+"m/s",
+"number"
+],
+"splitSummaries[].maxStepFrequency": [
+"Maximum step frequency",
+"",
+"number"
+],
+"splitSummaries[].minReactionTime": [
+"Minimum reaction time",
+"s",
+"number"
+],
+"splitSummaries[].mode": [
+"Split summaries: mode",
+"",
+"text"
+],
+"splitSummaries[].noOfSplits": [
+"No of splits",
+"",
+"number"
+],
+"splitSummaries[].numClimbSends": [
+"Number climb sends",
+"",
+"number"
+],
+"splitSummaries[].numFalls": [
+"Number falls",
+"",
+"number"
+],
+"splitSummaries[].splitType": [
+"Split type",
+"",
+"text"
+],
+"splitSummaries[].totalAscent": [
+"Total ascent",
+"m",
+"number"
+],
+"splitSummaries[].verticalOscillation": [
+"Vertical oscillation",
+"cm",
+"number"
+],
+"splitSummaries[].verticalRatio": [
+"Vertical ratio",
+"",
+"number"
+],
+"sportTypeId": [
+"Sport type id",
+"",
+"number"
+],
+"standingTime": [
+"Standing time",
+"s",
+"number"
+],
+"startCns": [
+"Start cns",
+"",
+"number"
+],
+"startLatitude": [
+"Start latitude",
+"",
+"number"
+],
+"startLongitude": [
+"Start longitude",
+"",
+"number"
+],
+"startN2": [
+"Start n 2",
+"",
+"number"
+],
+"startStress": [
+"Start stress",
+"",
+"number"
+],
+"startTimeGMT": [
+"Start time UTC",
+"",
+"text"
+],
+"startTimeLocal": [
+"Start time local",
+"",
+"text"
+],
+"steps": [
+"Steps",
+"",
+"number"
+],
+"strokes": [
+"Strokes",
+"",
+"number"
+],
+"summarizedDiveInfo.current": [
+"Summarized dive info: current",
+"",
+"text"
+],
+"summarizedDiveInfo.summarizedDiveGases[].gasIndex": [
+"Gas index",
+"",
+"number"
+],
+"summarizedDiveInfo.summarizedDiveGases[].gasMode": [
+"Gas mode",
+"",
+"number"
+],
+"summarizedDiveInfo.summarizedDiveGases[].heliumContent": [
+"Helium content",
+"%",
+"number"
+],
+"summarizedDiveInfo.summarizedDiveGases[].oxygenContent": [
+"Oxygen content",
+"%",
+"number"
+],
+"summarizedDiveInfo.surfaceCondition": [
+"Surface condition",
+"",
+"text"
+],
+"summarizedDiveInfo.totalSurfaceTime": [
+"Total surface time",
+"s",
+"number"
+],
+"summarizedDiveInfo.visibility": [
+"Summarized dive info: visibility",
+"",
+"number"
+],
+"summarizedDiveInfo.visibilityUnit.unitKey": [
+"Unit key",
+"",
+"text"
+],
+"summarizedDiveInfo.waterDensity": [
+"Water density",
+"",
+"number"
+],
+"summarizedDiveInfo.waterType": [
+"Water type",
+"",
+"number"
+],
+"summarizedDiveInfo.weight": [
+"Summarized dive info: weight",
+"",
+"number"
+],
+"summarizedDiveInfo.weightUnit.unitKey": [
+"Unit key",
+"",
+"text"
+],
+"summarizedExerciseSets[].category": [
+"Summarized exercise sets: category",
+"",
+"text"
+],
+"summarizedExerciseSets[].concentricMeanVelocity": [
+"Concentric mean velocity",
+"s",
+"number",
+0.001
+],
+"summarizedExerciseSets[].duration": [
+"Summarized exercise sets: duration",
+"s",
+"number",
+0.001
+],
+"summarizedExerciseSets[].maxWeight": [
+"Maximum weight",
+"kg",
+"number",
+0.001
+],
+"summarizedExerciseSets[].peakPower": [
+"Peak power",
+"W",
+"number"
+],
+"summarizedExerciseSets[].reps": [
+"Summarized exercise sets: reps",
+"",
+"number"
+],
+"summarizedExerciseSets[].sets": [
+"Summarized exercise sets: sets",
+"",
+"number"
+],
+"summarizedExerciseSets[].subCategory": [
+"Sub category",
+"",
+"text"
+],
+"summarizedExerciseSets[].volume": [
+"Summarized exercise sets: volume",
+"kg",
+"number",
+0.001
+],
+"surfaceInterval": [
+"Surface interval",
+"s",
+"number",
+0.001
+],
+"totalReps": [
+"Total reps",
+"",
+"number"
+],
+"totalSets": [
+"Total sets",
+"",
+"number"
+],
+"trainingEffectLabel": [
+"Training effect label",
+"",
+"text"
+],
+"trainingStressScore": [
+"Training stress score",
+"",
+"number"
+],
+"unitOfPoolLength.unitKey": [
+"Unit key",
+"",
+"text"
+],
+"vO2MaxValue": [
+"VO₂ maximum",
+"",
+"number"
+],
+"videoUrl": [
+"Video url",
+"",
+"text"
+],
+"vigorousIntensityMinutes": [
+"Vigorous intensity minutes",
+"min",
+"number"
+],
+"waterConsumed": [
+"Water consumed",
+"ml",
+"number"
+],
+"waterEstimated": [
+"Water estimated",
+"ml",
+"number"
+]
+}
+}
+}

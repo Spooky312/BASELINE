@@ -181,10 +181,39 @@ Open one for:
 
 ### Data
 
-Every measurement either platform records (~180), searchable. The group cards
+Every measurement either platform records, searchable. The group cards
 at the top — **Mobility**, **Nutrition**, **Hearing** — show a whole family
 together: small charts of each measure, recent change, and what each one means.
 Groups you have no data for are hidden.
+
+**Garmin topics** show everything Garmin sends, by topic:
+- Sleep
+- Heart and HRV
+- Stress and Body Battery
+- Breathing and blood oxygen
+- Daily activity
+- Fitness
+- Body
+- Food and water
+- Cycle
+- Garmin's daily summary
+- Garmin's workout scores
+- Garmin settings
+
+Each topic has:
+- a card and trend for every number Garmin sends, with the most useful first;
+- Garmin's statuses, such as your sleep score rating or HRV status, and how
+  often each came up in the last 30 days;
+- each list on its latest day, such as Body Battery events, naps and meals;
+- settings, such as your heart-rate zones.
+
+Sleep score, Body Battery, stress, training effect and fitness age are Garmin's
+own calculations, shown as Garmin gives them. Labels and units come from Garmin's
+API documentation. Values whose units Garmin doesn't state are shown without one.
+Notes you wrote, names and image links aren't shown.
+
+Each Garmin workout also shows Garmin's own figures, splits, strength sets and
+the steps of any structured workout.
 
 Each **measurement page** has its history (1M / 3M / 1Y / All), statistics,
 your usual range, and, where it applies:
@@ -741,6 +770,8 @@ Set these in `.env`, then `./start.sh --rebuild`.
 | `training.py` | Sports, effort, load, overlaps and ACWR. Calculations only, no database or web code |
 | `running.py`, `cycling.py`, `swimming.py` | Each sport's calculations |
 | `metrics.py` | Every training metric: where it's shown, what it needs and how it's explained |
+| `garmin.py` | Garmin's topic pages and each workout's Garmin figures |
+| `garmin_fields.json` | A label, unit and kind for each of the 1,852 fields Garmin documents. Made by `tools/garmin_fields.py` from Garmin's API description |
 | `autosync.py` | When the daily sync should run |
 | `backup.py` | Rotating database copies, mirror, list and restore |
 | `web/` | `index.html` (design tokens and styles), `lib.js` (charts, dials, maps), `views.js`, `training.js` (sport pages), `pages.js`, `app.js` |

@@ -623,7 +623,7 @@ const GROUP_META = { mobility: ["walk", "var(--c-blue)"], nutrition: ["leaf", "v
 const GROUP_FIELDS = { mobility: ["hk.Walking", "hk.AppleWalkingSteadiness", "hk.Stair", "hk.SixMinuteWalk"],
                        nutrition: ["hk.Dietary"], hearing: ["hk.HeadphoneAudio", "hk.EnvironmentalAudio", "hk.AudioExposureEvent"] };
 const groupOf = field => Object.keys(GROUP_FIELDS).find(g => GROUP_FIELDS[g].some(p => (field || "").startsWith(p)));
-const fmtN = (v, unit) => v == null ? "—" : `${Math.abs(v) >= 100 ? nf(v) : Math.abs(v) >= 10 ? nf(v, 1) : nf(v, 2)}${unit ? " " + unit : ""}`;
+const fmtN = (v, unit) => v == null ? "—" : `${Number.isInteger(v) || Math.abs(v) >= 100 ? nf(v) : Math.abs(v) >= 10 ? nf(v, 1) : nf(v, 2)}${unit ? " " + unit : ""}`;
 
 function MiniLine({ data, color, refs = [] }) {
   const [box, W] = useWidth(300);
@@ -655,11 +655,14 @@ function FieldCard({ c, color, nav, i }) {
   const ch = c.change;
   const chip = !ch || ch.pct == null ? null
     : html`<span class=${"chip " + (ch.favourable == null ? "" : ch.favourable ? "good" : "watch")}>${`${ch.pct > 0 ? "▲" : "▼"} ${Math.abs(ch.pct)}%`}</span>`;
-  return html`<div class="card pad tap rise" ...${press(() => nav("field/" + encodeURIComponent(c.field)), `${c.label}: open`)}
+  // Garmin's per-workout figures have no page of their own: their trend is here.
+  const open = c.field.startsWith("workout:") ? {} : press(() => nav("field/" + encodeURIComponent(c.field)), `${c.label}: open`);
+  const timed = ["s", "m"].includes(c.unit);
+  return html`<div class=${"card pad rise" + (c.field.startsWith("workout:") ? "" : " tap")} ...${open}
       style=${{ animationDelay: `${i * 40}ms`, padding: "14px 16px 12px" }}>
     <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
       <span style=${{ fontWeight: 650, fontSize: "13.5px" }}>${c.label}</span>${chip}</div>
-    <div style=${{ margin: "4px 0 6px" }}><span class="big" style=${{ fontSize: "24px" }}>${fmtN(c.latest)}</span><span class="unit">${c.unit}</span>
+    <div style=${{ margin: "4px 0 6px" }}><span class="big" style=${{ fontSize: "24px" }}>${timed ? fmtVal(null, c.latest, c.unit) : fmtN(c.latest)}</span><span class="unit">${timed ? unitOf(null, c.latest, c.unit) : c.unit}</span>
       <span class="dim" style=${{ fontSize: "11.5px", marginLeft: "8px" }}>${dayLabel(c.latest_date, true)}</span></div>
     <${MiniLine} data=${c.monthly} color=${color} refs=${c.refs}/>
     <div class="dim" style=${{ fontSize: "11px", display: "flex", justifyContent: "space-between", marginTop: "2px" }}>
@@ -728,9 +731,33 @@ function HearingHero({ d }) {
   </div>`;
 }
 
+/* Garmin's statuses, lists and settings, on its topic pages. */
+function GarminExtras({ d }) {
+  return html`<div>
+    ${d.states?.length > 0 && html`<div><div class="section"><div><h2>Status</h2><div class="sub">Garmin's latest word for each, and how often each came up in the last 30 days</div></div></div>
+      <div class="card pad"><div class="grid g2 stack" style=${{ gap: "10px 24px" }}>${d.states.map(s => html`<div key=${s.field}>
+        <div class="muted" style=${{ fontSize: "12.5px" }}>${s.label}</div>
+        <div style=${{ fontWeight: 650 }}>${s.latest} <span class="dim" style=${{ fontSize: "11.5px", fontWeight: 400 }}>${dayLabel(s.date, true)}</span></div>
+        ${s.recent.length > 1 && html`<div style=${{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "4px" }}>${s.recent.map(r => html`<span key=${r.value} class="chip">${`${r.value} · ${r.days}`}</span>`)}</div>`}
+      </div>`)}</div></div></div>`}
+    ${(d.lists || []).map(t => html`<${Table} key=${t.title} t=${t} sub=${`Latest: ${dayLabel(t.date, true)}`}/>`)}
+    ${(d.snapshot || []).map(s => html`<div key=${s.title}><div class="section"><h2>${s.title}</h2></div>
+      <div class="card">${s.rows.map((r, i) => html`<div key=${i} class="row"><div class="row-main">${r.label}</div><div style=${{ textAlign: "right" }}>${r.value}</div></div>`)}</div></div>`)}
+  </div>`;
+}
+
+/* A list from Garmin, such as splits or naps: every row, scrolling sideways on a phone. */
+function Table({ t, sub }) {
+  return html`<div><div class="section"><div><h2>${t.title}</h2>${sub && html`<div class="sub">${sub}</div>`}</div><span class="dim" style=${{ fontSize: "12.5px" }}>${t.rows.length}</span></div>
+    <div class="card" style=${{ overflowX: "auto" }}><table class="tbl" style=${{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
+      <thead><tr>${t.columns.map(c => html`<th key=${c} style=${{ textAlign: "left", padding: "10px 12px", whiteSpace: "nowrap", color: "var(--muted)", fontWeight: 600 }}>${c}</th>`)}</tr></thead>
+      <tbody>${t.rows.map((r, i) => html`<tr key=${i} style=${{ borderTop: "1px solid var(--outline)" }}>${r.map((v, j) => html`<td key=${j} style=${{ padding: "8px 12px", whiteSpace: "nowrap" }}>${v}</td>`)}</tr>`)}</tbody>
+    </table></div></div>`;
+}
+
 function GroupPage({ name, nav }) {
   const { data: d } = useFetch(`/api/group?name=${name}`);
-  const [icon, color] = GROUP_META[name] || ["chart", "var(--c-blue)"];
+  const [icon, color] = GROUP_META[name] || (d?.icon ? [d.icon, d.color] : ["chart", "var(--c-blue)"]);
   if (!d) return html`<div class="page"><${Skel} h=${40} style=${{ margin: "18px 0", width: "40%" }}/><div class="grid g3">${[0, 1, 2].map(i => html`<${Skel} key=${i} h=${190}/>`)}</div></div>`;
   if (d.error) return html`<div class="page"><h1 class="page-title">Not found</h1></div>`;
   return html`<div class="page">
@@ -742,8 +769,9 @@ function GroupPage({ name, nav }) {
       ${name === "nutrition" && html`<${NutritionHero} d=${d} nav=${nav}/>`}
       ${name === "hearing" && html`<${HearingHero} d=${d}/>`}
     </div>
-    <div class="section"><div><h2>${name === "nutrition" ? "Every nutrient" : "Every measure"}</h2><div class="sub">Chip: last 30 days vs the 90 before · green is the better direction · tap for the full history</div></div></div>
-    <div class="grid g3">${d.cards.map((c, i) => html`<${FieldCard} key=${c.field} c=${c} color=${color} nav=${nav} i=${i}/>`)}</div>
+    ${d.cards.length > 0 && html`<div class="section"><div><h2>${name === "nutrition" ? "Every nutrient" : "Every measure"}</h2><div class="sub">Chip: last 30 days vs the 90 before · green is the better direction · tap for the full history</div></div></div>
+    <div class="grid g3">${d.cards.map((c, i) => html`<${FieldCard} key=${c.field} c=${c} color=${color} nav=${nav} i=${i}/>`)}</div>`}
+    ${name.startsWith("garmin.") && html`<${GarminExtras} d=${d}/>`}
   </div>`;
 }
 
@@ -751,16 +779,18 @@ function GroupLinks({ nav }) {
   const { data } = useFetch("/api/group");
   const has = data?.groups || {};
   const shown = [["mobility", "Mobility", "Walking speed, steadiness, gait and stairs"], ["nutrition", "Nutrition", "Macros, intake against energy burned, nutrients"],
-                 ["hearing", "Hearing", "Sound levels and weekly WHO dose"]].filter(([k]) => has[k] > 0);
-  if (!shown.length) return null;
+                 ["hearing", "Hearing", "Sound levels and weekly WHO dose"]].filter(([k]) => has[k] > 0).map(g => [...g, ...GROUP_META[g[0]]]);
+  // Garmin's topics, for whatever it has sent.
+  const garmin = (data?.garmin || []).map(g => [g.name, g.title, `Garmin · ${nf(g.days)} day${g.days === 1 ? "" : "s"}`, g.icon, g.color]);
+  if (!shown.length && !garmin.length) return null;
   return html`<div class="grid g3" style=${{ marginTop: "14px" }}>
-    ${shown.map(([k, t, sub], i) => html`<div key=${k} class="card pad tap rise"
+    ${[...shown, ...garmin].map(([k, t, sub, icon, color], i) => html`<div key=${k} class="card pad tap rise"
         ...${press(() => nav("group/" + k), `${t}: open`)} style=${{ display: "flex", gap: "12px", alignItems: "center", animationDelay: `${i * 50}ms` }}>
-      <${Badge} name=${GROUP_META[k][0]} color=${GROUP_META[k][1]} size=${38}/>
+      <${Badge} name=${icon} color=${color} size=${38}/>
       <div style=${{ flex: 1, minWidth: 0 }}><div style=${{ fontWeight: 700 }}>${t}</div><div class="muted" style=${{ fontSize: "12.5px" }}>${sub}</div></div>
       <${Icon} name="chevR" size=${16}/></div>`)}
   </div>`;
 }
 
-window.Views = { GroupPage, GroupLinks, groupOf, DayView, WeekView, CalendarHeat, Rhythm, SleepTiming, SleepStages, HrvWeekly, LoadChart, CountChoice, Correlate, RHYTHM, hhmm };
+window.Views = { GroupPage, GroupLinks, Table, groupOf, DayView, WeekView, CalendarHeat, Rhythm, SleepTiming, SleepStages, HrvWeekly, LoadChart, CountChoice, Correlate, RHYTHM, hhmm };
 })();

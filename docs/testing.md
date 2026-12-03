@@ -39,6 +39,7 @@ Before you push, run the rest.
 | `tests/unit/` | One function at a time, including limits, time zones and damaged input | – | 1 s |
 | `tests/unit/lib.test.mjs` | The real `web/lib.js`: map tiles, distances, how numbers are shown | Node | 1 s |
 | `tests/unit/test_training.py`, `test_metrics.py`, `test_running.py`, `test_cycling.py`, `test_swimming.py`, `test_analysis.py` | Every training rule, mostly just inside, on and just outside its limits, with answers worked out by hand | – | 1 s |
+| `tests/unit/test_garmin.py` | Garmin's topic pages: labels and units, every topic, statuses, lists, settings, workout figures, and that notes and image links stay hidden | – | 1 s |
 | `tests/unit/test_gaps.py` | Garmin data that syncs used to miss: late days, failed requests, long lists, missing workout parts, multisport legs, TCX files, older data and weight | – | 1 s |
 | `selftest.py` | The main calculations and storage, start to finish | – | 1 s |
 | `tests/integration/` | Real commands and a real server working together, and every made-up person | `FIXTURE_DIR` for some | 2 min |
@@ -87,7 +88,9 @@ supports. If you add a metric, `test_people.py` checks it for everyone. If it's 
 to a sport, add tests for who should and shouldn't see it.
 
 **Never put real data in these files, or use one person's data to set a limit.**
-Give Garmin data the same names and layout Garmin uses. One made-up cyclist's
+`tests/garmin_samples.py` has made-up replies for every Garmin topic, in the
+shapes Garmin documents. The sample database gets the ones that can't change
+other pages. Give Garmin data the same names and layout Garmin uses. One made-up cyclist's
 weight had Apple's name instead, which hid that Garmin weight wasn't used.
 
 ### What the integration tests cover
@@ -234,4 +237,6 @@ made all 28 kinds of request, but that didn't mean it got all the data. All are 
 | Two syncs in the same second looked like one, so the second didn't retry failures | Start times are kept to the millisecond |
 | A workout ID such as `20150315` could be read as a date in the sync log | IDs are saved as `id:…` |
 | Long jobs "could be stopped", but there was no button | There's a **Stop** button |
+| Most Garmin data was saved but only shown as raw fields on the Data page, or not at all | Garmin topics show all of it, with labels and units |
+| The Docker image would have left out the new field list, and the app would have quietly run without labels | It's copied, and the app won't start without it |
 | While building Older Garmin data: reloading the page hid its **Stop** button, and changing the date left the old estimate's button on screen | Both are fixed and tested |

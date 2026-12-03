@@ -37,6 +37,7 @@ PROJECT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_DIR))
 import routes as routes_mod  # noqa: E402
 import backup as backup_mod  # noqa: E402
+import garmin as garmin_mod  # noqa: E402
 import pull as pull_mod  # noqa: E402
 import autosync  # noqa: E402
 import analysis as analysis_mod  # noqa: E402
@@ -300,9 +301,11 @@ def _combined(conn, spec) -> list[tuple[str, float, str, str]]:
         fields).fetchall()
     combine = spec.get("combine", "garmin")
     by_day: dict[str, list] = {}
+    scale = spec.get("scale", 1)
     for d, f, m, v in rows:
         if combine == "garmin" and v <= 0:
             continue
+        v *= scale
         by_day.setdefault(d, []).append((prio[f], m != "apple_health", f, v))
     out = []
     for d in sorted(by_day):
@@ -347,9 +350,12 @@ def _spec_for(name: str | None, field: str | None, conn) -> dict | None:
     if field:
         row = BODY_FIELDS.get(field) or (conn.execute("SELECT label, unit FROM field_info WHERE field = ?",
                                                       (field,)).fetchone() if _has_table(conn, "field_info") else None)
+        scale = 1
+        if not row and (found := garmin_mod.field_info(conn, field)):
+            row, scale = (found["label"], found["unit"]), found["scale"]
         unit = (row[1] if row else "") or ""
         return {"fields": [field], "combine": "raw", "unit": "bpm" if unit == "count/min" else unit,
-                "label": (row[0] if row and row[0] else field), "key": "field:" + field}
+                "label": (row[0] if row and row[0] else field), "key": "field:" + field, "scale": scale}
     return None
 
 
@@ -584,7 +590,7 @@ def catalog(conn) -> dict:
     info.update({field: (label, unit, None) for field, (label, unit) in BODY_FIELDS.items()})
     rows = conn.execute(
         "SELECT field, CASE WHEN metric='apple_health' THEN 'Apple Health' ELSE 'Garmin' END,"
-        " COUNT(DISTINCT date_key), MIN(date_key), MAX(date_key)"
+        " COUNT(DISTINCT date_key), MIN(date_key), MAX(date_key), MIN(metric)"
         " FROM daily_metrics WHERE value_num IS NOT NULL AND value_num <> 0"
         " AND length(date_key) = 10 AND metric <> 'weight_all'"
         f" AND (metric <> 'weight' OR field IN ({','.join('?' * len(BODY_FIELDS))})) GROUP BY field, 2",
@@ -614,7 +620,11 @@ def catalog(conn) -> dict:
         return "Other"
 
     groups: dict[str, list] = {}
-    for field, src, days, first, last in rows:
+    for field, src, days, first, last, metric in rows:
+        if src == "Garmin" and field not in info:
+            found = garmin_mod.label_for(metric, field)
+            if found["kind"] == "number":
+                info[field] = (found["label"], found["unit"], None)
         # Garmin's intraday arrays arrive flattened ("heartRateValues[9][1]");
         # they are shown as timelines on the day view, not as fields.
         if NOISE.search(field) or field.endswith((".min", ".max")) or "[" in field:
@@ -771,12 +781,8 @@ def workout_detail(conn, activity_id: int) -> dict:
                    for r in conn.execute(
                        "SELECT source_name, duration_s, distance_m FROM activities"
                        " WHERE duplicate_of = ?", (activity_id,))]
-    detail = conn.execute("SELECT payload FROM raw_json WHERE metric='activity_detail'"
-                          " AND date_key = ?", (str(activity_id),)).fetchone()
-    if detail:
-        d = json.loads(detail[0])
-        w["garmin_summary"] = {k: v for k, v in (d.get("summaryDTO") or {}).items()
-                               if isinstance(v, (int, float)) and not NOISE.search(k)}
+    if w["source"] == "garmin":
+        w["garmin_record"], w["garmin_lists"] = garmin_mod.workout_extras(conn, activity_id, payload)
     if w["distance_m"] and w["duration_s"] and w["type"] in ("running", "walking", "hiking",
                                                               "trail_running"):
         w["pace_s_per_km"] = round(w["duration_s"] / (w["distance_m"] / 1000), 1)
@@ -1198,8 +1204,7 @@ def workout_record(w: dict, payload: dict, route: dict | None) -> list[dict]:
             continue
         value, original = _meta_value(name, raw)
         add("Metadata", re.sub(r"([a-z])([A-Z])", r"\1 \2", name).replace("H K", "HK"), value, original)
-    for k, v in sorted((w.get("garmin_summary") or {}).items()):
-        add("Garmin summary", re.sub(r"([a-z])([A-Z])", r"\1 \2", k).capitalize(), f"{v:g}")
+    rows += w.get("garmin_record") or []
     if route:
         add("GPS route", "Track file", route.get("file"))
         add("GPS route", "Points", f"{route.get('n_points'):,}")
@@ -2024,16 +2029,18 @@ def _field_series(conn, field: str) -> list[tuple[str, float]]:
 
 def group_summary(conn) -> dict:
     """Days with any data per group, so the Data tab can leave out empty ones."""
-    out = {}
+    out: dict = {}
     for name, g in GROUPS.items():
         fields = [f[0] for f in g["fields"]]
         q = ",".join("?" * len(fields))
         out[name] = conn.execute(f"SELECT COUNT(DISTINCT date_key) FROM daily_metrics WHERE metric = 'apple_health'"
                                  f" AND value_num IS NOT NULL AND length(date_key) = 10 AND field IN ({q})", fields).fetchone()[0]
-    return {"groups": out}
+    return {"groups": out, "garmin": garmin_mod.topic_summary(conn)}
 
 
 def group_detail(conn, name: str) -> dict:
+    if name.startswith("garmin."):
+        return garmin_mod.topic_detail(conn, name.removeprefix("garmin."), local_today()) or {"error": "unknown group"}
     g = GROUPS.get(name)
     if not g:
         return {"error": "unknown group"}

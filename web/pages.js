@@ -751,6 +751,7 @@ function Workout({ id, nav }) {
               <div class="row-main" style=${{ fontSize: "13.5px" }}>${x.label}</div>
               <div style=${{ textAlign: "right" }}><div class="num" style=${{ fontSize: "13.5px", fontWeight: 600 }}>${x.value}</div>
                 ${x.raw && html`<div class="dim num" style=${{ fontSize: "11px" }}>${`stored as ${x.raw}`}</div>`}</div></div>`)}</div></div>`)}
+          ${(w.garmin_lists || []).map(t => html`<${window.Views.Table} key=${t.title} t=${t}/>`)}
           ${w.copies?.length > 0 && html`<div class="section" style=${{ marginTop: "20px" }}><h2 style=${{ fontSize: "16px" }}>Also recorded by</h2></div>
             <div class="card">${w.copies.map((cp, i) => html`<div class="row" key=${i}><div class="row-main">${cp.source_name}<div class="row-sub">hidden as a duplicate of this session</div></div><div class="muted num">${dur(cp.duration_s)}</div></div>`)}</div>`}
         </div>`}
