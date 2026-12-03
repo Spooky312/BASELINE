@@ -655,10 +655,11 @@ function FieldCard({ c, color, nav, i }) {
   const ch = c.change;
   const chip = !ch || ch.pct == null ? null
     : html`<span class=${"chip " + (ch.favourable == null ? "" : ch.favourable ? "good" : "watch")}>${`${ch.pct > 0 ? "▲" : "▼"} ${Math.abs(ch.pct)}%`}</span>`;
-  // Garmin's per-workout figures have no page of their own: their trend is here.
-  const open = c.field.startsWith("workout:") ? {} : press(() => nav("field/" + encodeURIComponent(c.field)), `${c.label}: open`);
+  // Garmin's per-workout figures and daily reading averages have no page of their own: their trend is here.
+  const fixed = /^(workout|reading):/.test(c.field);
+  const open = fixed ? {} : press(() => nav("field/" + encodeURIComponent(c.field)), `${c.label}: open`);
   const timed = ["s", "m"].includes(c.unit);
-  return html`<div class=${"card pad rise" + (c.field.startsWith("workout:") ? "" : " tap")} ...${open}
+  return html`<div class=${"card pad rise" + (fixed ? "" : " tap")} ...${open}
       style=${{ animationDelay: `${i * 40}ms`, padding: "14px 16px 12px" }}>
     <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
       <span style=${{ fontWeight: 650, fontSize: "13.5px" }}>${c.label}</span>${chip}</div>

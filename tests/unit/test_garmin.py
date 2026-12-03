@@ -107,6 +107,44 @@ class Topics(DatabaseTest):
         self.assertEqual(self.cards("cycle")["Usual cycle length"]["latest"], 28)
         self.assertEqual(self.cards("breathing")["Lowest SpO₂"]["unit"], "%")
 
+    def test_hourly_readings(self):
+        """Garmin's real SpO₂ reply had no daily figures, only hourly rows and a list naming their columns."""
+        page = self.topic("breathing")
+        cards = {c["label"]: c for c in page["cards"]}
+        spo2 = cards["SpO₂, daily average"]
+        self.assertEqual((spo2["latest"], spo2["unit"], spo2["days"], spo2["better"]), (95, "%", 40, "higher"))
+        self.assertTrue(spo2["field"].startswith("reading:"), "no page of its own")
+        self.assertIn("Acclimation level, daily average", cards)
+        self.assertEqual(spo2["note"], "Averaged over each day's readings in Hourly SpO₂.")
+        hourly, = [t for t in page["lists"] if t["title"] == "Hourly SpO₂"]
+        self.assertEqual(hourly["columns"], ["Time", "Acclimation level", "SpO₂"], "named by the column list, time first")
+        self.assertEqual([r[0] for r in hourly["rows"]], ["01:00", "02:00", "03:00"], "local time")
+        self.assertEqual(hourly["rows"][0][2], "95 %")
+        self.conn.execute("DELETE FROM daily_metrics WHERE field LIKE 'startTimestamp%'")
+        hourly, = [t for t in self.topic("breathing")["lists"] if t["title"] == "Hourly SpO₂"]
+        self.assertEqual((hourly["columns"][0], hourly["rows"][0][0]), ("Time (UTC)", "17:00"), "no local clock to go by")
+
+    def test_a_reading_garmin_leaves_empty(self):
+        """Real hourly SpO₂ rows came with no SpO₂ in them, only the time and acclimation level."""
+        self.conn.execute("DELETE FROM daily_metrics WHERE field LIKE 'spO2HourlyAverages[%][2]'")
+        page = self.topic("breathing")
+        hourly, = [t for t in page["lists"] if t["title"] == "Hourly SpO₂"]
+        self.assertEqual(hourly["columns"], ["Time", "Acclimation level"])
+        self.assertNotIn("SpO₂, daily average", [c["label"] for c in page["cards"]])
+
+    def test_readings_cut_to_a_count_are_left_out(self):
+        """Over 200 readings, a day keeps only the count. Averaging the other days would be part-days alone."""
+        self.conn.execute("DELETE FROM daily_metrics WHERE date_key = ? AND field LIKE 'spO2HourlyAverages[%'", (TODAY.isoformat(),))
+        self.conn.execute("INSERT INTO daily_metrics (metric, date_key, field, value_num) VALUES ('spo2', ?, 'spO2HourlyAverages[len]', 480)",
+                          (TODAY.isoformat(),))
+        page = self.topic("breathing")
+        self.assertFalse([c for c in page["cards"] if c["field"].startswith("reading:")])
+        self.assertNotIn("Hourly SpO₂", [t["title"] for t in page["lists"]])
+
+    def test_column_lists_are_not_tables(self):
+        titles = [t["title"] for name in garmin.TOPICS for t in self.topic(name)["lists"]]
+        self.assertFalse([t for t in titles if "escriptor" in t], titles)
+
     def test_a_change_is_only_judged_where_better_is_clear(self):
         gs.store_days(lambda m, k, p: pull.store(self.conn, m, k, p), TODAY, 130)    # enough to compare with the 90 days before
         cards = self.cards("sleep")
@@ -126,6 +164,10 @@ class Topics(DatabaseTest):
                                  "garmin.food", "garmin.cycle", "garmin.settings"])
         self.conn.execute("DELETE FROM daily_metrics WHERE metric = 'menstrual_cycle_summary'")
         self.assertNotIn("garmin.cycle", [t["name"] for t in garmin.topic_summary(self.conn)])
+        # Garmin sends each day's food reply even when nothing was logged: its date and clocks only.
+        self.conn.execute("DELETE FROM daily_metrics WHERE metric IN ('food_logs', 'hydration')"
+                          " AND field NOT IN ('mealDate', 'dayStartTime')")
+        self.assertNotIn("garmin.food", [t["name"] for t in garmin.topic_summary(self.conn)])
         self.assertIsNone(garmin.topic_detail(self.conn, "nonsense", TODAY))
 
     def test_on_the_server(self):
