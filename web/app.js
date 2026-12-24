@@ -253,7 +253,9 @@ function App() {
     </header>
 
     <main class="wrap">
-      <div key=${route.page + route.arg}>${body}</div>
+      <${window.MetricGuide.GuideProvider} refreshKey=${`${state?.sync?.finished_at || ""}|${state?.summary?.units || ""}`}>
+        <div key=${route.page + route.arg}>${body}</div>
+      <//>
     </main>
 
     <nav class="bnav" aria-label="Main">${[...NAV, SOURCES].map(n => navBtn(n))}</nav>

@@ -384,6 +384,7 @@ def _lists(conn, metrics: list[str]) -> list[dict]:
                             " AND field LIKE ? ESCAPE '\\' ORDER BY rowid", (metric, day, name.replace("_", "\\_") + "[%")).fetchall()
         items: dict[int, dict] = defaultdict(dict)
         columns: Counter = Counter()
+        details = {}
         for field, num, text in rows:
             m = re.match(re.escape(name) + r"\[(\d+)\]\.(.+)$", field)
             if not m or NOISE.search(m.group(2)) or "[" in m.group(2):
@@ -395,9 +396,10 @@ def _lists(conn, metrics: list[str]) -> list[dict]:
             col = column(name, info["label"])
             items[int(m.group(1))][col] = fmt(value, info["unit"])
             columns[col] += 1
+            details.setdefault(col, {"field": _key(field), "unit": info["unit"], "kind": "status" if num is None else "number"})
         cols = [c for c, _ in columns.most_common(8)]
         if items and cols:
-            out.append({"title": label(name), "date": day, "columns": cols,
+            out.append({"title": label(name), "date": day, "columns": cols, "column_info": [details[c] for c in cols],
                         "rows": [[items[i].get(c, "") for c in cols] for i in sorted(items)][:50]})
     return out
 
@@ -514,22 +516,25 @@ def _reading_tables(conn, readings: list[dict]) -> list[dict]:
         shift = _local_shift(conn, r["metric"], r["day"])
         keep = [(at, key) for at, key in sorted(r["columns"].items()) if not re.search(r"(?i)status|version", key)]
         keep.sort(key=lambda c: c[1] != "timestamp")                 # the time first
-        columns, cells = [], []
+        columns, cells, details = [], [], []
         for at, key in keep:
             if key == "timestamp":
                 columns.append("Time" if shift is not None else "Time (UTC)")
+                details.append({"field": key, "kind": "status"})
                 cells.append(lambda v, s=shift: (datetime.fromtimestamp(v / 1000 if v > 1e11 else v, timezone.utc)
                                                  + (s or timedelta())).strftime("%H:%M"))
             else:
                 name, unit, _ = _reading_label(key)
                 columns.append(name)
+                details.append({"field": key, "unit": unit, "kind": "number"})
                 cells.append(lambda v, u=unit: fmt(v, u))
         used = [n for n, (at, _) in enumerate(keep) if any(at in row for row in rows.values())]   # Garmin may send nulls
         columns = [columns[n] for n in used]
         pairs = [(keep[n][0], cells[n]) for n in used]
         table = [[cell(rows[i][at]) if at in rows[i] else "" for at, cell in pairs] for i in sorted(rows)]
         if table and len(columns) > 1:
-            out.append({"title": _reading_title(r["name"]), "date": r["day"], "columns": columns, "rows": table[:50]})
+            out.append({"title": _reading_title(r["name"]), "date": r["day"], "columns": columns,
+                        "column_info": [details[n] for n in used], "rows": table[:50]})
     return out
 
 
@@ -553,7 +558,8 @@ def _snapshot(conn, metrics: list[str]) -> list[dict]:
             info = describe(metric, field)
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 value = value * info["scale"]
-            rows.append({"label": info["label"], "value": fmt(value, info["unit"])})
+            rows.append({"label": info["label"], "value": fmt(value, info["unit"]), "field": field, "unit": info["unit"],
+                         "kind": "number" if type(value) in (int, float) else "status"})
         if rows:
             out.append({"title": {"weight_goals": "Weight goals", "profile_settings": "Profile",
                                   "heart_rate_zones": "Heart-rate zones"}.get(metric, label(metric)), "rows": rows[:200]})
@@ -670,7 +676,8 @@ def workout_extras(conn, activity_id: int, payload: dict) -> tuple[list[dict], l
             seen.add(info["label"])
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 value = value * info["scale"]
-            record.append({"group": "Garmin", "label": info["label"], "value": fmt(value, info["unit"])})
+            record.append({"group": "Garmin", "label": info["label"], "value": fmt(value, info["unit"]), "field": field,
+                           "unit": info["unit"], "kind": "number" if type(value) in (int, float) else "status"})
         for name, items in data.items():
             if isinstance(items, list) and items and all(isinstance(i, dict) for i in items) and not NOISE.search(name):
                 lists.append(_table(metric, name, items))
@@ -689,7 +696,7 @@ def workout_extras(conn, activity_id: int, payload: dict) -> tuple[list[dict], l
 def _table(metric: str, name: str, items: list[dict], title: str | None = None) -> dict:
     from baseline.ingest import pull  # noqa: PLC0415
 
-    rows, columns = [], Counter()
+    rows, columns, details = [], Counter(), {}
     for item in items[:200]:
         flat = pull.flatten({k: v for k, v in item.items() if not isinstance(v, list)}, "")
         row = {}
@@ -702,10 +709,13 @@ def _table(metric: str, name: str, items: list[dict], title: str | None = None) 
             col = column(name, info["label"])
             row[col] = fmt(value, info["unit"])
             columns[col] += 1
+            details.setdefault(col, {"field": f"{name}[].{field}", "unit": info["unit"],
+                                     "kind": "number" if type(value) in (int, float) else "status"})
         rows.append(row)
     cols = [c for c, _ in columns.most_common(10)]
     return {"title": title or {"splitSummaries": "Splits", "summarizedExerciseSets": "Strength sets"}.get(name, label(name)),
-            "columns": cols, "rows": [[r.get(c, "") for c in cols] for r in rows if any(r.get(c) for c in cols)]}
+            "columns": cols, "column_info": [details[c] for c in cols],
+            "rows": [[r.get(c, "") for c in cols] for r in rows if any(r.get(c) for c in cols)]}
 
 
 def label_for(metric: str, field: str) -> dict:

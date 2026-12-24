@@ -10,8 +10,7 @@ const READINGS = {
   body_battery: ["Body Battery", "battery", "green"],
   stress: ["Stress", "wave", "red"],
 };
-const EVIDENCE = [["meaning", "What it measures"], ["direction", "How to read it"], ["reference", "Reference"],
-  ["limitations", "What affects it"]];
+const { ExplanationBox } = window.MetricGuide;
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const dateText = d => dateFormat.format(new Date(d + "T12:00:00"));
@@ -22,17 +21,6 @@ const minutes = value => `${nf(value, value % 1 === 0 ? 0 : 1)} min`;
 const COLOUR = {
   teal: "var(--teal)", blue: "var(--c-blue)", green: "var(--c-green)", red: "var(--c-red)", lightblue: "var(--c-lightblue)",
 };
-
-function ExplanationBox({ evidence, label }) {
-  if (!evidence) return null;
-  return html`<details class="recovery-explanation">
-    <summary>${`About ${label}`}</summary>
-    <dl>${EVIDENCE.filter(([key]) => evidence[key]).map(([key, title]) => html`<div key=${key}>
-      <dt>${title}</dt><dd>${evidence[key]}</dd></div>`)}</dl>
-    ${evidence.sources?.length > 0 && html`<ul aria-label="Sources">${evidence.sources.map(({ title, url }) =>
-      html`<li key=${url}><a href=${url} target="_blank" rel="noreferrer">${title}</a></li>`)}</ul>`}
-  </details>`;
-}
 
 function RecoveryCard({ title, icon, colour, as = "h3", evidence, children }) {
   return html`<article class="card pad recovery-card">
@@ -216,7 +204,7 @@ function Recovery({ syncFinished }) {
     setNotice(null);
     const reply = await postJson("/api/recovery", fields);
     const ok = reply.ok !== false && !!reply.settings;
-    if (ok) refresh();
+    if (ok) { refresh(); window.dispatchEvent(new Event("baseline:metric-guide")); }
     setNotice({ section, message: ok ? message : reply.message || "Could not save the changes.", error: !ok });
     setBusy(false);
     return ok;
