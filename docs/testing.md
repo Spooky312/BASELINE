@@ -108,6 +108,15 @@ weight had Apple's name instead, which hid that Garmin weight wasn't used.
   data only starts when asked, makes a backup first, and can be stopped and
   carried on to the end.
 
+### Running Trends
+
+The unit tests hand-check Monday–Sunday grouping, unknown distance, and the
+separate time and estimated distance denominators. The API test uses a
+synthetic Garmin FIT recording and a Connect profile. It updates the profile
+to verify that the saved reference stays fixed until replaced, and checks the
+CSV against the graph data. The browser test exercises week selection, distance
+coverage and saving the reference on desktop and phone.
+
 ### How your data stays safe
 
 - `tests/unit/common.py` sets up a throwaway database, removes any Garmin key
