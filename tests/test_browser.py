@@ -141,8 +141,14 @@ class BrowserTest(unittest.TestCase):
             self.visit(page, "metric/sleep_seconds")
             self.assertTrue(page.locator('svg[aria-label^="Sleep stages through"]').count()
                             or page.get_by_text("no timeline for this night").count())
-            # Backup button on Sources.
+            # Download the full CSV from the Sources page, then test backups.
             self.visit(page, "sources")
+            with page.expect_download(timeout=60000) as downloading:
+                page.get_by_role("link", name="Download CSV").click()
+            download = downloading.value
+            self.assertTrue(download.suggested_filename.startswith("baseline-export-"))
+            with download.path().open(encoding="utf-8") as f:
+                self.assertTrue(f.readline().startswith("record_type,date,source,"))
             page.get_by_role("button", name="Back up now").click()
             page.get_by_text("Backed up").first.wait_for(timeout=5000)
             # Data tab group cards open their pages.

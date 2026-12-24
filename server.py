@@ -13,6 +13,8 @@ page in your browser can't trigger a sync.
 
 from __future__ import annotations
 
+import csv
+import io
 import itertools
 import json
 import statistics
@@ -21,9 +23,11 @@ import re
 import os
 import secrets
 import sqlite3
+import shutil
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 import traceback
 import webbrowser
@@ -2554,6 +2558,179 @@ def build_summary() -> dict:
 
 
 # --------------------------------------------------------------------------
+# portable health export
+# --------------------------------------------------------------------------
+
+CSV_COLUMNS = ("record_type", "date", "source", "dataset", "activity_id", "field", "label", "value", "unit", "details_json")
+# Only health and workout tables. The API key, sync logs, rate budget and backup
+# paths aren't part of the person's health history.
+EXPORT_TABLES = ("daily_metrics", "hourly_metrics", "sleep_intervals", "activities", "routes",
+                 "activity_analysis", "raw_json", "field_info", "user_notes", "user_settings")
+EXPORT_JSON_FIELDS = {"payload", "bounds", "thumb", "track", "series", "splits", "efforts", "hr_hist", "sensors",
+                      "info", "power", "swim", "grid"}
+EXPORT_WORKOUT_FIELDS = {
+    "distance_m": ("Distance", "m"), "duration_s": ("Duration", "s"), "moving_duration_s": ("Moving time", "s"),
+    "calories": ("Calories", "kcal"), "avg_hr": ("Average heart rate", "bpm"), "max_hr": ("Maximum heart rate", "bpm"),
+    "avg_speed_mps": ("Average speed", "m/s"), "elevation_gain_m": ("Elevation gain", "m"),
+    "elevation_loss_m": ("Elevation loss", "m"),
+}
+EXPORT_SPORT_UNITS = {
+    "distance": "m", "distance_m": "m", "duration": "s", "race_time": "s", "count": "count", "kcal": "kcal",
+    "points": "points", "zones": "min", "pace": "s/km", "speed": "m/s", "climb": "m", "watts": "W", "wkg": "W/kg",
+    "rpm": "rpm", "spm": "steps/min", "strokes_min": "strokes/min", "percent": "%", "change": "%",
+    "ratio": "m/beat", "times": "ratio", "swolf": "score",
+}
+
+
+def csv_cell(value):
+    # Guard spreadsheet users against text that would be interpreted as a formula.
+    # The original value is still present in the JSON of a stored record.
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
+def export_health_csv(conn: sqlite3.Connection | None, handle, today: date) -> None:
+    """Write all saved health records and the app's calculated trends in one CSV.
+
+    Each row has a record type; numeric fields can be analysed directly, while
+    structured records retain their full fields in details_json. The caller
+    opens a read-only snapshot so an import cannot mix two versions of the data.
+    """
+    writer = csv.writer(handle)
+    writer.writerow(CSV_COLUMNS)
+    if conn is None:
+        return
+
+    def record(kind, day=None, source=None, dataset=None, activity_id=None, field=None, label=None,
+               value=None, unit=None, details=None):
+        writer.writerow([csv_cell(v) for v in (kind, day, source, dataset, activity_id, field, label, value, unit)]
+                        + [json.dumps(details, ensure_ascii=False, separators=(",", ":")) if details is not None else ""])
+
+    tables = {t for t in EXPORT_TABLES if _has_table(conn, t)}
+    workouts = {}
+    if "activities" in tables:
+        workouts = {i: (start, source) for i, start, source in conn.execute(
+            "SELECT activity_id, start_time_local, source FROM activities")}
+    apple_fields = {f: (label, unit) for f, label, unit in conn.execute(
+        "SELECT field, label, unit FROM field_info")} if "field_info" in tables else {}
+
+    # Source data is retained, including duplicate recordings (with their link),
+    # zero values, unknown units and the complete Garmin replies. JSON columns
+    # stay structured, so route samples and nested workout details aren't lost.
+    for table in EXPORT_TABLES:
+        if table not in tables:
+            continue
+        cursor = conn.execute(f"SELECT * FROM {table} ORDER BY rowid")
+        columns = [c[0] for c in cursor.description]
+        for values in cursor:
+            row = dict(zip(columns, values))
+            for key in EXPORT_JSON_FIELDS & row.keys():
+                if row[key] is not None:
+                    try:
+                        row[key] = json.loads(row[key])
+                    except (ValueError, TypeError):
+                        pass  # retain even an older record with unrecognised JSON
+            dataset = row.get("metric") or table
+            field = row.get("field") or row.get("key")
+            source = row.get("source") or ("apple_health" if dataset in ("apple_health", "apple_profile") else
+                                           "garmin" if table in ("daily_metrics", "raw_json") else None)
+            activity_id = row.get("activity_id")
+            date_key = row.get("date_key") or row.get("night") or ""
+            if date_key.startswith("id:") or dataset in (pull_mod.DETAIL, pull_mod.WORKOUTS):
+                try:
+                    activity_id = int(date_key.removeprefix("id:"))
+                except ValueError:
+                    pass
+            start, workout_source = workouts.get(activity_id, (None, None))
+            day = date_key[:10] if _is_day(date_key[:10]) else start[:10] if start else None
+            value = row.get("value_num")
+            if value is None:
+                value = row.get("value_text", row.get("value"))
+            label, unit = None, None
+            if table == "daily_metrics" and field:
+                if source == "apple_health":
+                    label, unit = apple_fields.get(field, (field, ""))
+                else:
+                    info = garmin_mod.label_for(dataset, field)
+                    label, unit = info["label"], info["unit"]
+                    if row.get("value_num") is not None:
+                        value = row["value_num"] * info["scale"]
+            elif table == "hourly_metrics":
+                label, unit = apple_fields.get(field, (field, ""))
+            elif table == "activities":
+                field, label = row.get("type"), row.get("name")
+            elif table == "sleep_intervals":
+                field, value = "stage", row.get("stage")
+            record(table, day, source or workout_source, dataset, activity_id, field, label, value, unit, row)
+            if table == "activities":
+                for key, (title, units) in EXPORT_WORKOUT_FIELDS.items():
+                    if row.get(key) is not None:
+                        record("workout_measurement", day, source, row.get("type"), activity_id, key, title,
+                               row[key], units, {"duplicate_of": row.get("duplicate_of"), "start": start})
+
+    if "daily_metrics" in tables:
+        for name, spec in SERIES.items():
+            rows = _combined(conn, spec)
+            for day, value, source, field in rows:
+                record("daily_trend", day, "apple_health" if source == "apple" else source, "baseline", field=name, label=spec["label"],
+                       value=value, unit=spec["unit"], details={"source_field": field, "so_far":
+                           day == today.isoformat() and (spec["combine"] == "max" or bool(spec.get("changes_all_day")))})
+            if rows:
+                detail = metric_detail(conn, name, None)
+                detail.pop("points", None)  # the complete daily series is above
+                record("health_metric_summary", source="baseline", dataset="health", field=name,
+                       label=spec["label"], unit=spec["unit"], details=detail)
+        for night in _nights(conn, "0000-01-01", today.isoformat()):
+            record("sleep_night", night["night"], night.get("source"), "sleep", details=night)
+        for night in stage_nights(conn):
+            record("sleep_stages", night["night"], night.get("source"), "sleep", details=night)
+        sleep = sleep_detail(conn, None)
+        sleep.pop("nights", None)
+        sleep.pop("stage_nights", None)
+        if sleep.get("found"):
+            record("sleep_summary", source="baseline", dataset="sleep", details=sleep)
+
+    # A new database can exist before the first sync's migrations have finished.
+    # The source records above are still exportable during that window.
+    if not {"activities", "daily_metrics", "raw_json", "routes"} <= tables:
+        return
+    activity_columns = {r[1] for r in conn.execute("PRAGMA table_info(activities)")}
+    route_columns = {r[1] for r in conn.execute("PRAGMA table_info(routes)")}
+    if not {"source_name", "duplicate_of"} <= activity_columns or not {"efforts", "hr_hist", "sensors"} <= route_columns:
+        return
+    scored = scored_sessions(conn)
+    for session in scored:
+        record("workout_effort", session["start"][:10], "baseline", session["sport"], session["id"],
+               "effort", "Heart-rate effort", session["points"], "points", session_summary(session))
+    for point in training.load_series(training.daily_points(scored), today):
+        record("training_load", point["date"], "baseline", "all_sports", field="load",
+               label="Daily effort", value=point["load"], unit="points", details=point)
+    for sport in training.SPORTS:
+        if not any(s["sport"] == sport for s in scored):
+            continue
+        ctx = training_context(conn, sport, scored)
+        for metric in metrics_mod.METRICS:
+            if sport not in metric.sports:
+                continue
+            for by in metric.by:
+                detail = metrics_mod.detail(metric, ctx, by, None)
+                if detail is None:
+                    continue
+                points = detail.pop("points")
+                for point in points:
+                    units = EXPORT_SPORT_UNITS.get(metric.fmt, "")
+                    if metric.fmt == "pace_100":
+                        units = f"s/100 {point.get('unit', 'm')}"
+                    elif metric.fmt == "per_stroke":
+                        units = f"{point.get('unit', 'm')}/stroke"
+                    record("sport_trend", point.get("date"), "baseline", sport, point.get("id"),
+                           metric.name, metric.label, point.get("value"), units, {"by": by, **point})
+                record("sport_metric_summary", source="baseline", dataset=sport, field=metric.name,
+                       label=metric.label, details=detail)
+
+
+# --------------------------------------------------------------------------
 # http
 # --------------------------------------------------------------------------
 
@@ -2574,6 +2751,37 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
+
+    def _download_health_csv(self) -> None:
+        today = local_today()
+        # Size the attachment without holding years of data in memory or leaving
+        # another copy of the person's health data on disk after the download.
+        with tempfile.TemporaryFile(mode="w+b") as raw:
+            text = io.TextIOWrapper(raw, encoding="utf-8", newline="")
+            try:
+                if DB_PATH.exists():
+                    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+                    try:
+                        conn.execute("BEGIN")
+                        export_health_csv(conn, text, today)
+                    finally:
+                        conn.close()
+                else:
+                    export_health_csv(None, text, today)
+                text.flush()
+                size = raw.tell()
+            finally:
+                text.detach()
+            raw.seek(0)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="baseline-export-{today.isoformat()}.csv"')
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            if self.command != "HEAD":
+                shutil.copyfileobj(raw, self.wfile)
 
     def _json(self, code: int, payload: dict) -> None:
         self._send(code, json.dumps(payload).encode(), "application/json")
@@ -2679,6 +2887,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         route = urlparse(self.path)
         path = route.path
+
+        if path == "/api/export.csv":
+            self._download_health_csv()
+            return
 
         if path in ("/", "/index.html"):
             page = WEB_DIR / "index.html"

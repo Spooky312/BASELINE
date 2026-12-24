@@ -250,6 +250,9 @@ The engine room.
   this hour.
 - **Sync automatically every day** and its time.
 - **Apple Health** — drop an export, import, and how old your Apple data is.
+- **Export data → Download CSV** — download your full saved Garmin and Apple
+  Health history in one file for analysis in another app or chat. See [Exporting
+  your data](#exporting-your-data).
 - **Training** — kilometres or miles, and your maximum heart rate for each
   sport. Leave it empty if you're not sure: it's never guessed from your age.
   Pool swims always use the pool's own units.
@@ -264,6 +267,32 @@ The engine room.
   fetched so far is saved.
 
 Preferences like theme and card order are kept per browser.
+
+### Exporting your data
+
+Open **Sources → Export data → Download CSV**. The file is named
+`baseline-export-YYYY-MM-DD.csv` and includes all history available on your
+computer. Its `record_type` column identifies daily and hourly readings,
+sleep intervals and summaries, workouts (including linked duplicate records),
+GPS tracks, splits, sensor analysis, Garmin's saved replies, field definitions,
+training settings and workout notes. Calculated health trends, sport metrics,
+and training load are included with their sources and methods.
+
+The `date`, `source`, `dataset`, `activity_id`, `field`, `label`, `value` and `unit`
+columns help with filtering and analysis. Nested readings and complete records
+are preserved as JSON in the `details_json` column. Blank values are missing;
+zeroes are real values. The `daily_trend` rows are the reconciled daily numbers
+shown by Baseline. Use these for daily totals rather than adding up overlapping
+source readings. Workouts with a `duplicate_of` link are copies of another
+recording. `workout_measurement` rows give common workout statistics as numeric
+values. Training metrics include their aggregation period.
+
+The download is generated from the locally synced database. It does not contact
+Garmin again or upload anything. The CSV can contain private health information,
+workout locations and personal profile information. It is excluded from Git by
+filename, along with backups and private notes. A repository privacy check also
+rejects these file types and private paths if added to Git. Keep saved copies
+private.
 
 ### Reading the numbers
 

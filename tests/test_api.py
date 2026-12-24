@@ -6,7 +6,10 @@ exercise every endpoint, the write guards, uploads and backups.
 """
 from __future__ import annotations
 
+import csv
+import io
 import json
+import sqlite3
 import sys
 import time
 import unittest
@@ -59,6 +62,52 @@ class ApiTest(unittest.TestCase):
             with urllib.request.urlopen(self.base + p, timeout=5) as r:
                 self.assertEqual(r.status, 200, p)
                 self.assertGreater(len(r.read()), 500, p)
+
+    def test_full_health_csv(self):
+        # The full export retains every saved health record and calculated trends,
+        # including data older than the default periods on the dashboard.
+        with urllib.request.urlopen(self.base + "/api/export.csv", timeout=60) as response:
+            self.assertEqual(response.status, 200)
+            self.assertIn("text/csv", response.headers["Content-Type"])
+            self.assertIn('attachment; filename="baseline-export-', response.headers["Content-Disposition"])
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            csv.field_size_limit(sys.maxsize)
+            rows = list(csv.DictReader(io.TextIOWrapper(response, encoding="utf-8", newline="")))
+        by_kind = {}
+        for row in rows:
+            by_kind.setdefault(row["record_type"], []).append(row)
+        conn = sqlite3.connect(f"file:{self.srv.db}?mode=ro", uri=True)
+        try:
+            for table in ("daily_metrics", "hourly_metrics", "sleep_intervals", "activities", "routes",
+                          "activity_analysis", "raw_json", "field_info"):
+                self.assertEqual(len(by_kind[table]), conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], table)
+            expected = conn.execute("SELECT activity_id, distance_m FROM activities WHERE distance_m > 0 LIMIT 1").fetchone()
+        finally:
+            conn.close()
+        workout = next(r for r in by_kind["activities"] if r["activity_id"] == str(expected[0]))
+        self.assertEqual(json.loads(workout["details_json"])["distance_m"], expected[1])
+        measurement = next(r for r in by_kind["workout_measurement"]
+                           if r["activity_id"] == str(expected[0]) and r["field"] == "distance_m")
+        self.assertEqual((float(measurement["value"]), measurement["unit"]), (expected[1], "m"))
+        self.assertTrue(any(json.loads(r["details_json"])["track"] for r in by_kind["routes"]))
+        self.assertTrue(any(json.loads(r["details_json"])["payload"] for r in by_kind["raw_json"]))
+        for kind in ("daily_trend", "health_metric_summary", "sleep_night", "sleep_stages", "sleep_summary",
+                     "sport_trend", "sport_metric_summary", "workout_effort", "training_load"):
+            self.assertTrue(by_kind[kind], kind)
+        self.assertNotIn("fetch_log", by_kind)
+        self.assertNotIn("rate_limit", by_kind)
+        self.assertTrue(any(r["field"] == "steps" and r["unit"] == "steps" for r in by_kind["daily_trend"]))
+
+    def test_csv_with_no_database(self):
+        empty = LiveServer(None)
+        try:
+            with urllib.request.urlopen(empty.base + "/api/export.csv", timeout=5) as r:
+                reader = csv.DictReader(io.TextIOWrapper(r, encoding="utf-8", newline=""))
+                self.assertIn("record_type", reader.fieldnames)
+                self.assertEqual(list(reader), [])
+            self.assertFalse(empty.db.exists())
+        finally:
+            empty.stop()
 
     def test_state_summary(self):
         s = self.get("/api/state")
@@ -141,7 +190,7 @@ class ApiTest(unittest.TestCase):
 
     def test_unknown_host_refused(self):
         # A DNS-rebinding page arrives with its own name in Host: no data for it.
-        for path in ("/", "/api/state", "/api/metric?name=steps"):
+        for path in ("/", "/api/state", "/api/metric?name=steps", "/api/export.csv"):
             req = urllib.request.Request(self.base + path, headers={"Host": "evil.example"})
             with self.assertRaises(urllib.error.HTTPError) as e:
                 urllib.request.urlopen(req, timeout=5)

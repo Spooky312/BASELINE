@@ -1,7 +1,10 @@
 """server.py: who may connect, and the numbers it works out."""
 from __future__ import annotations
 
+import csv
+import io
 import json
+import sqlite3
 import os
 import unittest
 from datetime import date, timedelta
@@ -33,6 +36,54 @@ class Access(unittest.TestCase):
     def test_tests_use_a_throwaway_database(self):
         self.assertIn(SAFE, server.DB_PATH.parents)
         self.assertFalse(server.has_garmin_key())
+
+
+class HealthCsv(DatabaseTest):
+    def test_export_preserves_zero_and_source_values_and_private_settings(self):
+        day = "2026-01-01"
+        pull.upsert_metric(self.conn, "apple_health", day, "totalSteps", 0, None, SEEN)
+        pull.upsert_metric(self.conn, "user_summary", day, "totalSteps", 100, None, SEEN)
+        pull.upsert_metric(self.conn, "user_summary", day, "status", None, "=sample", SEEN)
+        pull.upsert_raw(self.conn, "sleep", day, {"nested": [0, {"value": "synthetic"}]}, SEEN)
+        pull.upsert_raw(self.conn, pull.DETAIL, "1", {"splits": []}, SEEN)
+        pull.upsert_raw(self.conn, "apple_profile", "profile", {"test": True}, SEEN)
+        pull.upsert_activity(self.conn, 1, {"name": "=synthetic workout", "type": "running",
+                                          "start_time_local": day + "T08:00:00", "source": "garmin",
+                                          "distance_m": 0, "duration_s": 600}, SEEN)
+        pull.upsert_activity(self.conn, -2, {"type": "running", "start_time_local": day + "T08:00:00",
+                                           "source": "apple_health"}, SEEN)
+        self.conn.execute("UPDATE activities SET duplicate_of=1 WHERE activity_id=-2")
+        server.save_settings(self.conn, {"units": "metric"})
+        server.save_note(self.conn, 1, {"effort": "race"})
+        output = io.StringIO(newline="")
+        server.export_health_csv(self.conn, output, date.fromisoformat(day))
+        rows = list(csv.DictReader(io.StringIO(output.getvalue())))
+        zero = next(r for r in rows if r["record_type"] == "daily_metrics" and r["source"] == "apple_health")
+        self.assertEqual(float(zero["value"]), 0)
+        self.assertEqual(json.loads(zero["details_json"])["value_num"], 0)
+        trend = next(r for r in rows if r["record_type"] == "daily_trend" and r["field"] == "steps")
+        self.assertEqual(float(trend["value"]), 100)
+        self.assertTrue(json.loads(trend["details_json"])["so_far"])
+        text = next(r for r in rows if r["field"] == "status")
+        self.assertEqual(text["value"], "'=sample")
+        self.assertEqual(json.loads(text["details_json"])["value_text"], "=sample")
+        raw = next(r for r in rows if r["record_type"] == "raw_json" and r["dataset"] == "sleep")
+        self.assertEqual(json.loads(raw["details_json"])["payload"]["nested"][0], 0)
+        detail = next(r for r in rows if r["dataset"] == pull.DETAIL)
+        self.assertEqual((detail["activity_id"], detail["date"]), ("1", day))
+        profile = next(r for r in rows if r["dataset"] == "apple_profile")
+        self.assertEqual(profile["source"], "apple_health")
+        duplicate = next(r for r in rows if r["record_type"] == "activities" and r["activity_id"] == "-2")
+        self.assertEqual(json.loads(duplicate["details_json"])["duplicate_of"], 1)
+        self.assertEqual(len([r for r in rows if r["record_type"] == "workout_effort"]), 1)
+        self.assertTrue(any(r["record_type"] == "user_settings" for r in rows))
+        self.assertTrue(any(r["record_type"] == "user_notes" and r["activity_id"] == "1" for r in rows))
+
+    def test_export_handles_new_database_without_schema(self):
+        with sqlite3.connect(":memory:") as conn:
+            output = io.StringIO(newline="")
+            server.export_health_csv(conn, output, date(2026, 1, 1))
+            self.assertEqual(output.getvalue().splitlines(), [",".join(server.CSV_COLUMNS)])
 
 
 class Baselines(unittest.TestCase):
