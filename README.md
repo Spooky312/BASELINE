@@ -1,12 +1,12 @@
 # Baseline
 
-**A private health dashboard for your own Garmin and Apple Health data.**
+**A private health dashboard for Apple Watch, Garmin, or both.**
 
 Baseline answers three questions quickly — *how am I today, how am I
 trending, how did that workout go* — and keeps every number traceable to the
-reading it came from. It runs on your own computer in Docker. There are no
-accounts, no cloud and no AI-generated summaries: just your readings, compared
-with your own usual range, with the method shown wherever a number is worked out.
+reading it came from. Baseline runs on your computer and stores imported data
+locally. It compares readings with your own usual range and shows the methods
+behind its calculations.
 
 - [Getting started](#getting-started)
 - [Using Baseline](#using-baseline)
@@ -30,11 +30,21 @@ with your own usual range, with the method shown wherever a number is worked out
 
 - A Mac, Linux or Windows (WSL) computer with
   [Docker Desktop](https://www.docker.com/products/docker-desktop/) — or
-  Python 3.10+ if you'd rather not use Docker.
-- A **Garmin** watch and account, for daily syncing (optional).
-- An **iPhone** with Apple Health, for your history (optional).
+  Python 3.12 or later for a local Python installation.
 
-Either source works on its own; together they're reconciled day by day.
+Choose the setup that matches the devices you use. Start the app first, then
+follow the steps for your source.
+
+| Setup | What to do |
+| --- | --- |
+| **Apple Watch only** | [Import an Apple Health export](#4-bring-in-your-apple-health-history) from the iPhone paired with your watch. The same import works for data recorded by your iPhone. |
+| **Garmin only** | Sync your watch to Garmin Connect, [add your Personal API key](#2-add-your-garmin-key), then [sync from Baseline](#3-sync). |
+| **Apple Watch and Garmin** | Configure Garmin sync and import Apple Health into the same dashboard. Baseline reconciles overlapping daily readings and links duplicate workouts it identifies. |
+
+Available metrics depend on what your devices record and what each source
+supplies. Garmin Body Battery and synced Garmin zone profiles need the
+corresponding Garmin records. Apple Watch sleep timelines need sleep stages in
+the Apple Health export.
 
 ### 1. Start the app
 
@@ -58,9 +68,14 @@ If Docker isn't running, `start.sh` says so and uses Python for that run.
 
 ### 2. Add your Garmin key
 
+This step and the next apply to Garmin Connect. For Apple Health alone, go to
+[step 4](#4-bring-in-your-apple-health-history).
+
 Create a key at
 <https://connect.garmin.com/app/settings/personalApiToken>. It's shown only
-once, so copy it straight away. Then pick one:
+once, so copy it straight away. [Garmin Personal API instructions](https://developer.garmin.com/gc-developer-program/personal/personal-api/)
+
+Save the key using either of these options.
 
 - **`.env` (recommended)** — `cp .env.example .env`, uncomment the
   `GARMIN_PERSONAL_API_KEY=` line, paste the key after `=` (no quotes), and run
@@ -73,23 +88,25 @@ sent to the browser; `.env` and `data/` are never committed.
 
 ### 3. Sync
 
-Press **Sync** (bottom right). The first sync fetches the last 30 days and can
-take a few minutes. A notice tells you what came in. After that, Baseline
-syncs by itself every morning ([Automatic sync](#automatic-sync)), fetching
-what's new and checking recent days again. For anything older, see
+Press **Sync** (bottom right). The first Garmin sync fetches up to 30 days and
+can take a few minutes. A notice tells you what came in. With [Automatic sync](#automatic-sync)
+enabled, Baseline fetches new Garmin data daily and checks recent days again.
+For anything older, see
 [Older Garmin data](#older-garmin-data).
 
 ### 4. Bring in your Apple Health history
 
 1. On your iPhone: **Health** → your photo (top right) → **Export All Health
    Data**. This can take several minutes and makes `export.zip`.
+   [Apple Health export instructions](https://support.apple.com/guide/iphone/share-health-and-fitness-data-iph5ede58c3d/ios)
 2. Get the zip onto this computer (AirDrop works well).
 3. Drag it onto **Sources → Apple Health**, or put it in the `data/` folder and
    press **Import** (it appears on Today and in Sources).
 
-Years of data take a few minutes to import. Importing again later only adds
-what's new — it never duplicates, and an older export never overwrites newer
-data. Sources shows how old your Apple data is, so you know when to export again.
+Years of data can take a few minutes to import. Repeat the export and import to
+refresh Apple Health data. Baseline deduplicates imported records and preserves
+newer data when you import an older export. Sources shows the most recent
+imported day.
 
 ---
 
@@ -108,9 +125,8 @@ Your day at a glance.
   each with a strip of the last 7 days.
 - **Body check** — each recovery reading (HRV, resting heart rate, sleep,
   respiration, VO₂ max…) placed against **your usual range**. Readings outside
-  it are marked *higher* or *lower*, coloured green or red by whether that
-  direction is good for you. A reading needs 7+ days in the last 30 before it
-  gets a range.
+  it are marked *higher* or *lower* where applicable. A range needs at least
+  seven readings in the preceding 30 days.
 - **Your latest workout** and **recent workouts**.
 - **Hour by hour** opens today's [Day view](#day-view).
 - **Customise** hides and reorders the cards.
@@ -193,8 +209,10 @@ Open **Recovery** in the main navigation.
    see age-based sleep guidance and adult BMI screening context. Your usual
    heart-rate ranges come from your own recent readings.
 
-The Garmin Personal API does not supply the watch's Recovery Time. Enter a fresh
-watch reading when the estimate changes. [Recovery guide](docs/recovery.md)
+The countdown uses a manually entered Garmin watch estimate. The weekly
+intensity tally uses Garmin's recorded intensity minutes. Apple Health can
+supply sleep, weight, heart-rate readings and logged water when present in the
+export. [Recovery guide](docs/recovery.md)
 
 ### Workouts
 
@@ -225,10 +243,10 @@ Open one for:
 
 ### Data
 
-Every measurement either platform records, searchable. The group cards
-at the top — **Mobility**, **Nutrition**, **Hearing** — show a whole family
-together: small charts of each measure, recent change, and what each one means.
-Groups you have no data for are hidden.
+Search the measurements imported from Apple Health and received from Garmin.
+The **Mobility**, **Nutrition** and **Hearing** groups show charts of each
+measure, recent change and what each one means. Groups appear when there is
+data for them.
 
 **Garmin topics** show everything Garmin sends, by topic:
 - Sleep
@@ -356,12 +374,12 @@ private.
   applicable reference and sources. [Metric explanations](docs/metric-explanations.md)
 - **Your usual range** is the mean ± one standard deviation of the 30 days
   before the latest reading. It describes you; it isn't a medical norm.
-- **Every reading shows its date**; anything more than two days old is flagged.
-- **Every number shows its source** — Garmin, Apple Watch, iPhone or another app.
-- **Comparisons never mix devices.** Usual ranges, highlights, the usual week
-  and the HRV and resting-HR methods compare a device only with itself, so a
-  new device isn't mistaken for a change in you. Weight is the exception,
-  because every scale measures the same thing. Scales can still differ a little.
+- **Metric details show when readings were taken and where they came from.**
+  The latest reading is marked stale when it is more than two days old.
+- **Source matters for comparisons.** Usual ranges for HRV and resting heart
+  rate use the source of the latest reading. Highlights and the usual week
+  compare like sources where the metric requires it. Daily counters such as
+  steps use reconciled readings, and weight can use either source.
 - **Methods are shown where they're used**, with their sources where there are
   any, who they were studied on and their limits.
 - **A value that's still changing says "so far".** Today's steps aren't compared
@@ -582,8 +600,9 @@ undone. `--restore` also finds copies that only exist in the off-machine folder.
 
 ## Troubleshooting
 
-**The status says "No Garmin key".** The key isn't set, or `.env` was changed
-without `./start.sh --rebuild`. See [Add your Garmin key](#2-add-your-garmin-key).
+**The status says "No Garmin key".** This is expected for an Apple Health-only
+setup. If you want Garmin sync, see [Add your Garmin key](#2-add-your-garmin-key)
+and run `./start.sh --rebuild` after changing `.env` for Docker.
 
 **Sync shows a countdown.** There's a 60-second pause between syncs to stay
 inside Garmin's limits. If Garmin itself says "too many requests", Baseline
@@ -680,7 +699,7 @@ aside, start again, then **Import** and **Sync**.
 
 ### Where the data comes from
 
-**Garmin** — all 28 endpoints of Garmin's Personal API: daily summaries,
+**Garmin** — Baseline uses the Garmin Personal API to sync daily summaries,
 steps, stress, Body Battery, sleep, HRV, heart rate, SpO₂, respiration, VO₂
 max, fitness age, hydration, weight (every entry), weight goals, food logs,
 wellness summaries, women's health with cycle analysis, profile, heart-rate
@@ -691,12 +710,14 @@ workouts are included. Each request stays within the limits Garmin documents.
 Optional settings keep their defaults, except for three that would leave data
 out: all weight entries, multisport legs and cycle analysis are turned on.
 Body Battery's extra highs and lows for parts of the day aren't asked for, but
-the readings Garmin sends are kept. Weight goals are saved but not shown.
+the readings Garmin sends are kept. Available weight goals appear in the
+**Body** topic under **Data**.
 
-**Apple Health** — every record type in the export. Counters (steps, distance,
+**Apple Health** — Baseline imports supported records from the export, including
+Apple Watch and iPhone measurements. Counters (steps, distance,
 energy, nutrition) are summed per day; readings (heart rate, walking speed,
 audio level…) keep the day's average plus its low and high. Also sleep stages,
-activity goals, workout statistics and each workout's GPX route.
+activity goals, workout statistics and GPX routes where the export contains them.
 
 ### Keeping them honest
 
