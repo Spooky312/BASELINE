@@ -226,6 +226,34 @@
   .chart { width: 100%; }
   .sport-tabs { margin: 12px 0 2px; gap: 8px; position: relative; }
   .sport-tabs .filter { min-height: 44px; flex: none; }
+  .running-week-title { font: 700 16px var(--display); margin: 14px 0 8px; }
+  .run-days { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+  .run-days li { padding: 8px 0; background: var(--surface-2); border-radius: 8px; font-size: 12px; text-align: center;
+                 display: grid; justify-items: center; gap: 5px; }
+  .run-day-mark { display: inline-block; width: 9px; height: 9px; border: 1px solid var(--dim); border-radius: 50%; }
+  .run-day-mark.logged { background: var(--teal); border-color: var(--teal); }
+  .run-day-mark.upcoming { border-style: dashed; }
+  .run-days-key { display: flex; gap: 5px 12px; flex-wrap: wrap; font-size: 12px; margin: 6px 0 12px; }
+  .run-days-key span { display: inline-flex; align-items: center; gap: 5px; }
+  .running-week-table { font-size: 13px; }
+  .running-week-table :is(th, td) { padding: 7px 6px; border-bottom: 1px solid var(--outline); }
+  .running-week-table th { text-transform: none; letter-spacing: normal; }
+  .running-week-table tbody th { font-size: 13px; }
+  .running-workout-link { color: var(--primary-ink); font-weight: 650; text-decoration: underline; text-underline-offset: 2px; }
+  .running-reference { margin: 0 0 12px; }
+  .running-reference-row { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
+  .running-reference-row > div { flex: 1 1 220px; min-width: 0; }
+  .running-reference-row .muted { margin-top: 3px; }
+  .running-reference-status { margin-top: 6px; }
+  .running-intensity .seg button { min-height: 44px; }
+  .running-intensity-total { font-size: 15px; margin-bottom: 3px; }
+  .running-coverage { font-size: 13px; }
+  .zone-values { font-size: 13px; margin: 9px 0 0; }
+  .zone-value { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--outline); }
+  .zone-value dt { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .zone-value i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .zone-value dd { text-align: right; margin: 0; font-variant-numeric: tabular-nums; }
+  .zone-range, .zone-share { display: block; font-size: 12px; }
   .section-fold { margin-top: 26px; }
   .section-fold > summary { cursor: pointer; padding: 10px 0; }
   .section-fold > summary h2 { display: inline; margin-right: 10px; }
@@ -351,6 +379,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" crossorigin></script>
 <script src="/static/lib.js"></script>
 <script src="/static/views.js"></script>
+<script src="/static/running-trends.js"></script>
 <script src="/static/training.js"></script>
 <script src="/static/pages.js"></script>
 <script src="/static/app.js"></script>
