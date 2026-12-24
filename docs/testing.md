@@ -132,6 +132,11 @@ missing estimates, workout deduplication and overlap, watch-zone fallback
 coverage and the legacy launcher. New tests use synthetic data and reach
 `main` through the release integration branch after review.
 
+The first-sync regression checks the HTTP status response while a database
+file exists with no schema and while base tables await migrations. A failed
+schema setup rolls back, and the status response keeps exposing the sync job
+until the summary is ready.
+
 ### How your data stays safe
 
 - `tests/unit/common.py` sets up a throwaway database, removes any Garmin key
