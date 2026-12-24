@@ -100,6 +100,50 @@ class Weeks(unittest.TestCase):
         self.assertEqual((got["state"], got["points"], got["total"]), ("no_period", [], 1))
 
 
+class WeekStructure(unittest.TestCase):
+    def test_current_week_counts_dates_separately_from_runs(self):
+        ctx = context(session(0, 30, 8000, id=1), session(0, 30, 2000, id=2, counted_s=900),
+                      session(2, 15, 3000, indoor=True), session(1, included=False), session(-1))
+        point, = graph("week_structure", ctx)["points"]
+        self.assertEqual(point, {
+            "date": "2026-03-16", "end": "2026-03-22", "so_far": True,
+            "value": 2, "n": 3, "days": [True, False, True, None, None, None, None], "gap_days": 1,
+            "seconds": 3600, "outdoor_distance_m": 10000, "indoor_distance_m": 3000,
+            "longest_run_m": 8000, "longest_run_id": 1, "longest_share_pct": 80,
+        })
+
+    def test_incomplete_week_totals_stay_unknown_independently(self):
+        ctx = context(session(0, metres=None), session(1, metres=2500, indoor=True, seconds=0, counted_s=0),
+                      session(2, metres=6000))
+        point, = graph("week_structure", ctx)["points"]
+        self.assertEqual((point["n"], point["value"], point["gap_days"]), (3, 3, 0))
+        self.assertEqual(point["indoor_distance_m"], 2500)
+        for key in ("seconds", "outdoor_distance_m", "longest_run_m", "longest_run_id", "longest_share_pct"):
+            self.assertIsNone(point[key], key)
+
+    def test_recorded_zero_and_missing_indoor_distance(self):
+        ctx = context(session(0, metres=0, id=1), session(1, indoor=True, metres=None))
+        point, = graph("week_structure", ctx)["points"]
+        self.assertEqual((point["outdoor_distance_m"], point["longest_run_m"], point["longest_run_id"]), (0, 0, 1))
+        self.assertIsNone(point["longest_share_pct"])
+        self.assertIsNone(point["indoor_distance_m"])
+
+    def test_gap_week_and_previous_finished_week(self):
+        ctx = context(session(16), session(0))
+        first, empty, latest = graph("week_structure", ctx)["points"]
+        self.assertEqual((first["date"], first["gap_days"], first["so_far"]), ("2026-03-02", 6, False))
+        self.assertEqual(empty, {
+            "date": "2026-03-09", "end": "2026-03-15", "so_far": False,
+            "value": 0, "n": 0, "days": [False] * 7, "gap_days": 7,
+            "seconds": 0, "outdoor_distance_m": 0, "indoor_distance_m": 0,
+            "longest_run_m": None, "longest_run_id": None, "longest_share_pct": None,
+        })
+        card = m.card(m.find("week_structure", "running"), ctx)
+        self.assertEqual((card["latest"], card["previous"]), (latest, empty))
+        self.assertIsNone(graph("week_structure", context()))
+        self.assertIsNone(m.find("week_structure", "cycling"))
+
+
 class Overview(unittest.TestCase):
     def test_pace_is_total_time_over_total_distance(self):
         ctx = context(session(0, 10, 2000.0), session(1, 60, 10_000.0))
