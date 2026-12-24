@@ -6,6 +6,7 @@ const { html, useState, useEffect, useFetch, postJson, useWidth, useRef, nf, dur
 
 const { WeekStructure, ZoneReference, IntensityMix, runDays } = window.RunningTrends;
 
+const { MetricHelp, MetricKey } = window.MetricGuide;
 const SPORTS = { running: ["Running", "run"], cycling: ["Cycling", "bike"], swimming: ["Swimming", "swim"], other: ["Other", "sparkle"] };
 const TABS = { overview: ["Overview", "home"], ...SPORTS, health: ["Health", "heart"] };
 const ASKS = { Overview: "How much am I doing?", Performance: "How fast or strong am I?", "Training load": "How hard has my training been?",
@@ -37,15 +38,6 @@ function Warning({ text }) {
 
 /* The two amounts a ratio compares. */
 const compared = (m, p) => m.amount_fmt && p ? `${show(m.amount_fmt, p.week)} in 7 days, against ${show(m.amount_fmt, p.usual)} a week before` : null;
-
-function HowItWorks({ how, extra }) {
-  return html`<details style=${{ marginTop: "12px", fontSize: "13px" }}><summary style=${{ cursor: "pointer", fontWeight: 650, padding: "6px 0" }}>How this works</summary>
-    <dl style=${{ margin: "4px 0 0", lineHeight: 1.5 }}>
-      ${[["Method", how.method], ["Who it was studied on", how.studied], ["Limits", how.limits], ["This app's own choices", how.choices], ...(extra || [])].filter(([, v]) => v)
-        .map(([k, v]) => html`<div key=${k} style=${{ marginBottom: "8px" }}><dt style=${{ fontWeight: 650 }}>${k}</dt><dd class="muted" style=${{ margin: 0 }}>${v}</dd></div>`)}
-      ${how.sources?.length > 0 && html`<div><dt style=${{ fontWeight: 650 }}>Sources</dt>${how.sources.map(s => html`<dd key=${s.url} style=${{ margin: 0 }}>
-        <a href=${s.url} target="_blank" rel="noreferrer noopener">${s.title}</a></dd>`)}</div>`}</dl></details>`;
-}
 
 /* A few recent values. The graph page has the detail. */
 function Recent({ card, color }) {
@@ -123,7 +115,7 @@ function EffortMark({ w, onSaved }) {
 function MetricCard({ card, sport, nav, i }) {
   const color = SPORT_COLOR[sport], p = card.latest, week = card.shown_by === "week";
   const display = q => card.name === "week_structure" ? runDays(q.value) : show(card.fmt, q.value, q);
-  return html`<div class="card pad tap rise" style=${{ animationDelay: `${i * 30}ms`, display: "flex", flexDirection: "column" }}
+  return html`<div class="card rise explained-card"><div class="pad tap" style=${{ animationDelay: `${i * 30}ms`, display: "flex", flexDirection: "column" }}
       ...${press(() => nav(`training/${sport}/${card.name}`), `${card.label}: open graph`)}>
     <div style=${{ display: "flex", gap: "8px", alignItems: "center", justifyContent: "space-between" }}>
       <span style=${{ fontWeight: 650, fontSize: "14px" }}>${card.label}</span><${Level} state=${card.state}/></div>
@@ -134,7 +126,8 @@ function MetricCard({ card, sport, nav, i }) {
         card.groups?.length > 1 && p.group, card.previous && `last week ${display(card.previous)}`, compared(card, p)].filter(Boolean).join(" · ")}</div>
       ${!card.warning && html`<${Recent} card=${card} color=${color}/>`}</div>`}
     <${Warning} text=${card.warning}/>
-  </div>`;
+  </div><div class="metric-info-inset"><${MetricHelp} category="sport" metric=${`${sport}/${card.name}`} label=${card.label}
+    fallback=${{ meaning: card.what, method: card.how.method, limitations: card.how.limits, sources: card.how.sources }} compact=${true}/></div></div>`;
 }
 
 function SportPage({ sport, nav }) {
@@ -165,6 +158,7 @@ function OtherTypes({ types, nav }) {
       <div class="row-main"><div style=${{ fontWeight: 600 }}>${pretty(t.type)}</div>
         <div class="row-sub">${[`${t.sessions} session${t.sessions === 1 ? "" : "s"}`, dur(t.seconds), t.meters > 0 && show("distance", t.meters), t.points > 0 && `effort ${nf(t.points)}`].filter(Boolean).join(" · ")}</div></div>
       <${Icon} name="chevR" size=${15}/></button>`)}
+    <${MetricKey} items=${[["count", "Sessions"], ["workout_time", "Workout time"], ["workout_distance", "Distance"], ["effort", "Effort"]]}/>
     <div class="pad dim" style=${{ fontSize: "12px", paddingTop: "10px" }}>Heart rate misses much of what makes strength training hard, so its effort can look low.</div></div>`;
 }
 
@@ -178,7 +172,8 @@ function WeekBySport({ nav }) {
       <${Badge} name=${SPORTS[w.sport][1]} color=${SPORT_COLOR[w.sport]} size=${30}/>
       <div class="row-main"><div style=${{ fontWeight: 600 }}>${SPORTS[w.sport][0]}</div>
         <div class="row-sub">${w.sessions ? [`${w.sessions} workout${w.sessions === 1 ? "" : "s"}`, dur(w.seconds), w.with_hr ? `effort ${nf(w.points)}` : "no heart rate"].join(" · ") : "Nothing yet this week"}</div></div>
-      <${Icon} name="chevR" size=${15}/></button>`)}</div>`;
+      <${Icon} name="chevR" size=${15}/></button>`)}
+    <${MetricKey} items=${[["count", "Workouts"], ["workout_time", "Training time"], ["effort", "Effort"]]}/></div>`;
 }
 
 const TAB_KEY = "baseline.trends.tab";
@@ -287,7 +282,9 @@ function TrainingMetric({ arg, query, nav, syncFinished }) {
       ${FASTER_IS_LOWER.has(m.fmt) && points.length > 0 && html`<div class="dim" style=${{ fontSize: "12px" }}>Higher on the graph is faster.</div>`}
       ${m.reason && m.state !== "not_enough" && html`<div class="note info" style=${{ marginTop: "10px", fontSize: "13px" }}>${m.reason}</div>`}
       ${m.coverage && html`<div class="muted" style=${{ fontSize: "12.5px", marginTop: "8px" }}>${`Heart rate on ${m.coverage.samples + m.coverage.average} of ${m.coverage.sessions} workouts.`}</div>`}
-      <${HowItWorks} how=${m.how} extra=${[["Your zones", m.zones_from]]}/>
+      <${MetricHelp} category="sport" metric=${`${sport}/${name}`} label=${m.label}
+        summary="How this works" comparison=${m.zones_from} fallback=${{ meaning: m.what, method: m.how.method, studied: m.how.studied,
+          limitations: m.how.limits, choices: m.how.choices, sources: m.how.sources }}/>
     </div></div>`;
 }
 
@@ -309,6 +306,7 @@ function GarminZoneProfiles({ profiles }) {
           <dd class="num" style=${{ margin: 0, fontWeight: 650, fontSize: "13px" }}>${nf(floor)}</dd></div>`)}
       </dl>
     </div>`)}
+    ${profiles.length > 0 && html`<${MetricHelp} category="measures" metric="zones" label="Garmin heart-rate zones"/>`}
   </section>`;
 }
 
@@ -341,6 +339,7 @@ function TrainingSettings({ onUnits, syncFinished }) {
         <input type="number" inputmode="numeric" min="80" max="250" aria-label=${`${pretty(k)} maximum heart rate`} value=${draft[k] ?? set ?? ""} placeholder="not set" class="filter"
           style=${{ width: "104px", font: "inherit" }} onInput=${e => setDraft({ ...draft, [k]: e.target.value })}/>
         ${used && html`<span class="dim" style=${{ fontSize: "12px", flex: "1 1 160px" }}>${used.bpm ? `Using ${nf(used.bpm)}: ${used.source}` : "Not known yet, so effort isn't shown"}</span>`}</label>`; })}</div>
+    <${MetricHelp} category="measures" metric="max_hr_setting" label="Maximum heart rate"/>
     <button class="btn sm primary" style=${{ marginTop: "12px" }} disabled=${!Object.keys(draft).length}
       onClick=${() => save({ max_hr: Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, v === "" ? null : Number(v)])) })}>Save heart rates</button>
     ${message && html`<div role="status" class="muted" style=${{ fontSize: "13px", marginTop: "8px" }}>${message}</div>`}

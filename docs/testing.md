@@ -137,6 +137,15 @@ file exists with no schema and while base tables await migrations. A failed
 schema setup rolls back, and the status response keeps exposing the sync job
 until the summary is ready.
 
+### Site-wide metric explanations
+
+Registry tests check every health series and sport metric, including the
+original sport calculation methods and citations. The API test verifies a
+read-only first launch, optional Recovery references and source provenance.
+The desktop and phone browser test opens explanation boxes on Today, metric
+details, training, Garmin tables and workout splits. It also changes a known
+field to an incompatible unit to verify that the reference is withheld.
+
 ### How your data stays safe
 
 - `tests/unit/common.py` sets up a throwaway database, removes any Garmin key

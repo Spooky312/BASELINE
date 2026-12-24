@@ -39,6 +39,7 @@ from urllib.parse import parse_qs, urlparse
 from baseline import PROJECT_DIR
 from baseline.dashboard import autosync
 from baseline.dashboard import garmin as garmin_mod
+from baseline.dashboard.metric_evidence import metric_guide
 from baseline.dashboard import recovery
 from baseline.dashboard.jobs import SyncJob
 from baseline.dashboard.recovery_evidence import explanations as recovery_explanations
@@ -381,6 +382,21 @@ def recovery_snapshot(conn: sqlite3.Connection | None, today: date, now: datetim
     return {**snapshot, "explanations": recovery_explanations(snapshot)}
 
 
+def dashboard_metric_guide(conn: sqlite3.Connection | None) -> dict:
+    """Shared explanations with only the profile context they can use."""
+    saved = UserPreferences(conn).settings() if conn is not None else {}
+    settings = recovery.settings_view(saved)
+    units = units_in_use(conn) if conn is not None and has_table(conn, "raw_json") else saved.get("units", "metric")
+    readings = {}
+    if (conn is not None and settings["height_cm"] is not None and (settings["age"] or 0) >= 20
+            and has_table(conn, "daily_metrics")):
+        today = local_today().isoformat()
+        weights = [v for d, v, *_ in _combined(conn, SERIES["weight"]) if d <= today and math.isfinite(v)]
+        if weights:
+            readings["weight"] = {"value": weights[-1]}
+    return metric_guide({"settings": settings, "units": units, "readings": readings})
+
+
 def highlights(conn, limit: int = 6) -> list[dict]:
     """Trend highlights: the last 30 days against the 90 before them.
 
@@ -433,6 +449,7 @@ def metric_detail(conn, name: str | None, days: int | None, field: str | None = 
     out = {**head, "found": True, "points": points,
            "latest": points[-1]["value"] if points else rows[-1][1],
            "latest_date": rows[-1][0],
+           "latest_source": rows[-1][2],
            "stale_days": (today - date.fromisoformat(rows[-1][0])).days,
            "total_days": len(rows), "first_date": rows[0][0], "window_days": days,
            "by_source": [], "fields_used": [],
@@ -2920,6 +2937,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(404, b"not found", "text/plain")
                 return
             self._send(200, target.read_bytes(), ctype)
+            return
+
+        if path == "/api/metric-guide":
+            if DB_PATH.exists():
+                with closing(sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)) as conn:
+                    conn.execute("BEGIN")
+                    payload = dashboard_metric_guide(conn)
+            else:
+                payload = dashboard_metric_guide(None)
+            self._json(200, payload)
             return
 
         if path == "/api/recovery":
