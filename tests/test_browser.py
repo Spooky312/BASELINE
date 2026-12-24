@@ -294,6 +294,69 @@ class BrowserTest(unittest.TestCase):
                 finally:
                     ctx.close()
 
+    def test_site_wide_metric_explanations(self):
+        def incompatible_speed_unit(route):
+            response = route.fetch()
+            route.fulfill(response=response, json={**response.json(), "unit": "km/h"})
+
+        for view, viewport, scheme in VIEWS:
+            with self.subTest(view=view):
+                ctx, page, problems = self.open(viewport, scheme, reduced=True)
+                page.set_default_timeout(10000)
+                try:
+                    self.visit(page, "")
+                    steps = page.locator('summary[aria-label="About Steps"]').first
+                    steps.press("Enter")
+                    steps.locator("..").get_by_text(re.compile("6,000–8,000 steps")).wait_for()
+                    self.assertTrue(page.url.endswith("#/"), "opening help should leave the metric card in place")
+                    steps.press("Enter")
+                    steps.locator("..").get_by_text(re.compile("6,000–8,000 steps")).wait_for(state="hidden")
+
+                    self.visit(page, "metric/resting_hr")
+                    page.locator(".metric-explanation > summary").filter(has_text=re.compile("About Resting Heart Rate", re.I)).first.click()
+                    page.get_by_text(re.compile("60–100 bpm for most calm resting adults")).wait_for()
+                    page.get_by_role("link", name="AHA resting pulse").wait_for()
+
+                    self.visit(page, "training/running/pace")
+                    page.get_by_text("How this works", exact=True).click()
+                    page.get_by_text(re.compile("lower.*faster", re.I)).first.wait_for()
+                    page.locator(".metric-explanation-content").get_by_text("Method", exact=True).wait_for()
+
+                    self.visit(page, "field/hk.WalkingSpeed")
+                    page.get_by_text("About Walking Speed", exact=True).click()
+                    page.get_by_role("link", name="Studenski et al., gait speed in older adults").wait_for()
+                    speed = re.compile(r"/api/metric\?field=hk\.WalkingSpeed&days=")
+                    page.route(speed, incompatible_speed_unit)
+                    page.reload(wait_until="networkidle")
+                    page.get_by_text("About Walking Speed", exact=True).click()
+                    page.get_by_text(re.compile("A validated target range is unavailable")).wait_for()
+                    self.assertEqual(page.get_by_role("link", name="Studenski et al., gait speed in older adults").count(), 0)
+                    page.unroute(speed, incompatible_speed_unit)
+                    self.visit(page, "field/dailySleepDTO.sleepScores.overall.value")
+                    page.get_by_text("About Sleep score", exact=True).click()
+                    page.get_by_text(re.compile("A validated target range is unavailable")).wait_for()
+                    page.get_by_role("link", name="Garmin Personal API").wait_for()
+
+                    self.visit(page, "group/garmin.sleep")
+                    columns = page.locator(".metric-key > summary").filter(has_text="Column explanations").first
+                    columns.click()
+                    column = columns.locator("..").locator(".metric-explanation > summary").first
+                    column.click()
+                    column.locator("..").get_by_text("What it measures", exact=True).wait_for()
+
+                    self.visit(page, self.routes[-1])
+                    page.get_by_role("tab", name="Splits", exact=True).click()
+                    page.locator(".metric-key > summary").first.click()
+                    page.get_by_text("About Split pace", exact=True).click()
+                    page.get_by_text(re.compile("lower pace value is faster")).first.wait_for()
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 1)
+                    self.assertEqual(problems, [])
+                except Exception as e:
+                    keep_evidence(page, f"{view} metric explanations", problems, e)
+                    raise
+                finally:
+                    ctx.close()
+
 
 # Chart text that runs past the edge of its chart, so part of it can't be read.
 CUT_OFF = """els => els.filter(e => {
@@ -307,7 +370,7 @@ class PeopleTest(BrowserTest):
     WHO = ("new_runner", "pro_cyclist", "competitive_swimmer", "amateur_runner", "triathlete", "adaptive_athletes", "no_devices", "nothing_yet")
     test_every_page = test_interactions = test_reduced_motion = test_garmin_watch_zone_display = None  # tested above
     test_running_trends_planning = None
-    test_recovery_tab_and_metric_explanations = None
+    test_recovery_tab_and_metric_explanations = test_site_wide_metric_explanations = None
 
     @classmethod
     def setUpClass(cls):
@@ -348,7 +411,7 @@ class PeopleTest(BrowserTest):
                             problems.clear()
                             try:
                                 self.visit(page, route)
-                                for fold in page.locator("details > summary").all():
+                                for fold in page.locator("details:not(.metric-explanation, .metric-key) > summary").all():
                                     fold.click()
                                 text = page.inner_text(".page")
                                 for bad in ("NaN", "undefined", "Infinity", "[object"):
