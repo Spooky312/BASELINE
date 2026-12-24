@@ -23,6 +23,19 @@ def http_error(status: int) -> pull.HttpError:
     return pull.HttpError(status_code=status, method="GET", url="https://garmin.test/x", response_text="sorry")
 
 
+class DatabaseInitialisation(TempDirTest):
+    def test_failed_schema_creation_rolls_back_the_unfinished_database(self):
+        path = self.tmp / "fresh.db"
+        broken_routes = pull.routes.ROUTES_SCHEMA + "SELECT * FROM missing_for_test;"
+        with mock.patch.object(pull.routes, "ROUTES_SCHEMA", broken_routes):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "missing_for_test"):
+                pull.init_db(path)
+        with contextlib.closing(sqlite3.connect(path)) as reader:
+            self.assertEqual(reader.execute("SELECT name FROM sqlite_schema WHERE type = 'table'").fetchall(), [])
+        with contextlib.closing(pull.init_db(path)) as conn:
+            self.assertIsNotNone(conn.execute("SELECT duplicate_of FROM activities").description)
+
+
 class ReadingReplies(unittest.TestCase):
     def test_flatten(self):
         self.assertEqual(pull.flatten({"a": {"b": 1}, "c": [{"d": 2}, 3], "e": None}),

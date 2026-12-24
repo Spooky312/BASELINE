@@ -15,10 +15,35 @@ from common import CommandTest, ServerTest
 from fake_garmin import KEY, FakeGarmin
 
 import fit_writer
+from baseline.ingest import pull
 
 EXPORT = (b'<?xml version="1.0"?><HealthData><ExportDate value="2026-03-02 10:00:00 +0000"/>'
           b'<Record type="HKQuantityTypeIdentifierStepCount" sourceName="w" unit="count" value="%d" '
           b'startDate="2026-03-01 09:00:00 +0000" endDate="2026-03-01 10:00:00 +0000"/></HealthData>')
+
+
+class FirstSyncState(ServerTest):
+    def test_status_stays_available_while_the_database_is_being_initialised(self):
+        self.serve()
+        self.srv.db.touch()
+
+        def assert_waiting():
+            code, state = self.call("/api/state")
+            self.assertEqual(code, 200, state)
+            self.assertIsInstance(state["sync"]["running"], bool)
+            self.assertEqual(state["summary"], {"exists": False})
+
+        with self.subTest("database file exists before any tables"):
+            assert_waiting()
+        with contextlib.closing(sqlite3.connect(self.srv.db)) as conn:
+            conn.executescript(pull.SCHEMA + pull.routes.ROUTES_SCHEMA)
+        with self.subTest("base tables exist before migration columns"):
+            assert_waiting()
+        with contextlib.closing(pull.init_db(self.srv.db)):
+            code, state = self.call("/api/state")
+        self.assertEqual(code, 200, state)
+        self.assertIsInstance(state["sync"]["running"], bool)
+        self.assertTrue(state["summary"]["exists"])
 
 
 class OlderWorkouts(ServerTest):
