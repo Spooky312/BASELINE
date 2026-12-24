@@ -39,6 +39,7 @@ from baseline import PROJECT_DIR
 from baseline.dashboard import autosync
 from baseline.dashboard import garmin as garmin_mod
 from baseline.dashboard.jobs import SyncJob
+from baseline.dashboard.trends_export import write_running_trend
 from baseline.ingest import pull as pull_mod
 from baseline.storage import backup as backup_mod
 from baseline.storage import has_table
@@ -2676,6 +2677,8 @@ def export_health_csv(conn: sqlite3.Connection | None, handle, today: date) -> N
                         units = f"{point.get('unit', 'm')}/stroke"
                     record("sport_trend", point.get("date"), "baseline", sport, point.get("id"),
                            metric.name, metric.label, point.get("value"), units, {"by": by, **point})
+                    if sport == "running" and metric.name in ("week_structure", "zones"):
+                        write_running_trend(record, metric.name, point, detail)
                 record("sport_metric_summary", source="baseline", dataset=sport, field=metric.name,
                        label=metric.label, details=detail)
 

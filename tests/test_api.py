@@ -15,6 +15,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -44,11 +45,13 @@ class ApiTest(unittest.TestCase):
             self.assertNotIn("error", d, f"{path}: {d.get('error')}")
         return d
 
-    def post(self, path: str, body: bytes = b"{}", token: bool = True, headers: dict | None = None) -> tuple[int, dict]:
+    def post(self, path: str, body: bytes = b"{}", token: bool = True, headers: dict | None = None,
+             *, server: LiveServer | None = None) -> tuple[int, dict]:
+        target = server or self.srv
         h = {"Content-Type": "application/json", **(headers or {})}
         if token:
-            h["X-Sync-Token"] = self.token
-        req = urllib.request.Request(self.base + path, data=body, method="POST", headers=h)
+            h["X-Sync-Token"] = target.token
+        req = urllib.request.Request(target.base + path, data=body, method="POST", headers=h)
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
                 return r.status, json.loads(r.read() or b"{}")
@@ -188,6 +191,78 @@ class ApiTest(unittest.TestCase):
         distance, details = rows["distance_m"]
         self.assertEqual((distance["record_type"], float(distance["value"]), distance["unit"]), ("cross_engineered", 210, "m"))
         self.assertEqual((details["sample_s"], details["distance_sample_s"], details["method"]), (60, 60, "Lactate threshold"))
+
+    def test_running_trends_reference_and_csv(self):
+        from make_fixture import WATCH_ZONE_WORKOUT_ID, add_watch_zone_workouts  # noqa: PLC0415
+
+        watch_server = LiveServer(None)
+        self.addCleanup(watch_server.stop)
+        add_watch_zone_workouts(watch_server.db)
+        base = watch_server.base
+
+        def metric(name):
+            return self.get(f"/api/derived?name={name}&sport=running&by=week", base=base)
+
+        ref_url = "/api/training-settings"
+        save_current = b'{"running_zone_reference":"save_current"}'
+        preview = metric("zones")
+        self.assertIsNone(preview["reference"])
+        self.assertEqual(preview["floors"], [105, 120, 145, 165, 185])
+        watched, summary = preview["points"][:2]
+        self.assertEqual((watched["n"], watched["hr_runs"], watched["time_s"], watched["distance_runs"]), (1, 1, 240, 1))
+        self.assertGreater(watched["distance_m"], 800)
+        self.assertEqual((summary["n"], summary["hr_runs"], summary["distance_runs"]), (1, 0, 0))
+        self.assertIsNone(summary["time_s"])
+        self.assertIsNone(summary["distance_m"])
+        self.assertTrue(preview["points"][-1]["so_far"])
+
+        structure = metric("week_structure")["points"][0]
+        self.assertEqual((structure["date"], structure["end"], structure["so_far"]), ("2026-02-23", "2026-03-01", False))
+        self.assertEqual((structure["value"], structure["n"], structure["seconds"], structure["gap_days"]), (1, 1, 240, 6))
+        self.assertEqual((structure["outdoor_distance_m"], structure["indoor_distance_m"]), (0, 840))
+        self.assertEqual(structure["days"], [False, False, False, False, False, False, True])
+
+        self.assertEqual(self.post(ref_url, save_current, token=False, server=watch_server)[0], 403)
+        self.assertEqual(self.post(ref_url, b'{"running_zone_reference":[100,120,140,160,180]}', server=watch_server)[0], 400)
+        status, saved = self.post(ref_url, save_current, server=watch_server)
+        self.assertEqual(status, 200)
+        reference = saved["running_zone_reference"]
+        self.assertEqual(reference["floors"], preview["floors"])
+
+        # A sync can bring revised Garmin floors. The saved comparison is stable.
+        with closing(sqlite3.connect(watch_server.db)) as conn, conn:
+            conn.execute("UPDATE raw_json SET payload = json_set(payload, '$[0].zone1Floor', 135, '$[0].zone2Floor', 150,"
+                         " '$[0].zone3Floor', 160, '$[0].zone4Floor', 180, '$[0].zone5Floor', 195)"
+                         " WHERE metric = 'heart_rate_zones'")
+        pinned = metric("zones")
+        self.assertEqual(pinned["current_floors"], [135, 150, 160, 180, 195])
+        self.assertEqual(pinned["reference"], reference)
+        self.assertEqual(pinned["points"], preview["points"])
+        self.assertEqual(self.get(ref_url, base=base)["running_zone_reference"], reference)
+        self.assertEqual(self.post(ref_url, save_current, server=watch_server)[0], 200)
+        replaced = metric("zones")
+        self.assertEqual(replaced["floors"], pinned["current_floors"])
+        self.assertEqual(replaced["points"][0]["time_parts_s"][0], 60)
+        workout = self.get(f"/api/workout?id={WATCH_ZONE_WORKOUT_ID}", base=base)["zones"]
+        self.assertEqual((workout["origin"], workout["total_s"]), ("garmin_watch", 240))
+
+        with urllib.request.urlopen(base + "/api/export.csv", timeout=60) as response:
+            csv.field_size_limit(sys.maxsize)
+            rows = [(row, json.loads(row["details_json"])) for row in
+                    csv.DictReader(io.TextIOWrapper(response, encoding="utf-8", newline=""))
+                    if row["dataset"] in ("running_week_structure", "running_intensity_mix")]
+        self.assertTrue(rows)
+        self.assertTrue(all(row["record_type"] == "cross_engineered" for row, _ in rows))
+        indoor, week = next((row, d) for row, d in rows if row["field"] == "indoor_distance_m"
+                            and row["date"] == structure["date"])
+        self.assertEqual((float(indoor["value"]), indoor["unit"], week["run_days"]), (840, "m", structure["days"]))
+        zone, provenance = next((row, d) for row, d in rows if row["field"] == "zone_time_s"
+                                and row["date"] == watched["date"] and d["zone"] == 0)
+        self.assertEqual((float(zone["value"]), zone["unit"]), (60, "s"))
+        self.assertEqual((provenance["to_bpm_exclusive"], provenance["reference"]["floors"]), (135, replaced["floors"]))
+        missing, _ = next((row, d) for row, d in rows if row["field"] == "zone_distance_m"
+                          and row["date"] == summary["date"] and d["zone"] == 0)
+        self.assertEqual(missing["value"], "")
 
     def test_day_week_sleep_load(self):
         s = self.get("/api/state")
