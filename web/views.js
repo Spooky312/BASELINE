@@ -166,7 +166,7 @@ function CalendarHeat({ name, nav }) {
     <${Readout} hint="Each square is a day" action=${sel ? { label: "Open day", onClick: () => nav("day/" + sel) } : null}>
       ${sel && html`<strong style=${{ color: "var(--text)" }}>${dayLabel(sel, true)}</strong>${byDay[sel] != null ? ` · ${fmt(byDay[sel])}` : " · no data"}`}<//>
     <${MetricHelp} metric=${name} label=${metaOf(name).label || name.replace(/_/g, " ")}
-      method="Each cell is the recorded daily value. Compare colour shades within this chart."/>
+      method="Colour shows the recorded value for each day."/>
   </div>`;
 }
 

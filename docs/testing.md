@@ -140,7 +140,8 @@ until the summary is ready.
 ### Site-wide metric explanations
 
 Registry tests check every health series and sport metric, including the
-original sport calculation methods and citations. The API test verifies a
+original sport calculation methods and citations. They enforce a brief
+explanation and a source link for every definition. The API test verifies a
 read-only first launch, optional Recovery references and source provenance.
 The desktop and phone browser test opens explanation boxes on Today, metric
 details, training, Garmin tables and workout splits. It also changes a known

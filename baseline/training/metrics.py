@@ -650,10 +650,10 @@ METRICS: list[Metric] = [
            limits="This isn't power you can necessarily hold for an hour: in one study, riders lasted about 34 minutes. It may be too "
                   "low for recreational riders. It isn't the same as a lab test. " + SAME_METER,
            choices="Using 16 weeks, and only treating a marked all-out effort or test as more reliable.",
-           sources=(("Trained cyclists, 2019", "https://pubmed.ncbi.nlm.nih.gov/30676826/"), ("Lillo-Beviá 2022", "https://pubmed.ncbi.nlm.nih.gov/31714462/"),
+           sources=(("How long FTP lasted, 2022", "https://pubmed.ncbi.nlm.nih.gov/36803419/"),
+                    ("Trained cyclists, 2019", "https://pubmed.ncbi.nlm.nih.gov/30676826/"), ("Lillo-Beviá 2022", "https://pubmed.ncbi.nlm.nih.gov/31714462/"),
                     ("Jeffries 2021", "https://pubmed.ncbi.nlm.nih.gov/31269000/"),
-                    ("Recreational and trained cyclists, 2018", "https://pubmed.ncbi.nlm.nih.gov/29745765/"),
-                    ("How long FTP lasted, 2022", "https://pubmed.ncbi.nlm.nih.gov/36803419/"))),
+                    ("Recreational and trained cyclists, 2018", "https://pubmed.ncbi.nlm.nih.gov/29745765/"))),
     Metric("weight_power", "20-minute power for your weight", "Performance", ("cycling",), "wkg",
            "Your best 20-minute power on each ride, divided by your body weight.",
            "Best 20-minute power ÷ your latest weight from the 30 days up to that ride. Without one, the ride is left out. "
