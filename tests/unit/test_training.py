@@ -7,7 +7,7 @@ from datetime import date, timedelta
 
 from common import ROOT  # noqa: F401 - keeps tests away from real data
 
-import training as t
+from baseline.training import rules as t
 
 MAX = {s: {"bpm": 200} for s in t.SPORTS}         # zones start at 100, 120, 140, 160 and 180
 

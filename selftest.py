@@ -16,7 +16,7 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
-import pull
+from baseline.ingest import pull
 
 START = date(2026, 11, 20)
 END = date(2026, 11, 22)
@@ -204,7 +204,7 @@ def main() -> int:
         conn.close()
 
     print("\n[9] GPS routes: known 3 km track at 5:00/km, 30 m climb, 60 s stop")
-    import routes
+    from baseline.training import routes
     from datetime import datetime, timezone
     m_per_deg, t, d, rows = 111194.93, 1_700_000_000.0, 0.0, []
     stamp = lambda s: datetime.fromtimestamp(s, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -232,7 +232,7 @@ def main() -> int:
                           routes.process_track([{"lat": None, "lon": None}]) is None)
 
     print("\n[10] overlapping devices are counted once (watch > iPhone > apps)")
-    import import_apple_health as iah
+    from baseline.ingest import import_apple_health as iah
     def samples(*rows):
         s = iah.Samples()
         for r in rows:
@@ -411,7 +411,7 @@ def main() -> int:
     failures += not check("1 h at 70 dB is 0.25 %", abs(iah.sound_dose(70, 3600) - 0.25) < 1e-9, iah.sound_dose(70, 3600))
 
     print("\n[17] Data tab lists only groups that have data")
-    import server
+    from baseline.dashboard import server
     c = sqlite3.connect(":memory:")
     c.execute("CREATE TABLE daily_metrics (metric TEXT, date_key TEXT, field TEXT, value_num REAL, value_text TEXT, observed_at TEXT)")
     c.executemany("INSERT INTO daily_metrics VALUES ('apple_health', ?, ?, ?, NULL, NULL)",
@@ -459,7 +459,7 @@ def main() -> int:
     failures += not check("respiration uses the sleep rate (15), not the waking one (13)", [v for _, v, _, _ in rr] == [15.0], rr)
 
     print("\n[21] backups: consistent copies, rotation spares hand-made files, restore is undoable")
-    import backup
+    from baseline.storage import backup
     from datetime import datetime as _dt, timedelta as _td, timezone as _tz
     with tempfile.TemporaryDirectory() as tb:
         db = Path(tb) / "garmin.db"
@@ -480,7 +480,7 @@ def main() -> int:
                               any(b["reason"] == "before_restore" for b in backup.list_backups(db)))
 
     print("\n[22] automatic sync: runs once a day at the set time, catches up, never hammers")
-    import autosync
+    from baseline.dashboard import autosync
     from datetime import datetime as _dt2, timedelta as _td2, timezone as _tz2
     Z = _tz2(_td2(hours=9))
     S = {"auto_sync": True, "auto_sync_time": "06:30", "timezone": "Asia/Tokyo"}

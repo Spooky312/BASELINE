@@ -12,8 +12,8 @@ from unittest import mock
 
 from common import SAFE, DatabaseTest
 
-import pull
-import server
+from baseline.ingest import pull
+from baseline.dashboard import server
 
 SEEN = "2026-01-01T00:00:00+00:00"
 

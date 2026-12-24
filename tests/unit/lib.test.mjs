@@ -219,7 +219,7 @@ test("every activity gets its sport's colour", () => {
     other: ["walking", "strength_training", "wheelchair_push_run", "multi_sport", "motorcycling_v2", "swimToBikeTransition_v2", "bikeToRunTransition_v2", "", null] };
   for (const [sport, types] of Object.entries(want)) for (const t of types) assert.equal(sportOf(t), sport, String(t));
   // The server's own list, so the two can't drift apart.
-  const py = readFileSync(new URL("../../training.py", import.meta.url), "utf8").match(/SPORT_TYPES = \{([\s\S]*?)\n\}/)[1];
+  const py = readFileSync(new URL("../../baseline/training/rules.py", import.meta.url), "utf8").match(/SPORT_TYPES = \{([\s\S]*?)\n\}/)[1];
   const listed = [...py.matchAll(/"(\w+)": \{([^}]*)\}/g)];
   assert.equal(listed.length, 3);
   for (const [, sport, types] of listed) for (const [, t] of types.matchAll(/"(\w+)"/g)) assert.equal(sportOf(t), sport, t);

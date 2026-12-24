@@ -14,11 +14,11 @@ from common import ROOT, DatabaseTest
 sys.path.insert(0, str(ROOT / "tests"))
 import fit_writer as fw  # noqa: E402
 
-import analysis  # noqa: E402
-import import_apple_health as apple  # noqa: E402
-import pull  # noqa: E402
-import routes  # noqa: E402
-import server  # noqa: E402
+from baseline.training import analysis  # noqa: E402
+from baseline.ingest import import_apple_health as apple  # noqa: E402
+from baseline.ingest import pull  # noqa: E402
+from baseline.training import routes  # noqa: E402
+from baseline.dashboard import server  # noqa: E402
 
 
 def points(n, every=1, **fields):

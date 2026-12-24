@@ -11,7 +11,7 @@ from unittest import mock
 
 from common import DatabaseTest
 
-import routes
+from baseline.training import routes
 
 METRE = 1 / 111195.0                                          # degrees of latitude
 

@@ -20,8 +20,8 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 import fit_writer as fw  # noqa: E402
 
-import pull  # noqa: E402
-import server  # noqa: E402
+from baseline.ingest import pull  # noqa: E402
+from baseline.dashboard import server  # noqa: E402
 
 TODAY = date.today()
 M = 1 / 111195                     # degrees of latitude in a metre

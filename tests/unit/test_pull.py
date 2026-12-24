@@ -14,7 +14,7 @@ from unittest import mock
 
 from common import DatabaseTest, TempDirTest
 
-import pull
+from baseline.ingest import pull
 
 OLD, NEW = "2026-01-01T00:00:00+00:00", "2026-02-01T00:00:00+00:00"
 

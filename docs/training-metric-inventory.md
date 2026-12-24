@@ -4,7 +4,7 @@ Use this inventory to decide which measurements can answer a training question. 
 
 ## What the sources contain
 
-The 26 named datasets below account for all 1,852 field definitions in the Garmin catalogue. This is a schema count. The fields returned for a person depend on their device, activities, settings and logs. The [Garmin field catalogue](../garmin_fields.json) has every field name, label, documented unit and type, including nested data and bookkeeping fields. The activity file and activity type endpoints are additional ingestion paths. [Garmin Personal API reference](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/)
+The 26 named datasets below account for all 1,852 field definitions in the Garmin catalogue. This is a schema count. The fields returned for a person depend on their device, activities, settings and logs. The [Garmin field catalogue](../baseline/dashboard/garmin_fields.json) has every field name, label, documented unit and type, including nested data and bookkeeping fields. The activity file and activity type endpoints are additional ingestion paths. [Garmin Personal API reference](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/)
 
 | Garmin datasets | Fields | Source-reported data relevant to training |
 | --- | ---: | --- |
@@ -70,7 +70,7 @@ You can compare how many minutes and metres two comparable long sessions accumul
 | Sleep, body and food context | Sleep stage totals, bed/wake/midpoint and variability, sleep regularity, weight smoothing, nutrient and macro summaries, and logged sound exposure dose. | Regularity compares sleep/wake status at matching times on successive days. Sleep stage values and composition estimates are device-dependent. Nutrition summaries apply to days with a log. [Phillips et al., 2017](https://doi.org/10.1038/s41598-017-03171-4) |
 | Relationships over time | Same-day or date-shifted rank correlations between supported daily series, with paired-day counts and uncertainty. | Date order, autocorrelation, device changes and confounders can influence an association. Use a relationship as a prompt to inspect matched days rather than as a causal training rule. |
 
-For the exact feature definitions and availability checks, see the [sport calculation registry](../metrics.py), the [workout analysis](../analysis.py), and [how the numbers work](../README.md#how-the-numbers-work).
+For the exact feature definitions and availability checks, see the [sport calculation registry](../baseline/training/metrics.py), the [workout analysis](../baseline/training/analysis.py), and [how the numbers work](../README.md#how-the-numbers-work).
 
 ## Further metrics the fields could support
 

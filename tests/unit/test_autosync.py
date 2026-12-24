@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from common import TempDirTest
 
-import autosync
+from baseline.dashboard import autosync
 
 UTC = timezone.utc
 

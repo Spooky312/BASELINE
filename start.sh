@@ -46,7 +46,7 @@ run_local() {
         ./.venv/bin/python -m pip install --quiet --upgrade pip
         ./.venv/bin/python -m pip install --quiet -r requirements.txt
     fi
-    exec ./.venv/bin/python server.py ${ARGS[@]+"${ARGS[@]}"}
+    exec ./.venv/bin/python -m baseline.dashboard.server ${ARGS[@]+"${ARGS[@]}"}
 }
 
 case "$MODE" in

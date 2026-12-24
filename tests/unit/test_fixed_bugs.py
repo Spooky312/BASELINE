@@ -6,18 +6,18 @@ from __future__ import annotations
 import json
 import math
 import statistics
+import sys
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 
-from common import DatabaseTest, TempDirTest
+from common import ROOT, DatabaseTest, TempDirTest
 
-import analysis
-import autosync
-import import_apple_health
-import pull
-import routes
-import server
+from baseline.training import analysis
+from baseline.dashboard import autosync, jobs, server
+from baseline.ingest import import_apple_health
+from baseline.ingest import pull
+from baseline.training import routes
 
 
 class DailySyncLimit(TempDirTest):
@@ -70,31 +70,31 @@ class LongSyncLog(unittest.TestCase):
     """After 2,000 lines the page stopped getting new ones, so a long sync looked frozen."""
 
     def test_a_page_that_keeps_up_gets_every_line(self):
-        job, seen, got = server.SyncJob(), 0, []
-        for i in range(server.MAX_LOG_LINES * 2 + 500):
+        job, seen, got = jobs.SyncJob(sys.executable, ROOT), 0, []
+        for i in range(jobs.MAX_LOG_LINES * 2 + 500):
             job._append(str(i))
             if i % 700 == 0:
                 snap = job.snapshot(seen)
                 got += snap["lines"]
                 seen = snap["total_lines"]
         got += job.snapshot(seen)["lines"]
-        self.assertEqual(got, [str(i) for i in range(server.MAX_LOG_LINES * 2 + 500)])
-        self.assertEqual(len(job._lines), server.MAX_LOG_LINES, "memory use stays limited")
+        self.assertEqual(got, [str(i) for i in range(jobs.MAX_LOG_LINES * 2 + 500)])
+        self.assertEqual(len(job._lines), jobs.MAX_LOG_LINES, "memory use stays limited")
 
     def test_a_late_page_gets_what_is_kept(self):
-        job = server.SyncJob()
-        for i in range(server.MAX_LOG_LINES + 10):
+        job = jobs.SyncJob(sys.executable, ROOT)
+        for i in range(jobs.MAX_LOG_LINES + 10):
             job._append(str(i))
         for since in (0, 5, -5):
             lines = job.snapshot(since)["lines"]
-            self.assertEqual((lines[0], len(lines)), ("10", server.MAX_LOG_LINES), since)
+            self.assertEqual((lines[0], len(lines)), ("10", jobs.MAX_LOG_LINES), since)
         self.assertEqual(job.snapshot(10**9)["lines"], [])
 
     def test_the_next_job_starts_from_zero(self):
-        job = server.SyncJob()
-        for i in range(server.MAX_LOG_LINES + 10):
+        job = jobs.SyncJob(sys.executable, ROOT)
+        for i in range(jobs.MAX_LOG_LINES + 10):
             job._append(str(i))
-        with mock.patch.object(server.threading, "Thread"):
+        with mock.patch.object(jobs.threading, "Thread"):
             job.start([])
         job._append("first line")
         snap = job.snapshot(0)

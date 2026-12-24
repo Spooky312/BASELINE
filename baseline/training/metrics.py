@@ -13,10 +13,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-import cycling
-import running
-import swimming
-import training
+from baseline.training import cycling
+from baseline.training import running
+from baseline.training import swimming
+from baseline.training import rules as training
 
 SECTIONS = ("Overview", "Performance", "Training load", "Technique", "Advanced")
 WORKOUT_SPORTS = ("running", "cycling", "swimming")

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-import training
+from baseline.training import rules as training
 
 BEST = ((5, "5 seconds"), (60, "1 minute"), (300, "5 minutes"), (1200, "20 minutes"), (3600, "1 hour"))
 THRESHOLD_S, THRESHOLD_SHARE = 1200, 0.95
