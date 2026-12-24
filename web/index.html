@@ -129,10 +129,12 @@
     .rail { display: none; }
     .bnav { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; background: var(--surface);
             border-top: 1px solid var(--outline); padding-bottom: env(safe-area-inset-bottom); }
-    .bnav button { flex: 1; height: var(--nav); justify-content: center; }
+    .bnav button { flex: 1 1 0; min-width: 0; height: var(--nav); justify-content: center; padding-inline: 1px; }
+    .bnav .ic { max-width: 100%; }
     .wrap { padding: 0 16px calc(96px + var(--nav) + env(safe-area-inset-bottom)); }
     .topbar-in { padding-left: 16px; padding-right: 16px; }
   }
+  @media (max-width: 375px) { .bnav button { font-size: 10.5px; } }
 
   /* ------------------------------------------------ type */
   .hello { font-family: var(--display); font-size: 15px; font-weight: 600; color: var(--muted); margin: 18px 0 0; }
@@ -345,6 +347,38 @@
     .draw { stroke-dashoffset: 0; }
   }
 
+  /* Recovery dashboard */
+  .recovery-page > .page-title { margin: 20px 0 16px; }
+  .recovery-page > .card { margin-top: 12px; }
+  .recovery-card { display: flex; flex-direction: column; }
+  .recovery-card-heading { display: flex; gap: 10px; align-items: center; }
+  .recovery-card-heading :is(h2, h3) { font-size: 16px; line-height: 1.25; margin: 0; }
+  .recovery-card-body { flex: 1; min-width: 0; margin-top: 10px; }
+  .recovery-card-body p, .recovery-references p { font-size: 13px; margin: 6px 0; }
+  .recovery-meta { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; color: var(--muted); font-size: 12px; }
+  .recovery-value { font-size: 26px; font-weight: 700; line-height: 1.2; margin: 8px 0 4px; }
+  .recovery-actions .recovery-value { font-size: 30px; }
+  .recovery-progress { display: block; width: 100%; height: 8px; margin: 8px 0; accent-color: var(--teal); }
+  .recovery-timer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; font-size: 12px; min-height: 116px; }
+  .recovery-timer-status { font-size: 18px; font-weight: 650; margin-bottom: 4px; }
+  .recovery-timer-face { font-size: 17px; white-space: nowrap; }
+  .recovery-form { border-top: 1px solid var(--outline); margin-top: 12px; padding-top: 10px; }
+  .recovery-form label { display: block; font-size: 13px; font-weight: 600; }
+  .recovery-form-row { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .recovery-form input { width: 98px; max-width: 100%; min-height: 34px; padding: 6px 8px; font: inherit; color: var(--text);
+    background: var(--surface); border: 1px solid var(--outline-2); border-radius: var(--r-sm); }
+  .recovery-form .recovery-reference-field input { display: block; margin-top: 4px; font-size: 15px; }
+  .recovery-form button:disabled { opacity: .5; cursor: not-allowed; }
+  .recovery-form input:focus-visible, .recovery-page summary:focus-visible { outline: 2px solid var(--primary-ink); outline-offset: 2px; }
+  .recovery-error { color: var(--red-ink); }
+  .recovery-explanation { border-top: 1px solid var(--outline); margin-top: 12px; padding-top: 8px; font-size: 13px; }
+  .recovery-page summary { cursor: pointer; font-weight: 650; color: var(--primary-ink); padding: 4px 0; }
+  .recovery-explanation dl { margin: 6px 0 0; }
+  .recovery-explanation dt { margin-top: 6px; font-weight: 600; }
+  .recovery-explanation dd { margin: 2px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+  .recovery-explanation ul { margin: 8px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+  @media (max-width: 450px) { .recovery-readings .grid { grid-template-columns: minmax(0,1fr); } }
+
   /* page cross-fade (View Transitions API); the rail, bars and Sync button stay put */
   ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .22s; animation-timing-function: var(--ease); }
   .rail, .bnav, .fab, .topbar { view-transition-name: none; }
@@ -382,6 +416,7 @@
 <script src="/static/running-trends.js"></script>
 <script src="/static/training.js"></script>
 <script src="/static/pages.js"></script>
+<script src="/static/recovery.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

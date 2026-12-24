@@ -117,6 +117,21 @@ to verify that the saved reference stays fixed until replaced, and checks the
 CSV against the graph data. The browser test exercises week selection, distance
 coverage and saving the reference on desktop and phone.
 
+### Recovery and regression work
+
+Recovery unit tests cover the watch-entry countdown, same-week aggregation,
+duplicate source selection, blank versus zero readings and the evidence
+references. The API test uses made-up Garmin replies and checks a clean start,
+protected settings writes, weekly CSV totals and the saved timer. The browser
+test opens the Recovery tab on desktop and phone, changes settings and uses the
+keyboard to open an explanation.
+
+Use the `testing` branch for focused unit and regression work. The previous
+release audit covered CSV snapshot consistency during an import, zero versus
+missing estimates, workout deduplication and overlap, watch-zone fallback
+coverage and the legacy launcher. New tests use synthetic data and reach
+`main` through the release integration branch after review.
+
 ### How your data stays safe
 
 - `tests/unit/common.py` sets up a throwaway database, removes any Garmin key

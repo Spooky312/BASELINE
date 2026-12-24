@@ -30,6 +30,7 @@ import time
 import traceback
 import webbrowser
 from collections import Counter, defaultdict
+from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -38,7 +39,10 @@ from urllib.parse import parse_qs, urlparse
 from baseline import PROJECT_DIR
 from baseline.dashboard import autosync
 from baseline.dashboard import garmin as garmin_mod
+from baseline.dashboard import recovery
 from baseline.dashboard.jobs import SyncJob
+from baseline.dashboard.recovery_evidence import explanations as recovery_explanations
+from baseline.dashboard.recovery_export import write_recovery_export
 from baseline.dashboard.trends_export import write_running_trend
 from baseline.ingest import pull as pull_mod
 from baseline.storage import backup as backup_mod
@@ -342,6 +346,39 @@ def pick_series(conn, spec, limit: int = 60) -> dict:
         "position": place(rows[-1][1], usual, spec.get("lower_better")) if len(done) == len(rows) else None,
         "so_far": len(done) < len(rows),
     }
+
+
+def recovery_snapshot(conn: sqlite3.Connection | None, today: date, now: datetime) -> dict:
+    """Recovery data only from saved source records and owner preferences."""
+    saved = UserPreferences(conn).settings() if conn is not None else {}
+    settings = recovery.settings_view(saved)
+    day = today.isoformat()
+    data = conn if conn is not None and has_table(conn, "daily_metrics") else None
+    readings = dict.fromkeys(recovery.READINGS)
+    if data is not None:
+        for key in readings:
+            spec = SERIES[key]
+            if key in ("body_battery", "stress"):
+                fields = spec["fields"]
+                if key == "stress":
+                    fields = [*fields, "values.overallStressLevel"]
+                rows = recovery.garmin_status_series(data, fields, day)
+            else:
+                rows = _combined(data, spec)
+            rows = [row for row in rows if row[0] <= day and _is_day(row[0]) and math.isfinite(row[1])]
+            if not rows:
+                continue
+            on, value, source, _ = rows[-1]
+            usual = baseline(same_source(rows, spec), on) if key in ("hrv", "resting_hr") else None
+            readings[key] = {"value": round(value, 3), "unit": spec["unit"], "date": on, "source": source,
+                             "usual": {k: usual[k] for k in ("low", "high", "days", "window")} if usual else None,
+                             "so_far": on == day and bool(spec.get("changes_all_day"))}
+    units = units_in_use(conn) if conn is not None and has_table(conn, "raw_json") else saved.get("units", "metric")
+    snapshot = {"today": day, "as_of": now.isoformat(), "units": units, "settings": settings,
+                "timer": recovery.timer_snapshot(saved, now),
+                "intensity": recovery.weekly_intensity(data, today, settings["weekly_intensity_goal"]),
+                "hydration": recovery.hydration(data, today), "readings": readings}
+    return {**snapshot, "explanations": recovery_explanations(snapshot)}
 
 
 def highlights(conn, limit: int = 6) -> list[dict]:
@@ -2614,6 +2651,10 @@ def export_health_csv(conn: sqlite3.Connection | None, handle, today: date) -> N
         if sleep.get("found"):
             record("sleep_summary", source="baseline", dataset="sleep", details=sleep)
 
+    recovery_data = recovery_snapshot(conn, today, datetime.now(timezone.utc))
+    intensity_weeks = recovery.intensity_history(conn, today) if "daily_metrics" in tables else ()
+    write_recovery_export(record, recovery_data, intensity_weeks)
+
     # A new database can exist before the first sync's migrations have finished.
     # The source records above are still exportable during that window.
     if not {"activities", "daily_metrics", "raw_json", "routes"} <= tables:
@@ -2872,6 +2913,18 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, target.read_bytes(), ctype)
             return
 
+        if path == "/api/recovery":
+            now = datetime.now(timezone.utc)
+            today = local_today()
+            if DB_PATH.exists():
+                with closing(sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)) as conn:
+                    conn.execute("BEGIN")
+                    payload = recovery_snapshot(conn, today, now)
+            else:
+                payload = recovery_snapshot(None, today, now)
+            self._json(200, payload)
+            return
+
         if path in ("/api/metric", "/api/activities", "/api/workouts", "/api/workout",
                     "/api/catalog", "/api/day", "/api/rhythm", "/api/sleep", "/api/load",
                     "/api/load/day", "/api/trends", "/api/derived", "/api/training-settings", "/api/efficiency", "/api/correlate", "/api/group", "/api/week"):
@@ -3086,6 +3139,26 @@ class Handler(BaseHTTPRequestHandler):
                 return
             ok, message = JOB.start(["pull.py", "--db", str(DB_PATH), "--redo-workouts"], trigger="redo")
             self._json(200 if ok else 409, {"ok": ok, "message": message})
+            return
+
+        if path == "/api/recovery":
+            now = datetime.now(timezone.utc)
+            try:
+                changes = recovery.settings_changes(self._read_json(), now)
+                if DB_PATH.exists():
+                    conn = sqlite3.connect(DB_PATH, timeout=30)
+                else:
+                    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+                    conn = pull_mod.init_db(DB_PATH)
+                with closing(conn):
+                    UserPreferences(conn).save_settings(changes)
+                    conn.execute("BEGIN")
+                    snapshot = recovery_snapshot(conn, local_today(), now)
+                self._json(200, {"ok": True, **snapshot})
+            except ValueError as e:
+                self._json(400, {"ok": False, "message": str(e)})
+            except sqlite3.OperationalError:
+                self._json(503, {"ok": False, "message": "The database is busy. Try again in a moment."})
             return
 
         if path in ("/api/activity-note", "/api/training-settings"):

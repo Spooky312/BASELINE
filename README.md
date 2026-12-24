@@ -11,6 +11,7 @@ with your own usual range, with the method shown wherever a number is worked out
 - [Getting started](#getting-started)
 - [Using Baseline](#using-baseline)
 - [Running Trends](docs/running-trends.md)
+- [Recovery](docs/recovery.md)
 - [On your phone](#on-your-phone)
 - [Automatic sync](#automatic-sync)
 - [Backups](#backups)
@@ -174,6 +175,26 @@ Open **Trends → Running** after your first sync or import.
 3. To take these calculations with you, download the CSV from
    **Sources → Export data**. [Running Trends guide](docs/running-trends.md)
 
+### Recovery
+
+Open **Recovery** in the main navigation.
+
+1. Enter the hours shown on your Garmin watch under **Watch recovery hours**
+   and select **Save timer**. The countdown shows how long is left on that
+   watch estimate. It shows **Timer ended** at zero.
+2. Set a **Weekly intensity goal**. Progress counts Garmin moderate minutes
+   once and vigorous minutes twice, from Monday through today. Check how
+   many days supplied both values.
+3. Check today's logged fluids and your latest weight, sleep, heart-rate
+   variability, resting heart rate, Body Battery and stress. Open any **About**
+   box for its source, interpretation and limitations.
+4. Under **Age and height references**, provide optional local settings to
+   see age-based sleep guidance and adult BMI screening context. Your usual
+   heart-rate ranges come from your own recent readings.
+
+The Garmin Personal API does not supply the watch's Recovery Time. Enter a fresh
+watch reading when the estimate changes. [Recovery guide](docs/recovery.md)
+
 ### Workouts
 
 Every session, newest first, with a route sketch. Filter by sport and period.
@@ -315,6 +336,8 @@ preserve Garmin's reported times. The `cross_engineered` rows in the
 source, bounds when known, duplicate link, and matched sample times in `details_json`.
 Filter the same record type to `running_week_structure` or `running_intensity_mix`
 for weekly running calculations, including the zone reference and sample coverage.
+Recovery's weekly intensity, timer, normalised fluid log and optional BMI
+screening context are also included under `cross_engineered`.
 The training metric inventory explains the calculations and their limits.
 [Training metric inventory](docs/training-metric-inventory.md)
 
@@ -845,6 +868,7 @@ can also start with `python -m baseline.dashboard.server`. The root
 `server.py`, `pull.py`, `import_apple_health.py` and `backup.py` commands
 delegate to their packages. Run `python selftest.py` for the offline checks.
 [Running Trends release plan](docs/trends-training-plan.md)
+· [Recovery release plan](docs/recovery-plan.md)
 
 ### Database (`data/garmin.db`, SQLite)
 
@@ -857,7 +881,7 @@ delegate to their packages. Run `python selftest.py` for the offline checks.
 | `activities` | Workouts, with `source`, `source_name`, `duplicate_of` |
 | `routes` | Per-workout track, splits, chart series |
 | `activity_analysis` | Per-workout heart rate, power, pool lengths and timeline |
-| `user_notes`, `user_settings` | Marked efforts, official results, what counts towards load, units, maximum heart rates and the saved running zone reference |
+| `user_notes`, `user_settings` | Marked efforts, official results, counting choices, units, maximum heart rates, running zone reference and Recovery preferences |
 | `fetch_log` | Outcome of every request |
 | `rate_limit` | The shared request budget |
 
