@@ -31,5 +31,5 @@ Weekly intensity, fluid logs, HRV and resting pulse have no validated individual
 
 - Each visible metric has a source, timeframe and explanation. Missing or unmeasured values stay blank. A genuine zero remains zero when the source provides it.
 - The timer distinguishes a running countdown, expiry and missing entry. Sources and user settings stay local. Mutations use existing Origin and token checks.
-- UI and CSV retain the calculation method and provenance. No copyrighted recordings, actual workout records, keys, context or backups are part of the tests or outgoing changes.
+- UI and CSV retain the calculation method and provenance. Tests use synthetic records. Actual workout records, keys, context and backups stay outside outgoing changes.
 - Run unit and regression tests for previous features, synthetic Recovery API and browser tests on desktop and phone, then CI and a synthetic Docker smoke test. Verify the published tree and image revision. Log phase decisions, tests and deployment in the private activity log.
