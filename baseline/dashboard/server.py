@@ -2452,6 +2452,15 @@ def build_summary() -> dict:
         return {"exists": False}
     conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
     try:
+        # SQLite creates the file before the first schema transaction commits.
+        # Keep reporting job state during that window and during legacy upgrades.
+        conn.execute("BEGIN")
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
+        activity_columns = {row[1] for row in conn.execute("PRAGMA table_info(activities)")}
+        if not ({"raw_json", "daily_metrics", "activities", "fetch_log"} <= tables
+                and {"source", "source_name", "duplicate_of"} <= activity_columns):
+            return {"exists": False}
+
         def scalar(sql, args=()):
             row = conn.execute(sql, args).fetchone()
             return row[0] if row else None

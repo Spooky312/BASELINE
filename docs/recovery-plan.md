@@ -12,6 +12,7 @@ Add **Recovery** as a top-level tab. It will bring a workout recovery timer, a w
 | 4. Recovery interface | `codex/recovery-ui` | Add the desktop and mobile tab, countdown gauge, goal input and metric cards. Show missing data and the date of each recorded value. |
 | 5. Metric explanations | `codex/recovery-explanations` | Give every Recovery metric a box explaining what it measures, how to interpret changes, which reference applies and what the source supports. |
 | 6. Integration and release | `codex/recovery` | Merge the phase branches, exercise the complete page with synthetic API and browser tests, update README and public documentation, and verify the outgoing files and commit history. Merge the exact CI-tested head to main and verify the local Docker deployment after backup and idle checks. Keep the testing branch available. |
+| 7. First-sync follow-up | `testing`, `codex/recovery-first-sync-status` | The first post-merge CI run reproduced an earlier sync-status failure. Add its regression test to `testing`, make SQLite schema setup atomic and keep the job status available during initialisation. Verify the fix in CI and redeploy through the same gates. |
 
 ## Data and interpretation
 

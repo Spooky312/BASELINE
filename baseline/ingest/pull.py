@@ -276,22 +276,26 @@ def date_range(start: date, end: date):
 
 def init_db(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(path)
-    conn.executescript(SCHEMA)
-    conn.executescript(routes.ROUTES_SCHEMA)
-    # Migrate databases created before a column existed.
-    for table, columns in (
-            ("activities", (("source", "TEXT"), ("source_name", "TEXT"),
-                            ("duplicate_of", "INTEGER"), ("observed_at", "TEXT"))),
-            ("daily_metrics", (("observed_at", "TEXT"),)),
-            ("raw_json", (("observed_at", "TEXT"),)),
-            ("routes", (("observed_at", "TEXT"), ("efforts", "TEXT"), ("hr_hist", "TEXT"),
-                        ("gap_pace", "REAL"), ("sensors", "TEXT")))):
-        existing = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
-        for column, decl in columns:
-            if column not in existing:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
-    conn.commit()
-    refile_range_rows(conn)
+    try:
+        with conn:
+            # Put BEGIN in the script so executescript does not commit the DDL
+            # separately. A concurrent writer must wait before checking columns.
+            conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + routes.ROUTES_SCHEMA)
+            for table, columns in (
+                    ("activities", (("source", "TEXT"), ("source_name", "TEXT"),
+                                    ("duplicate_of", "INTEGER"), ("observed_at", "TEXT"))),
+                    ("daily_metrics", (("observed_at", "TEXT"),)),
+                    ("raw_json", (("observed_at", "TEXT"),)),
+                    ("routes", (("observed_at", "TEXT"), ("efforts", "TEXT"), ("hr_hist", "TEXT"),
+                                ("gap_pace", "REAL"), ("sensors", "TEXT")))):
+                existing = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+                for column, decl in columns:
+                    if column not in existing:
+                        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        refile_range_rows(conn)
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
