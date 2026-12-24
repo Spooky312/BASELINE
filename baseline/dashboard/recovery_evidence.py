@@ -116,16 +116,26 @@ def _sleep_reference(age: int | None) -> str:
     return f"For your age group, the National Sleep Foundation recommends {hours} hours. This is a population reference."
 
 
+def weight_screening(age: int | None, height_cm: float | None, weight_kg: float | None) -> dict | None:
+    """Optional CDC adult population screening context in canonical units."""
+    if age is None or age < 20 or height_cm is None:
+        return None
+    squared_height = (height_cm / 100) ** 2
+    return {"lower_weight_kg": 18.5 * squared_height, "upper_weight_kg_exclusive": 25 * squared_height,
+            "bmi": weight_kg / squared_height if weight_kg is not None else None}
+
+
 def _weight_reference(age: int | None, height_cm: float | None, weight_kg: float | None, imperial: bool) -> str:
     if age is not None and age < 20:
         return "The CDC adult BMI screening interval applies from age 20. Use your own comparable weight history here."
-    if age is None or height_cm is None:
+    screening = weight_screening(age, height_cm, weight_kg)
+    if screening is None:
         return METRICS["weight"].reference
-    squared_height = (height_cm / 100) ** 2
     scale, unit = (KG_TO_LB, "lb") if imperial else (1, "kg")
-    low, high = 18.5 * squared_height * scale, 25 * squared_height * scale
+    low, high = screening["lower_weight_kg"] * scale, screening["upper_weight_kg_exclusive"] * scale
     interval = f"At your entered height, this corresponds to approximately {low:.1f}–{high:.1f} {unit}."
-    latest = f" Your latest reading gives a BMI of {weight_kg / squared_height:.1f} kg/m²." if weight_kg is not None else ""
+    bmi = screening["bmi"]
+    latest = f" Your latest reading gives a BMI of {bmi:.1f} kg/m²." if bmi is not None else ""
     return f"{BMI_REFERENCE} {interval}{latest}"
 
 
