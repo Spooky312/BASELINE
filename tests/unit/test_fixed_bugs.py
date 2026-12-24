@@ -6,18 +6,19 @@ from __future__ import annotations
 import json
 import math
 import statistics
+import sys
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 
-from common import DatabaseTest, TempDirTest
+from common import ROOT, DatabaseTest, TempDirTest
 
-import analysis
-import autosync
-import import_apple_health
-import pull
-import routes
-import server
+from baseline.storage.preferences import NOTE_FIELDS, UserPreferences
+from baseline.training import analysis
+from baseline.dashboard import autosync, jobs, server
+from baseline.ingest import import_apple_health
+from baseline.ingest import pull
+from baseline.training import routes
 
 
 class DailySyncLimit(TempDirTest):
@@ -70,31 +71,31 @@ class LongSyncLog(unittest.TestCase):
     """After 2,000 lines the page stopped getting new ones, so a long sync looked frozen."""
 
     def test_a_page_that_keeps_up_gets_every_line(self):
-        job, seen, got = server.SyncJob(), 0, []
-        for i in range(server.MAX_LOG_LINES * 2 + 500):
+        job, seen, got = jobs.SyncJob(sys.executable, ROOT), 0, []
+        for i in range(jobs.MAX_LOG_LINES * 2 + 500):
             job._append(str(i))
             if i % 700 == 0:
                 snap = job.snapshot(seen)
                 got += snap["lines"]
                 seen = snap["total_lines"]
         got += job.snapshot(seen)["lines"]
-        self.assertEqual(got, [str(i) for i in range(server.MAX_LOG_LINES * 2 + 500)])
-        self.assertEqual(len(job._lines), server.MAX_LOG_LINES, "memory use stays limited")
+        self.assertEqual(got, [str(i) for i in range(jobs.MAX_LOG_LINES * 2 + 500)])
+        self.assertEqual(len(job._lines), jobs.MAX_LOG_LINES, "memory use stays limited")
 
     def test_a_late_page_gets_what_is_kept(self):
-        job = server.SyncJob()
-        for i in range(server.MAX_LOG_LINES + 10):
+        job = jobs.SyncJob(sys.executable, ROOT)
+        for i in range(jobs.MAX_LOG_LINES + 10):
             job._append(str(i))
         for since in (0, 5, -5):
             lines = job.snapshot(since)["lines"]
-            self.assertEqual((lines[0], len(lines)), ("10", server.MAX_LOG_LINES), since)
+            self.assertEqual((lines[0], len(lines)), ("10", jobs.MAX_LOG_LINES), since)
         self.assertEqual(job.snapshot(10**9)["lines"], [])
 
     def test_the_next_job_starts_from_zero(self):
-        job = server.SyncJob()
-        for i in range(server.MAX_LOG_LINES + 10):
+        job = jobs.SyncJob(sys.executable, ROOT)
+        for i in range(jobs.MAX_LOG_LINES + 10):
             job._append(str(i))
-        with mock.patch.object(server.threading, "Thread"):
+        with mock.patch.object(jobs.threading, "Thread"):
             job.start([])
         job._append("first line")
         snap = job.snapshot(0)
@@ -451,7 +452,7 @@ class LoadFromTheDatabase(OnAFixedDay):
     def setUp(self):
         super().setUp()
         self.conn.executescript(routes.ROUTES_SCHEMA)
-        server.save_settings(self.conn, {"max_hr.general": 200})
+        UserPreferences(self.conn).save_settings({"max_hr.general": 200})
         for aid, day, kind in ((1, "14", "running"), (2, "15", "road_biking"), (3, "16", "lap_swimming"), (4, "17", "walking")):
             self.workout(aid, f"2026-03-{day} 08:00:00", 3600, kind, avg_hr=150)
 
@@ -482,30 +483,30 @@ class LoadFromTheDatabase(OnAFixedDay):
                          [(6, 50, "samples")])
 
     def test_notes_change_only_what_was_sent(self):
-        server.save_note(self.conn, 1, {"effort": "race", "official_distance_m": 5000.0, "official_seconds": 1500.0})
-        server.save_note(self.conn, 1, {"counting": "exclude"})
-        self.assertEqual(server.user_notes(self.conn)[1], {"effort": "race", "official_distance_m": 5000, "official_seconds": 1500,
+        UserPreferences(self.conn).save_note(1, {"effort": "race", "official_distance_m": 5000.0, "official_seconds": 1500.0})
+        UserPreferences(self.conn).save_note(1, {"counting": "exclude"})
+        self.assertEqual(UserPreferences(self.conn).notes()[1], {"effort": "race", "official_distance_m": 5000, "official_seconds": 1500,
                                                            "counting": "exclude"})
         self.assertEqual(server.load_day(self.conn, "2026-03-14")["sessions"][0]["how"], "left out")
-        server.save_note(self.conn, 1, dict.fromkeys(server.NOTE_FIELDS))
-        self.assertEqual(server.user_notes(self.conn), {})
+        UserPreferences(self.conn).save_note(1, dict.fromkeys(NOTE_FIELDS))
+        self.assertEqual(UserPreferences(self.conn).notes(), {})
         with self.assertRaises(LookupError):
-            server.save_note(self.conn, 999, {"effort": "race"})
+            UserPreferences(self.conn).save_note(999, {"effort": "race"})
 
     def test_settings(self):
         self.assertEqual(server.training_settings(self.conn)["units"], "metric")
         pull.upsert_raw(self.conn, "profile_settings", "static", {"userData": {"measurementSystem": "statute_us"}}, SEEN)
         self.assertEqual((lambda s: (s["units"], s["units_chosen"]))(server.training_settings(self.conn)), ("imperial", False))
-        server.save_settings(self.conn, {"units": "metric", "max_hr.general": None, "max_hr.swimming": 170})
+        UserPreferences(self.conn).save_settings({"units": "metric", "max_hr.general": None, "max_hr.swimming": 170})
         got = server.training_settings(self.conn)
         self.assertEqual((got["units"], got["units_chosen"], got["max_hr_chosen"]), ("metric", True, {"swimming": 170}))
         self.assertEqual((got["max_hr"]["swimming"]["bpm"], got["max_hr"]["running"]["bpm"]), (170, None))
         self.conn.execute("UPDATE raw_json SET payload = '[1]'")
-        server.save_settings(self.conn, {"units": None})
+        UserPreferences(self.conn).save_settings({"units": None})
         self.assertEqual(server.training_settings(self.conn)["units"], "metric", "an unreadable profile isn't a problem")
 
     def test_no_heart_rate_at_all(self):
-        server.save_settings(self.conn, {"max_hr.general": None})
+        UserPreferences(self.conn).save_settings({"max_hr.general": None})
         got = server.training_load(self.conn)
         self.assertEqual((got["found"], got["coverage"]["none"]), (False, 4))
         self.assertEqual(server.build_training(self.conn)["weeks"][-1]["seconds"], 7200, "time still counts")

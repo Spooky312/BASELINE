@@ -12,8 +12,9 @@ from unittest import mock
 
 from common import SAFE, DatabaseTest
 
-import pull
-import server
+from baseline.storage.preferences import UserPreferences
+from baseline.ingest import pull
+from baseline.dashboard import server
 
 SEEN = "2026-01-01T00:00:00+00:00"
 
@@ -53,8 +54,8 @@ class HealthCsv(DatabaseTest):
         pull.upsert_activity(self.conn, -2, {"type": "running", "start_time_local": day + "T08:00:00",
                                            "source": "apple_health"}, SEEN)
         self.conn.execute("UPDATE activities SET duplicate_of=1 WHERE activity_id=-2")
-        server.save_settings(self.conn, {"units": "metric"})
-        server.save_note(self.conn, 1, {"effort": "race"})
+        UserPreferences(self.conn).save_settings({"units": "metric"})
+        UserPreferences(self.conn).save_note(1, {"effort": "race"})
         output = io.StringIO(newline="")
         server.export_health_csv(self.conn, output, date.fromisoformat(day))
         rows = list(csv.DictReader(io.StringIO(output.getvalue())))

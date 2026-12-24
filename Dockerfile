@@ -23,7 +23,8 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install -r requirements.txt
 
-COPY *.py garmin_fields.json ./
+COPY baseline/ ./baseline/
+COPY server.py pull.py import_apple_health.py backup.py ./
 COPY web/ ./web/
 
 EXPOSE 8765
@@ -34,4 +35,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
 
 # The SDK caches its bearer token under $HOME; make sure the path exists on the
 # mounted volume before the server starts.
-CMD ["sh", "-c", "mkdir -p \"$HOME/.config/garmin\" && exec python server.py"]
+CMD ["sh", "-c", "mkdir -p \"$HOME/.config/garmin\" && exec python -m baseline.dashboard.server"]

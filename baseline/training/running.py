@@ -10,7 +10,7 @@ from __future__ import annotations
 import statistics
 from datetime import date, timedelta
 
-import training
+from baseline.training import rules as training
 
 # ---------------------------------------------------------- race-time estimates
 

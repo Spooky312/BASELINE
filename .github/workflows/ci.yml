@@ -41,7 +41,7 @@ jobs:
       - name: Python (bugs, not style)
         run: ruff check .
       - name: Python compiles
-        run: python -m compileall -q *.py tests
+        run: python -m compileall -q baseline tests tools *.py
       - name: JavaScript parses
         run: for f in web/*.js tests/unit/*.mjs; do node --check "$f"; done
       - name: JavaScript unit tests (map tiles, distances, how numbers are shown)

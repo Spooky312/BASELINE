@@ -6,8 +6,8 @@ from datetime import date, timedelta
 
 from common import ROOT  # noqa: F401 - keeps tests away from real data
 
-import metrics as m
-import training
+from baseline.training import metrics as m
+from baseline.training import rules as training
 
 TODAY = date(2026, 3, 18)          # a Wednesday
 HEALTH = ("steps", "sleep_seconds", "hrv", "resting_hr", "walking_hr", "weight", "vo2max", "stress", "body_battery", "floors", "spo2",

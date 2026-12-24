@@ -12,10 +12,10 @@ from unittest import mock
 
 from common import DatabaseTest
 
-import analysis
-import pull
-import routes
-import server
+from baseline.training import analysis
+from baseline.ingest import pull
+from baseline.training import routes
+from baseline.dashboard import server
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fit_writer as fw  # noqa: E402

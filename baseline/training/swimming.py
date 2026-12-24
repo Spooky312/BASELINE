@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-import training
+from baseline.training import rules as training
 
 RECENT_DAYS = 112                  # 16 weeks, as for running (our choice here)
 CSS_DISTANCES = (200, 400, 800)    # in the pool's own units

@@ -43,7 +43,7 @@ class DatabaseTest(TempDirTest):
 
     def setUp(self):
         super().setUp()
-        import pull  # noqa: PLC0415 - after the safe settings above
+        from baseline.ingest import pull  # noqa: PLC0415 - after the safe settings above
 
         self.conn: sqlite3.Connection = pull.init_db(self.db)
         self.addCleanup(self.conn.close)

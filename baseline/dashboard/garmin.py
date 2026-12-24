@@ -20,8 +20,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Missing, every label and unit would be wrong without a sign, so it's an error instead.
-FIELDS: dict[str, dict[str, list]] = json.loads(
-    (Path(__file__).resolve().parent / "garmin_fields.json").read_text())["fields"]
+FIELDS_FILE = Path(__file__).with_name("garmin_fields.json")
+FIELDS: dict[str, dict[str, list]] = json.loads(FIELDS_FILE.read_text())["fields"]
 
 # Bookkeeping, not measurements: ids, clocks, time zones and versions.
 NOISE = re.compile(r"(Pk$|PK$|Id$|Ids?\b|Uuid|uuid|[Vv]ersion|Timestamp|timestamp|Gmt|GMT|Local$|[Oo]ffset|calendarDate|"
@@ -535,7 +535,7 @@ def _reading_tables(conn, readings: list[dict]) -> list[dict]:
 
 def _snapshot(conn, metrics: list[str]) -> list[dict]:
     """Settings: the latest reply, every value, labelled."""
-    import pull  # noqa: PLC0415 - flatten is shared, and pull is heavy to load
+    from baseline.ingest import pull  # noqa: PLC0415 - flatten is shared, and pull is heavy to load
 
     out = []
     for metric in metrics:
@@ -645,7 +645,7 @@ def workout_zone_seconds(payload: dict) -> list[float] | None:
 def workout_extras(conn, activity_id: int, payload: dict) -> tuple[list[dict], list[dict]]:
     """Garmin's own figures for one workout, labelled, and its lists: splits,
     strength sets and structured workout steps."""
-    import pull  # noqa: PLC0415
+    from baseline.ingest import pull  # noqa: PLC0415
 
     record: list[dict] = []
     seen: set[str] = set()
@@ -687,7 +687,7 @@ def workout_extras(conn, activity_id: int, payload: dict) -> tuple[list[dict], l
 
 
 def _table(metric: str, name: str, items: list[dict], title: str | None = None) -> dict:
-    import pull  # noqa: PLC0415
+    from baseline.ingest import pull  # noqa: PLC0415
 
     rows, columns = [], Counter()
     for item in items[:200]:

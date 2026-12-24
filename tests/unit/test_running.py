@@ -7,8 +7,8 @@ from datetime import date, timedelta
 from common import ROOT  # noqa: F401 - keeps tests away from real data
 from test_metrics import TODAY, context, graph, session
 
-import metrics
-import running as r
+from baseline.training import metrics
+from baseline.training import running as r
 
 OK = {"kind": "ok", "distance_off": False}
 NAMES = [name for name, _ in r.TARGETS]

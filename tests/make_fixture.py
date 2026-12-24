@@ -26,8 +26,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import fit_writer  # noqa: E402
 import garmin_samples  # noqa: E402
-import import_apple_health  # noqa: E402
-import pull  # noqa: E402
+from baseline.ingest import import_apple_health  # noqa: E402
+from baseline.ingest import pull  # noqa: E402
 
 WATCH = 'device="&lt;&lt;HKDevice&gt;, name:Apple Watch, model:Watch&gt;"'
 PHONE = 'device="&lt;&lt;HKDevice&gt;, name:iPhone, model:iPhone&gt;"'

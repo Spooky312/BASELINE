@@ -5,7 +5,7 @@ const { html, useState, useEffect, useRef, useCallback, ago, nf, Icon, BrandMark
 const { todayOrder, Today, Trends, Workouts, Workout, Metric, Browse, Sources, TODAY_SECTIONS, ACTIVITY, BODY, SHORT } = window.Pages;
 const TOKEN = window.__SYNC_TOKEN__;
 const NAME = window.APP_NAME || "Baseline";
-if (!TOKEN || TOKEN.includes("SYNC_TOKEN")) console.error("Sync token missing — page not served by server.py.");
+if (!TOKEN || TOKEN.includes("SYNC_TOKEN")) console.error("Sync token missing. Open the dashboard through the BASELINE server.");
 
 const NAV = [["", "Today", "home"], ["trends", "Trends", "trend"], ["workouts", "Workouts", "run"], ["data", "Data", "grid"]];
 const SOURCES = ["sources", "Sources", "sliders"];

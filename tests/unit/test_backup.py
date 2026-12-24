@@ -12,7 +12,7 @@ from unittest import mock
 
 from common import TempDirTest
 
-import backup
+from baseline.storage import backup
 
 NOW = datetime(2026, 3, 1, 6, 30, tzinfo=timezone.utc)
 

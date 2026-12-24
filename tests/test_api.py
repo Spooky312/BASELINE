@@ -120,7 +120,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(sources, {"apple_health", "garmin"})
 
     def test_every_metric(self):
-        from server import SERIES  # noqa: PLC0415
+        from baseline.dashboard.server import SERIES  # noqa: PLC0415
         for name in SERIES:
             for days in (30, 365, 0):
                 d = self.get(f"/api/metric?name={name}&days={days}")
