@@ -12,6 +12,7 @@ with your own usual range, with the method shown wherever a number is worked out
 - [Using Baseline](#using-baseline)
 - [Running Trends](docs/running-trends.md)
 - [Recovery](docs/recovery.md)
+- [Metric explanations](docs/metric-explanations.md)
 - [On your phone](#on-your-phone)
 - [Automatic sync](#automatic-sync)
 - [Backups](#backups)
@@ -350,6 +351,9 @@ private.
 
 ### Reading the numbers
 
+- Open **About** beside a metric, or **Metric explanations** below a chart or
+  table, to see what the value measures, what higher and lower mean, and the
+  applicable reference and sources. [Metric explanations](docs/metric-explanations.md)
 - **Your usual range** is the mean ± one standard deviation of the 30 days
   before the latest reading. It describes you; it isn't a medical norm.
 - **Every reading shows its date**; anything more than two days old is flagged.
