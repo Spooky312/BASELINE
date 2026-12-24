@@ -73,14 +73,17 @@ class Weeks(unittest.TestCase):
                          [("2026-03-02", 8000, 1, False), ("2026-03-09", 0, 0, False), ("2026-03-16", 10000, 2, True)])
 
     def test_a_week_with_unknown_values_isnt_zero(self):
-        """A run with only an average heart rate showed as 0 minutes in every zone."""
-        zones = ([100, 120, 140, 160, 180], 200, "Garmin")
-        for name, known, unknown in (("zones", {"hist": {"150": 60}}, {"avg_hr": 150}), ("effort", {"points": 50, "how": "samples"}, {}),
+        for name, known, unknown in (("effort", {"points": 50, "how": "samples"}, {}),
                                      ("climb", {"climb": 30}, {}), ("distance", {}, {"metres": None})):
             with self.subTest(name):
-                ctx = context(session(14, **known), session(0, **unknown), zones=zones)
+                ctx = context(session(14, **known), session(0, **unknown))
                 self.assertEqual([p["date"] for p in graph(name, ctx)["points"]], ["2026-03-02", "2026-03-09"],
                                  "last week had no workouts, so it's 0, but this week isn't known")
+        for sport, kind in (("cycling", "road_biking"), ("swimming", "lap_swimming")):
+            with self.subTest(sport):
+                ctx = context(session(14, kind=kind, hist={"150": 60}), session(0, kind=kind, avg_hr=150),
+                              sport=sport, zones=([100, 120, 140, 160, 180], 200, "Garmin"))
+                self.assertEqual([p["date"] for p in graph("zones", ctx)["points"]], ["2026-03-02", "2026-03-09"])
 
     def test_sunday_and_monday(self):
         got = graph("sessions", context(session(2, id=1), session(3, id=2)))["points"]
