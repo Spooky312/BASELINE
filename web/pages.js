@@ -6,6 +6,7 @@ const { html, useState, useEffect, useMemo, useRef, useWidth, nf, dur, clock, ag
   metaOf, fmtVal, unitOf, CountUp, useFetch, postJson, kmOrMiles, paceText, unitsNow, MILE, show: formatTraining, press, Readout, Icon, Badge, Dial, RangeBar, Sparkline, LineChart,
   Bars, Donut, typeColor, typeIcon, RouteThumb, RouteMap, MapModal, Skel, Delta, SourceChip } = window.H;
 
+const { MetricHelp, MetricKey } = window.MetricGuide;
 const BODY = ["sleep_seconds", "hrv", "resting_hr", "walking_hr", "respiration", "vo2max", "body_battery", "stress", "spo2", "weight"];
 const ACTIVITY = ["steps", "distance", "active_energy", "exercise_minutes", "total_energy", "floors"];
 const GOALS = [["steps", "Steps", "steps", "var(--c-blue)"], ["active_energy", "Active energy", "kcal", "var(--c-red)"],
@@ -49,10 +50,13 @@ function Goals({ s, nav }) {
     </div>
     <div style=${{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px 32px", marginTop: "12px" }}>
     <div style=${{ flex: "1 1 300px", minWidth: 0, display: "grid", gridTemplateColumns: "repeat(3, minmax(0,1fr))", gap: "6px" }}>
-      ${GOALS.map(([k, label, u, c], i) => html`<${Dial} key=${k + day} value=${d[k] || 0} goal=${goals[k]} color=${c}
+      ${GOALS.map(([k, label, u, c], i) => html`<div key=${k + day}><${Dial} value=${d[k] || 0} goal=${goals[k]} color=${c}
           size=${narrow ? 96 : 128} label=${label} unitLabel=${u} delay=${i * 90}
           sub=${`goal ${nf(goals[k])}${rings.goal_from?.[k] === "default" ? " · default" : ""}`} title=${rings.goal_from?.[k] === "default" ? "Default goal" : `Goal ${rings.goal_from?.[k]}`}
-          onClick=${() => nav("metric/" + k)}/>`)}
+          onClick=${() => nav("metric/" + k)}/>
+        <${MetricHelp} metric=${k} label=${label} compact=${true}
+          comparison=${`${rings.goal_from?.[k] === "default" ? "Baseline default" : "Source goal"} · ${nf(goals[k])} ${u}`}/>
+        </div>`)}
     </div>
     <div style=${{ flex: "1 1 260px", minWidth: 0, display: "flex", gap: "4px" }}>
       ${week.map((w, i) => html`<div key=${w.date} class=${"pick" + (i === day ? " on" : "")} ...${press(() => setDay(i), `${fmtDay(w.date)} goals`)}
@@ -100,7 +104,9 @@ function BodyCheck({ s, nav }) {
         : html`<span class=${"chip " + (pos.favourable ? "good" : "watch")}>${pos.status}</span>`;
       const value = html`${fmtVal(k, v.latest, v.unit)}<span class="dim" style=${{ fontSize: "12px", fontWeight: 600, marginLeft: "3px" }}>${unitOf(k, v.latest, v.unit) === "ml/kg/min" ? "" : unitOf(k, v.latest, v.unit)}</span>`;
       const bar = html`<${RangeBar} value=${v.latest} base=${v.baseline} color=${m.color}/>`;
-      if (narrow) return html`<button class="row" key=${k} onClick=${() => nav("metric/" + k)} style=${{ flexDirection: "column", alignItems: "stretch", gap: "8px" }}>
+      const help = html`<div class="metric-info-inset"><${MetricHelp} metric=${k} label=${SHORT[k]} compact=${true}
+        comparison=${v.baseline && `Usual range · ${show(k, v.baseline.low, v)} to ${show(k, v.baseline.high, v)}`}/></div>`;
+      if (narrow) return html`<div key=${k}><button class="row" onClick=${() => nav("metric/" + k)} style=${{ flexDirection: "column", alignItems: "stretch", gap: "8px" }}>
         <div style=${{ display: "flex", alignItems: "center", gap: "11px" }}>
           <${Badge} name=${m.icon} color=${m.color} size=${28}/>
           <div style=${{ flex: 1, minWidth: 0 }}><div style=${{ fontWeight: 600, fontSize: "14px" }}>${SHORT[k]}</div><div class="row-sub">${dayLabel(v.latest_date)}</div></div>
@@ -108,8 +114,8 @@ function BodyCheck({ s, nav }) {
           <div style=${{ width: "64px", textAlign: "right" }}>${chip}</div>
         </div>
         ${v.baseline && html`<div style=${{ opacity: stale ? .45 : 1, padding: "0 2px 0 39px" }}>${bar}</div>`}
-      </button>`;
-      return html`<button class="row" key=${k} onClick=${() => nav("metric/" + k)}>
+      </button>${help}</div>`;
+      return html`<div key=${k}><button class="row" onClick=${() => nav("metric/" + k)}>
         <${Badge} name=${m.icon} color=${m.color} size=${30}/>
         <div style=${{ width: "150px", flex: "none" }}>
           <div style=${{ fontWeight: 600, fontSize: "14px" }}>${SHORT[k]}</div>
@@ -118,11 +124,12 @@ function BodyCheck({ s, nav }) {
         <div class="num" style=${{ width: "120px", flex: "none", fontWeight: 700, fontSize: "16px", whiteSpace: "nowrap" }}>${value}</div>
         <div style=${{ flex: 1, minWidth: "50px", opacity: stale ? .45 : 1 }}>${bar}</div>
         <div style=${{ width: "72px", flex: "none", textAlign: "right" }}>${chip}</div>
-      </button>`;
+      </button>${help}</div>`;
     })}
     ${past.length > 0 && html`<div class="pad dim" style=${{ paddingTop: "10px", fontSize: "12.5px", borderTop: "1px solid var(--outline)" }}>
       ${"History only, not measured lately: "}${past.map((k, i) => html`<span key=${k}>${i ? " · " : ""}<button class="linkish" style=${{ color: "var(--primary-ink)", fontSize: "inherit", fontWeight: 600 }} onClick=${() => nav("metric/" + k)}
-        title=${`Last reading ${dayLabel(sr[k].latest_date)}, from Apple Health`}>${SHORT[k]}</button></span>`)}</div>`}
+        title=${`Last reading ${dayLabel(sr[k].latest_date)}, from Apple Health`}>${SHORT[k]}</button>
+        <${MetricHelp} metric=${k} label=${SHORT[k]} compact=${true}/></span>`)}</div>`}
   </div>`;
 }
 
@@ -156,7 +163,7 @@ function LatestWorkout({ w, nav }) {
   const { data } = useFetch(`/api/workout?id=${w.id}`);
   const sim = data?.similar;
   const note = sim?.count >= 3 ? `Faster than ${sim.faster_than} of your last ${sim.count} similar ${pretty(w.type).toLowerCase()} sessions` : null;
-  return html`<${WorkoutCard} w=${w} onOpen=${id => nav("workout/" + id)} note=${note}/>`;
+  return html`<${WorkoutCard} w=${w} onOpen=${id => nav("workout/" + id)} note=${note}/><${MetricKey} items=${WORKOUT_CARD_METRICS}/>`;
 }
 
 /* ------------------------------------------------------------- today */
@@ -210,7 +217,7 @@ function Today({ state, nav, prefs, onImport, running, openCustomise }) {
 /* ------------------------------------------------------------ trends */
 function MetricTile({ k, s, onOpen, i = 0 }) {
   const m = metaOf(k), narrow = innerWidth < 430, stale = s.stale_days > 2;
-  return html`<div class="card pad tap rise" ...${press(() => onOpen(k), `${s.label}: open details`)}
+  return html`<div class="card rise"><div class="pad tap" ...${press(() => onOpen(k), `${s.label}: open details`)}
                    style=${{ animationDelay: `${40 + i * 35}ms`, padding: "14px 16px 10px" }}>
     <div style=${{ display: "flex", alignItems: "center", gap: "7px", marginBottom: "8px", color: m.ink }}>
       <${Icon} name=${m.icon} size=${16} stroke=${2.2}/>
@@ -223,13 +230,13 @@ function MetricTile({ k, s, onOpen, i = 0 }) {
       ${`${dayLabel(s.latest_date)}${stale ? ` · ${s.stale_days}d old` : ""}`}</div>
     <div style=${{ margin: "8px -2px 0" }}><${Sparkline} points=${s.points.slice(-30)} color=${m.color} height=${34}/></div>
     <div style=${{ minHeight: "18px" }}><${Delta} cur=${s.week_avg} prev=${s.prev_week_avg} lowerBetter=${s.lower_better}/></div>
-  </div>`;
+  </div><div class="metric-info-inset"><${MetricHelp} metric=${k} label=${s.label} compact=${true}/></div></div>`;
 }
 
 function Highlight({ h, nav, i }) {
   const m = metaOf(h.metric), c = h.favourable ? "var(--good)" : "var(--watch)";
   const max = Math.max(h.recent, h.prior) || 1;
-  return html`<div class="card pad tap rise" ...${press(() => nav("metric/" + h.metric), `${h.label} trend`)} style=${{ animationDelay: `${i * 50}ms` }}>
+  return html`<div class="card rise"><div class="pad tap" ...${press(() => nav("metric/" + h.metric), `${h.label} trend`)} style=${{ animationDelay: `${i * 50}ms` }}>
     <div style=${{ display: "flex", alignItems: "center", gap: "8px", color: m.ink }}>
       <${Icon} name=${m.icon} size=${16} stroke=${2.2}/><span style=${{ fontWeight: 650, fontSize: "13.5px" }}>${SHORT[h.metric] || h.label}</span></div>
     <div style=${{ display: "flex", alignItems: "baseline", gap: "8px", margin: "8px 0 10px" }}>
@@ -244,7 +251,8 @@ function Highlight({ h, nav, i }) {
         <div style=${{ height: "7px", borderRadius: "4px", background: "var(--surface-2)", marginTop: "4px", overflow: "hidden" }}>
           <div style=${{ height: "100%", width: `${(v / max) * 100}%`, background: col, borderRadius: "4px", transition: "width .9s var(--ease)" }}></div></div>
       </div>`)}
-  </div>`;
+  </div><div class="metric-info-inset"><${MetricHelp} metric=${h.metric} label=${h.label} compact=${true}
+    method="Compares the most recent 30 days with the preceding 90 days."/></div></div>`;
 }
 
 /* Weekly volume as time or effort. Distance is on each sport's own page, because
@@ -275,6 +283,8 @@ function WeeklyVolume({ t, nav }) {
     ${mode === "effort" && html`<div class="dim" style=${{ fontSize: "11.5px", marginTop: "8px", lineHeight: 1.45 }}>
       ${`Effort = minutes in each heart-rate zone (50, 60, 70, 80 and 90 % of your maximum) × the zone number (Edwards' training load), so an easy hour scores about 60–120 and a hard one 240–300.`}
       ${(missing || estimated) ? ` ${[estimated && `${estimated} session${estimated === 1 ? "" : "s"} used average heart rate`, missing && `${missing} had no heart rate and add nothing`].filter(Boolean).join("; ")}.` : ""}</div>`}
+    <${MetricKey} items=${[["workout_time", "Weekly workout time"], ["workout_distance", "Weekly workout distance"],
+      ["effort", "Weekly effort"], ["count", "Workout count"]]}/>
   </div>`;
 }
 
@@ -427,6 +437,7 @@ function Workouts({ nav, query = {} }) {
             <span class="dim" style=${{ fontSize: "13px" }}>${g.items.length}</span></div>
           <div class="grid gauto gw">${g.items.map((w, i) => html`<${WorkoutCard} key=${w.id} w=${w} i=${Math.min(i, 8)} onOpen=${id => nav("workout/" + id)}/>`)}</div>
         </div>`)}
+    ${data?.items?.length > 0 && html`<${MetricKey} items=${WORKOUT_CARD_METRICS}/>`}
     ${data && !data.items?.length && html`<div class="card pad muted" style=${{ marginTop: "16px", textAlign: "center" }}>No workouts in this range.</div>`}
   </div>`;
 }
@@ -458,6 +469,32 @@ function Medal({ rank, of }) {
   return html`<span class="num" title=${rank === 1 ? "Your fastest ever" : `${ordinal(rank)} fastest of ${of}`}
     style=${{ display: "inline-grid", placeItems: "center", minWidth: "34px", height: "22px", padding: "0 7px", borderRadius: "11px",
               background: m[1], color: m[2], fontSize: "11.5px", fontWeight: 800 }}>${m[0]}</span>`;
+}
+
+const WORKOUT_CARD_METRICS = [["workout_distance", "Distance"], ["workout_time", "Duration"], ["pace", "Pace"],
+  ["active_energy", "Active energy", { category: "health" }], ["heart_rate", "Average heart rate"]];
+const WORKOUT_LABELS = {
+  "Distance": "workout_distance", "GPS distance": "workout_distance", "Time": "workout_time", "Duration": "workout_time",
+  "Moving time": "moving_time", "Elapsed time": "elapsed_time", "Rest": "rest_time", "Pace": "pace",
+  "Average pace": "pace", "Swimming pace": "pace", "Best km": "pace", "Grade-adjusted pace": "grade_pace",
+  "Speed": "speed", "Average speed": "speed", "Energy": "active_energy", "Active energy": "active_energy",
+  "Avg HR": "heart_rate", "Avg heart rate": "heart_rate", "Average heart rate": "heart_rate",
+  "Max heart rate": "heart_rate", "Maximum heart rate": "heart_rate", "Average HR": "heart_rate", "Peak HR": "heart_rate",
+  "Avg cadence": "cadence", "Average cadence": "cadence", "Avg power": "power", "Average power": "power",
+  "Weighted power": "weighted_power", "Mechanical work": "work", "Elevation gain": "climb", "Climb": "climb",
+  "Elevation loss": "climb", "Descent": "climb", "Avg stride": "stride", "Average stride": "stride",
+  "Average ground contact": "contact", "Average vertical oscillation": "oscillation", "Effort": "effort",
+  "Pool": "pool", "Temperature": "temperature", "Points": "gps_points", "Share of matched distance": "zone_share",
+  "Metres per beat": "metres_per_beat", "Power per bpm": "watts_per_bpm", "Running efficiency": "running_efficiency",
+  "Aerobic decoupling": "aerobic_decoupling",
+};
+const SENSOR_METRICS = { pace: "pace", hr: "heart_rate", cadence: "cadence", power: "power", stride: "stride",
+  gct: "contact", vosc: "oscillation", ele: "elevation" };
+
+function WorkoutHelp({ label, field, unit, source, kind }) {
+  const key = WORKOUT_LABELS[label];
+  return html`<${MetricHelp} category=${key === "active_energy" ? "health" : "measures"} metric=${key} field=${field}
+    label=${label} source=${source} unit=${unit} kind=${kind} compact=${true}/>`;
 }
 
 const SENSOR_CHARTS = [
@@ -514,6 +551,7 @@ function StreamChart({ data, field, color, fmt, invert, label, xKey, cursor, onC
       <text x=${L} y=${H - 4} font-size="11" fill="var(--dim)">${xLabel(x0)}</text>
       <text x=${W - R} y=${H - 4} text-anchor="end" font-size="11" fill="var(--dim)">${xLabel(x1)}</text>
     </svg></div>
+    <${MetricHelp} category="measures" metric=${SENSOR_METRICS[field]} label=${label}/>
   </div>`;
 }
 
@@ -547,6 +585,8 @@ function Matched({ w, nav }) {
       <text x=${W - R} y=${H - 4} text-anchor="end" font-size="11" fill="var(--dim)">${dayLabel(pts[pts.length - 1].start, true)}</text>
     </svg></div>
     <div class="dim" style=${{ fontSize: "11.5px" }}>Faster is higher · dashed line is your average · tap a dot to open that run</div>
+    <${MetricHelp} category="measures" metric="pace" label="Matched run pace"
+      method="Compares this run with the pace of your recorded runs in a similar distance band."/>
   </div>`;
 }
 
@@ -587,7 +627,7 @@ function ZoneSamples({ samples: m, sport, type }) {
     <dl style=${{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(105px, 1fr))", gap: "8px 12px", margin: 0 }}>
       ${readings.map(([label, value, format]) => html`<div key=${label}>
         <dt class="muted" style=${{ fontSize: "11.5px" }}>${label}</dt>
-        <dd class="num" style=${{ margin: 0, fontWeight: 650, fontSize: "13px" }}>${format(value)}</dd></div>`)}
+        <dd class="num" style=${{ margin: 0, fontWeight: 650, fontSize: "13px" }}>${format(value)}</dd><${WorkoutHelp} label=${label}/></div>`)}
     </dl>
     ${coverage.length > 0 && html`<div class="muted" style=${{ fontSize: "11.5px", marginTop: "6px" }}>${coverage.join(" · ")}</div>`}
   </div>`;
@@ -608,6 +648,8 @@ function WorkoutZones({ zones, sport, type }) {
     ${zones.sample_basis && html`<div class="muted" style=${{ fontSize: "12.5px", marginTop: "8px", lineHeight: 1.45 }}>
       <b>Cross-engineered metrics</b>${` use ${zones.sample_basis} matched to heart rate. Sample coverage can differ from time in each zone.`}
     </div>`}
+    <${MetricKey} items=${[["zones", "Time in heart-rate zones"], ["zone_share", "Share of measured zone time"],
+      ["coverage", "Paired sample coverage"]]}/>
     <ul style=${{ display: "grid", gap: "14px", padding: 0, margin: "14px 0 0", listStyle: "none" }}>
       ${[...zones.zones].reverse().map(z => {
         const range = zoneRange(z);
@@ -711,11 +753,11 @@ function Workout({ id, nav }) {
     <div class="card rise" style=${{ marginTop: "14px", display: "grid", gridTemplateColumns: narrow ? "1fr 1fr 1fr" : "repeat(3, minmax(0, 1fr)) minmax(0, 2.2fr)" }}>
       ${hero.map(([k, v, u], i) => html`<div key=${k} style=${{ padding: narrow ? "14px 12px" : "18px 20px", borderRight: "1px solid var(--outline)" }}>
         <div class="label">${k}</div>
-        <div style=${{ marginTop: "4px", whiteSpace: "nowrap" }}><span class="big" style=${{ fontSize: narrow ? "24px" : "34px" }}>${v}</span><span class="unit">${u}</span></div></div>`)}
+        <div style=${{ marginTop: "4px", whiteSpace: "nowrap" }}><span class="big" style=${{ fontSize: narrow ? "24px" : "34px" }}>${v}</span><span class="unit">${u}</span></div><${WorkoutHelp} label=${k}/></div>`)}
       <div style=${{ gridColumn: narrow ? "1 / -1" : "auto", padding: narrow ? "12px" : "14px 18px", borderTop: narrow ? "1px solid var(--outline)" : 0,
                      display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(128px, 1fr))", gap: "8px 14px", alignContent: "center" }}>
         ${more.map(([k, v]) => html`<div key=${k}><div class="muted" style=${{ fontSize: "11.5px", fontWeight: 600 }}>${k}</div>
-          <div class="num" style=${{ fontWeight: 700, fontSize: "15px" }}>${v}</div></div>`)}
+          <div class="num" style=${{ fontWeight: 700, fontSize: "15px" }}>${v}</div><${WorkoutHelp} label=${k}/></div>`)}
       </div>
     </div>
 
@@ -762,6 +804,9 @@ function Workout({ id, nav }) {
               ${sensors.cadence && html`<td class="r muted num">${s.cadence ? Math.round(s.cadence) : "—"}</td>`}
               ${sensors.power && html`<td class="r muted num">${s.power ? Math.round(s.power) : "—"}</td>`}</tr>`;
           })}</tbody></table>
+          <${MetricKey} items=${[["workout_distance", "Split distance"], ["pace", "Split pace"], ["grade_pace", "Grade-adjusted pace"],
+            ["climb", "Elevation change"], ["heart_rate", "Split heart rate"], ...sensors.cadence ? [["cadence", "Cadence"]] : [],
+            ...sensors.power ? [["power", "Power"]] : []]}/>
           <div class="dim" style=${{ fontSize: "11.5px", padding: "10px 14px" }}>Tap a kilometre to outline it on the map. GAP adjusts each km for its slope (Minetti 2002), so hilly kms compare fairly with flat ones.</div></div>`}
 
         ${active === "efforts" && html`<div class="card rise">
@@ -776,6 +821,7 @@ function Workout({ id, nav }) {
                 <div class="row-sub num">${`${clock(e.pace)}/km`}</div></div>
             </div>`;
           })}
+          <${MetricKey} items=${[["pace", "Best effort time and pace"], ["count", "Ranked efforts"]]}/>
           <div class="dim" style=${{ fontSize: "11.5px", padding: "10px 18px 14px" }}>${`Fastest stretch of each distance inside this run, by elapsed time like a race clock, ranked against your other ${sessions(w.type)} with GPS. Tap one to see where it was.`}</div></div>`}
 
         ${active === "zones" && w.zones && html`<${WorkoutZones} zones=${w.zones} sport=${w.sport || window.H.sportOf(w.type)} type=${w.type}/>`}
@@ -802,14 +848,16 @@ function Workout({ id, nav }) {
             ${(w.collected || []).map(sx => html`<div class="row" key=${sx.key}>
               <span style=${{ color: sx.recorded ? "var(--c-green)" : "var(--dim)", display: "grid" }}><${Icon} name=${sx.recorded ? "check" : "x"} size=${16} stroke=${2.6}/></span>
               <div class="row-main"><div style=${{ fontWeight: 600, color: sx.recorded ? "var(--text)" : "var(--muted)" }}>${sx.label}</div>
-                <div class="row-sub">${!sx.recorded ? sx.note || "Not recorded" : [sx.samples && `${nf(sx.samples)} samples`, sx.coverage != null && `${sx.coverage}% of the run`, sx.note].filter(Boolean).join(" · ")}</div></div>
+                <div class="row-sub">${!sx.recorded ? sx.note || "Not recorded" : [sx.samples && `${nf(sx.samples)} samples`, sx.coverage != null && `${sx.coverage}% of the run`, sx.note].filter(Boolean).join(" · ")}</div>
+                <${MetricHelp} category="measures" metric=${SENSOR_METRICS[sx.key]} label=${sx.label} unit=${sx.unit} compact=${true}/></div>
               ${sx.avg != null && html`<div class="num muted" style=${{ fontSize: "12.5px", textAlign: "right" }}>${`avg ${nf(sx.avg, sx.avg < 10 ? 2 : 0)} · ${nf(sx.min, sx.min < 10 ? 2 : 0)}–${nf(sx.max, sx.max < 10 ? 2 : 0)} ${sx.unit || ""}`}</div>`}
             </div>`)}
           </div>
           ${Object.entries((w.record || []).reduce((g, x) => ((g[x.group] = g[x.group] || []).push(x), g), {})).map(([group, rows]) => html`<div key=${group}>
             <div class="section" style=${{ marginTop: "20px" }}><h2 style=${{ fontSize: "16px" }}>${group}</h2><span class="dim" style=${{ fontSize: "12px" }}>${rows.length}</span></div>
             <div class="card">${rows.map((x, i) => html`<div class="row" key=${i} style=${{ padding: "10px 16px" }}>
-              <div class="row-main" style=${{ fontSize: "13.5px" }}>${x.label}</div>
+              <div class="row-main" style=${{ fontSize: "13.5px", minWidth: 0 }}>${x.label}
+                <${WorkoutHelp} label=${x.label} field=${x.field} unit=${x.unit} kind=${x.kind} source=${x.group === "Garmin" ? "garmin" : undefined}/></div>
               <div style=${{ textAlign: "right" }}><div class="num" style=${{ fontSize: "13.5px", fontWeight: 600 }}>${x.value}</div>
                 ${x.raw && html`<div class="dim num" style=${{ fontSize: "11px" }}>${`stored as ${x.raw}`}</div>`}</div></div>`)}</div></div>`)}
           ${(w.garmin_lists || []).map(t => html`<${window.Views.Table} key=${t.title} t=${t}/>`)}
@@ -888,6 +936,9 @@ function Metric({ name, field, nav }) {
         ${d.trend?.note && html`<div class="muted" style=${{ marginTop: d.facts?.length ? "4px" : 0 }}>${d.trend.note}</div>`}
         ${d.flags_note && html`<div class="muted" style=${{ marginTop: "4px" }}>${`${(d.flags || []).length} unusually high day${(d.flags || []).length === 1 ? "" : "s"} in this range. ${d.flags_note}`}</div>`}</div>`}
     </div>`}
+    ${d && html`<div class="card pad" style=${{ marginTop: "12px" }}><${MetricHelp} metric=${name} field=${field}
+      label=${d.label || field || name} unit=${d.unit} source=${d.latest_source}
+      comparison=${d.baseline && `Usual range · ${fmt(d.baseline.low)} to ${fmt(d.baseline.high)}`}/></div>`}
     ${d?.found && name && html`<${MetricExtras} name=${name} d=${d} nav=${nav}/>`}
     ${field && window.Views.groupOf(field) && html`<button class="filter" style=${{ marginTop: "12px" }} onClick=${() => nav("group/" + window.Views.groupOf(field))}>
       ${`See all of ${window.Views.groupOf(field)[0].toUpperCase() + window.Views.groupOf(field).slice(1)}`}<${Icon} name="chevR" size=${13}/></button>`}
@@ -895,7 +946,8 @@ function Metric({ name, field, nav }) {
       <div class="stats">${[["Average", s.mean], ["Median", s.median], ["Lowest", s.min], ["Highest", s.max], ["25th pct", s.p25], ["75th pct", s.p75]]
         .map(([k, v]) => html`<div class="stat" key=${k}><div class="k">${k}</div><div class="v" style=${{ fontSize: "18px" }}>${fmt(v)}</div></div>`)}
         <div class="stat"><div class="k">Days shown</div><div class="v" style=${{ fontSize: "18px" }}>${nf(s.count)}</div></div>
-        <div class="stat"><div class="k">Coverage</div><div class="v" style=${{ fontSize: "18px" }}>${`${d.coverage?.percent}%`}</div></div></div>`}
+        <div class="stat"><div class="k">Coverage</div><div class="v" style=${{ fontSize: "18px" }}>${`${d.coverage?.percent}%`}</div></div></div>
+      <${MetricHelp} category="measures" metric="statistics" label="Statistics and coverage"/>`}
     ${d?.weekday && html`<div class="grid g2 stack" style=${{ marginTop: "12px" }}>
       <div class="card pad rise"><span class="label">By weekday</span><div style=${{ marginTop: "10px" }}><${Bars} data=${d.weekday} value=${x => x.mean} label=${x => x.day}
           color=${m.color} fmt=${fmt} highlightLast=${false} height=${110} hint="Tap a weekday to mark those days on the chart"
@@ -946,12 +998,14 @@ function Browse({ nav }) {
     ${!data && html`<div style=${{ marginTop: "16px" }}><${Skel} h=${300}/></div>`}
     ${groups.map((g, gi) => html`<div key=${g.group}>
       <div class="section"><h2>${g.group}</h2><span class="dim" style=${{ fontSize: "13px" }}>${g.fields.length}</span></div>
-      <div class="card rise" style=${{ animationDelay: `${gi * 40}ms` }}>${g.fields.slice(0, q ? 200 : 60).map(f => html`<button class="row" key=${f.field + f.source}
+      <div class="card rise" style=${{ animationDelay: `${gi * 40}ms` }}>${g.fields.slice(0, q ? 200 : 60).map(f => html`<div class="explained-row" key=${f.field + f.source}><button class="row"
           onClick=${() => nav("field/" + encodeURIComponent(f.field))}>
         <div class="row-main"><div style=${{ fontWeight: 550 }}>${f.label}</div>
           <div class="row-sub">${`${nf(f.days)} days · ${dayLabel(f.first, true)} → ${dayLabel(f.last, true)}${f.unit ? " · " + f.unit : ""}`}</div></div>
         <span class=${"chip " + (f.source === "Garmin" ? "g" : "a")}>${f.source === "Garmin" ? "Garmin" : "Apple"}</span>
-        <span style=${{ color: "var(--dim)" }}><${Icon} name="chevR" size=${16}/></span></button>`)}</div></div>`)}
+        <span style=${{ color: "var(--dim)" }}><${Icon} name="chevR" size=${16}/></span></button>
+        <div class="metric-info-inset"><${MetricHelp} field=${f.field} label=${f.label} unit=${f.unit} source=${f.source} compact=${true}/></div>
+        </div>`)}</div></div>`)}
   </div>`;
 }
 

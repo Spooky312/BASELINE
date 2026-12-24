@@ -1,5 +1,6 @@
 /* Running-specific details on top of the shared sport pages and chart controls. */
 (function () {
+const { MetricKey } = window.MetricGuide;
 const { html, useState, useWidth, nf, dur, dayMonth, kmOrMiles, usePicker, sliderProps, PickBar, nearest, Bars, postJson } = window.H;
 
 const DATE = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -53,7 +54,9 @@ function WeekStructure({ points, loading, color, open, nav }) {
           ? html`<button class="linkish running-workout-link" aria-label=${`Open longest outdoor run, ${latest[k]}`} onClick=${() => nav(`workout/${p.longest_run_id}`)}>${latest[k]}</button>`
           : latest[k]}</td>
         ${previous && html`<td class="r">${earlier[k]}</td>`}</tr>`)}</tbody>
-    </table>`;
+    </table>
+    <${MetricKey} items=${[["count", "Run days and included runs"], ["workout_time", "Running time"],
+      ["workout_distance", "Outdoor and indoor distance"], ["run_gap", "Longest gap"], ["long_run_share", "Longest outdoor run and share"]]}/>`;
 }
 
 function ZoneReference({ m, loading, onSaved }) {
@@ -159,6 +162,8 @@ function IntensityMix({ m, points, colours, loading }) {
           ${p[shares]?.[i] != null && html`<span class="dim zone-share">${share(p[shares][i])}</span>`}</dd>
       </div>`)}
     </dl>
+    <${MetricKey} items=${[["zones", "Time by zone"], ["estimated_zone_distance", "Estimated distance"],
+      ["zone_share", "Share of the selected measure"], ["coverage", "Time and distance sample coverage"]]}/>
   </div>`;
 }
 

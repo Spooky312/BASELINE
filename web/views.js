@@ -7,6 +7,7 @@ const { html, useState, useEffect, useMemo, useRef, useWidth, nf, signed, dur, c
 
 const hhmm = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
 const sleepClock = m => hhmm(m + 1080);          // sleep minutes count from 18:00 the evening before
+const { MetricHelp, MetricKey } = window.MetricGuide;
 const WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const WD_LONG = ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"];
 const fmtDate = iso => new Date(iso + "T12:00").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -65,10 +66,12 @@ function DayTimeline({ d, nav }) {
         ` · ${nf(steps[hover] || 0)} steps` + (hrAvg[hover] != null ? ` · heart rate ${Math.round(hrAvg[hover])} bpm (${Math.round(hrMin[hover])}–${Math.round(hrMax[hover])})` : "")
         + ((d.hourly.activeCalories || [])[hover] ? ` · ${nf(d.hourly.activeCalories[hover])} kcal` : "")}`}
     <//>
+    <${MetricKey} items=${[["steps", "Steps per hour", { category: "health" }], ["heart_rate", "Hourly heart rate"],
+      ["sleep_stages", "Sleep stages"], ["active_energy", "Hourly active energy", { category: "health" }]]}/>
   </div>`;
 }
 
-function HourStrip({ values, color, label, fmt }) {
+function HourStrip({ values, color, metric, label, fmt }) {
   const vals = values || [];
   const max = Math.max(...vals.filter(v => v != null), 0);
   if (!max) return null;
@@ -79,6 +82,7 @@ function HourStrip({ values, color, label, fmt }) {
       ${vals.map((v, i) => html`<i key=${i} title=${`${hhmm(i * 60)} · ${fmt(v || 0)}`} class="grow"
           style=${{ display: "block", height: `${Math.max(v ? 6 : 2, (v || 0) / max * 100)}%`, background: v ? color : "var(--surface-3)", borderRadius: "2px", animationDelay: `${i * 15}ms` }}></i>`)}
     </div>
+    <${MetricHelp} metric=${metric} label=${label} compact=${true} method="Adds the observed hourly values on this day."/>
   </div>`;
 }
 
@@ -103,32 +107,36 @@ function DayView({ date, nav }) {
         <h1 class="page-title" style=${{ fontSize: "24px" }}>${fmtDate(date)}</h1></div>
       <button class="iconbtn" disabled=${!d.next} onClick=${() => go(d.next)} aria-label="Next day"><${Icon} name="chevR" size=${20}/></button>
     </div>
-    ${chips.length > 0 && html`<div class="stats rise" style=${{ marginTop: "16px" }}>${chips.map(([k, l]) => html`<div class="stat" key=${k} ...${press(() => nav("metric/" + k), `${l}: open`)}>
-      <div class="k" style=${{ color: metaOf(k).ink }}>${l}</div><div class="v" style=${{ fontSize: "19px" }}>${fmtVal(k, t[k].value, t[k].unit)}<span class="unit">${unitOf(k, t[k].value, t[k].unit)}</span></div></div>`)}</div>`}
+    ${chips.length > 0 && html`<div class="stats rise" style=${{ marginTop: "16px" }}>${chips.map(([k, l]) => html`<div class="stat" key=${k}><div ...${press(() => nav("metric/" + k), `${l}: open`)}>
+      <div class="k" style=${{ color: metaOf(k).ink }}>${l}</div><div class="v" style=${{ fontSize: "19px" }}>${fmtVal(k, t[k].value, t[k].unit)}<span class="unit">${unitOf(k, t[k].value, t[k].unit)}</span></div></div>
+      <${MetricHelp} metric=${k} label=${l} compact=${true}/></div>`)}</div>`}
     <div class="section"><div><h2>Hour by hour</h2><div class="sub">←/→ keys move between days</div></div></div>
     <div class="card pad rise">${Object.keys(d.hourly).length || (d.intraday.heart_rate || []).length ? html`<${DayTimeline} d=${d} nav=${nav}/>`
       : html`<div class="muted" style=${{ fontSize: "14px" }}>No hourly data for this day.</div>`}</div>
     <div class="grid g4" style=${{ marginTop: "12px" }}>
-      <${HourStrip} values=${d.hourly.distanceMeters} color="var(--c-lightblue)" label="Distance" fmt=${v => nf(v / 1000, 2) + " km"}/>
-      <${HourStrip} values=${d.hourly.activeCalories} color="var(--c-red)" label="Active energy" fmt=${v => nf(v) + " kcal"}/>
-      <${HourStrip} values=${d.hourly.exerciseMinutes} color="var(--c-green)" label="Active minutes" fmt=${v => nf(v) + " min"}/>
-      <${HourStrip} values=${d.hourly.floorsClimbed} color="var(--c-lightblue)" label="Floors" fmt=${v => nf(v)}/>
+      <${HourStrip} values=${d.hourly.distanceMeters} metric="distance" color="var(--c-lightblue)" label="Distance" fmt=${v => nf(v / 1000, 2) + " km"}/>
+      <${HourStrip} values=${d.hourly.activeCalories} metric="active_energy" color="var(--c-red)" label="Active energy" fmt=${v => nf(v) + " kcal"}/>
+      <${HourStrip} values=${d.hourly.exerciseMinutes} metric="exercise_minutes" color="var(--c-green)" label="Active minutes" fmt=${v => nf(v) + " min"}/>
+      <${HourStrip} values=${d.hourly.floorsClimbed} metric="floors" color="var(--c-lightblue)" label="Floors" fmt=${v => nf(v)}/>
     </div>
     ${(n || sb) && html`<div class="grid g2 stack" style=${{ marginTop: "12px" }}>
-      ${n && html`<div class="card pad rise" ...${press(() => nav("metric/sleep_seconds"), "Sleep details")}>
+      ${n && html`<div class="card pad rise"><div ...${press(() => nav("metric/sleep_seconds"), "Sleep details")}>
         <span class="label">Last night</span>
         <div class="num" style=${{ fontSize: "22px", fontWeight: 700, marginTop: "4px" }}>${`${sleepClock(n.bed)} → ${sleepClock(n.wake)}`}</div>
-        <div class="muted" style=${{ fontSize: "13px" }}>${`${dur((n.asleep_min ?? n.in_bed_min) * 60)} ${n.asleep_min != null ? "asleep" : "in bed"} · ${n.source === "stages" ? "with sleep stages" : "from bedtime tracking"}`}</div></div>`}
+        <div class="muted" style=${{ fontSize: "13px" }}>${`${dur((n.asleep_min ?? n.in_bed_min) * 60)} ${n.asleep_min != null ? "asleep" : "in bed"} · ${n.source === "stages" ? "with sleep stages" : "from bedtime tracking"}`}</div></div>
+        <${MetricHelp} metric="sleep_seconds" label="Last night’s sleep"/></div>`}
       ${sb && html`<div class="card pad rise"><span class="label">Stress through the day · Garmin</span>
         <div style=${{ display: "flex", height: "14px", borderRadius: "7px", overflow: "hidden", marginTop: "12px" }}>
           ${[["rest", "var(--c-lightblue)"], ["low", "var(--c-green)"], ["medium", "color-mix(in srgb, var(--c-red) 55%, var(--surface))"], ["high", "var(--c-red)"]].map(([k, c]) => sb[k] ? html`<i key=${k} title=${`${k}: ${dur(sb[k])}`} style=${{ flex: sb[k], background: c }}></i>` : "")}</div>
-        <div class="muted" style=${{ fontSize: "12.5px", marginTop: "8px" }}>${["rest", "low", "medium", "high"].filter(k => sb[k]).map(k => `${k} ${dur(sb[k])}`).join(" · ") + (sb.overall != null ? ` · overall ${sb.overall}` : "")}</div></div>`}
+        <div class="muted" style=${{ fontSize: "12.5px", marginTop: "8px" }}>${["rest", "low", "medium", "high"].filter(k => sb[k]).map(k => `${k} ${dur(sb[k])}`).join(" · ") + (sb.overall != null ? ` · overall ${sb.overall}` : "")}</div><${MetricHelp} metric="stress" label="Garmin stress"/></div>`}
     </div>`}
     ${d.workouts.length > 0 && html`<div class="section"><h2>Workouts</h2></div>
       <div class="card">${d.workouts.map(w => html`<button class="row" key=${w.id} onClick=${() => nav("workout/" + w.id)}>
         <${Badge} name=${typeIcon(w.type)} color=${typeColor(w.type)} size=${30}/>
         <div class="row-main"><div style=${{ fontWeight: 600 }}>${pretty(w.type)}</div><div class="row-sub">${`${timeOf(w.start)} · ${dur(w.duration_s)}${w.distance_m ? ` · ${kmOrMiles(w.distance_m, 2)}` : ""}`}</div></div>
         <${Icon} name="chevR" size=${16}/></button>`)}</div>`}
+
+    ${d.workouts.length > 0 && html`<${MetricKey} items=${[["workout_time", "Duration"], ["workout_distance", "Workout distance"]]}/>`}
   </div>`;
 }
 
@@ -157,6 +165,8 @@ function CalendarHeat({ name, nav }) {
       })}</div></div></div>
     <${Readout} hint="Each square is a day" action=${sel ? { label: "Open day", onClick: () => nav("day/" + sel) } : null}>
       ${sel && html`<strong style=${{ color: "var(--text)" }}>${dayLabel(sel, true)}</strong>${byDay[sel] != null ? ` · ${fmt(byDay[sel])}` : " · no data"}`}<//>
+    <${MetricHelp} metric=${name} label=${metaOf(name).label || name.replace(/_/g, " ")}
+      method="Each cell is the recorded daily value. Compare colour shades within this chart."/>
   </div>`;
 }
 
@@ -188,6 +198,8 @@ function Rhythm({ name, label }) {
     <${Readout} hint=${data.counter ? "Average per hour across those days" : "Average heart rate measured in each hour"}>
       ${cell && html`<strong style=${{ color: "var(--text)" }}>${`${WD_LONG[cell[0]]} ${hhmm(cell[1] * 60)}–${hhmm(cell[1] * 60 + 60)}`}</strong>${
         data.grid[cell[0]][cell[1]] == null ? " · no data" : ` · average ${nf(data.grid[cell[0]][cell[1]])}${unit}`}`}<//>
+    <${MetricHelp} category=${name === "heart_rate" ? "measures" : "health"} metric=${name} label=${label || name.replace(/_/g, " ")}
+      method="Each cell averages the available measurements for the same hour and weekday."/>
   </div>`;
 }
 
@@ -228,6 +240,8 @@ function SleepTiming({ nav }) {
     ${data.regularity_months.length > 1 && html`<div class="muted" style=${{ fontSize: "12.5px", marginTop: "10px", lineHeight: 1.5 }}>
       ${`Regularity by month: ${data.regularity_months.slice(-6).map(x => `${new Date(x.month + "-15").toLocaleDateString(undefined, { month: "short" })} ${Math.round(x.sri)}`).join(" · ")}. `}
       <span class="dim">Sleep Regularity Index: how likely you are to be asleep (or awake) at the same clock time on consecutive days, −100 to 100. In a large UK study, more regular sleepers had a lower risk of death than less regular ones — a stronger link than sleep length.</span></div>`}
+    <${MetricKey} items=${[["sleep_timing", "Bedtime, wake time and midpoint"], ["regularity", "Sleep regularity"],
+      ["sleep_seconds", "Recorded sleep duration", { category: "health" }]]}/>
   </div>`;
 }
 
@@ -255,6 +269,8 @@ function WeekTile({ m: raw, days, nav, i }) {
     </div>
     <div style=${{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", fontSize: "10px", color: "var(--dim)", textAlign: "center", marginTop: "3px" }}>
       ${WD.map(d => html`<span key=${d}>${d[0]}</span>`)}</div>
+    <${MetricHelp} metric=${m.key} label=${m.label} comparison=${m.usual == null ? undefined :
+      `Usual week · ${fmtVal(m.key, m.usual, m.unit)} ${unitOf(m.key, m.usual, m.unit)}`} compact=${true}/>
   </div>`;
 }
 
@@ -301,6 +317,7 @@ function WeekView({ start, nav }) {
           ${L.daily.map((v, j) => html`<i key=${j} class="grow" title=${`${WD[j]}: effort ${v ?? 0}`} style=${{ display: "block", height: `${v ? Math.max(8, v / maxLoad * 100) : 4}%`,
               background: v ? "var(--c-red)" : "var(--surface-3)", borderRadius: "3px", animationDelay: `${j * 30}ms` }}></i>`)}</div>
         <div style=${{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", fontSize: "10.5px", color: "var(--dim)", textAlign: "center", marginTop: "4px" }}>${WD.map(x => html`<span key=${x}>${x}</span>`)}</div>
+        <${MetricKey} items=${LOAD_METRICS}/>
       </div>`}
     ${d.workouts.length > 0 && html`<div class="section"><h2>Workouts</h2><span class="dim" style=${{ fontSize: "12.5px" }}>${d.by_type.map(t => `${t.count} ${pretty(t.type).toLowerCase()}`).join(" · ")}</span></div>
       <div class="card">${d.workouts.map(w => html`<button class="row" key=${w.id} onClick=${() => nav("workout/" + w.id)}>
@@ -312,6 +329,9 @@ function WeekView({ start, nav }) {
       <div class="card pad rise"><div class="stats">${[["Bedtime", sleepClock(d.sleep.bed), "average"], ["Wake", sleepClock(d.sleep.wake), "average"],
           ["Bedtime spread", d.sleep.bed_spread >= 60 ? `${Math.floor(d.sleep.bed_spread / 60)}h ${String(d.sleep.bed_spread % 60).padStart(2, "0")}m` : `${d.sleep.bed_spread} min`, "earliest to latest"], ["Nights", d.sleep.nights, "with sleep data"]].map(([k, v, sub]) => html`<div class="stat" key=${k}>
         <div class="k">${k}</div><div class="v" style=${{ fontSize: "19px" }}>${v}</div><div class="d muted">${sub}</div></div>`)}</div></div>`}
+    <${MetricKey} items=${[...d.workouts.length ? [["workout_time", "Workout time"], ["workout_distance", "Distance"],
+      ["heart_rate", "Workout heart rate"], ["count", "Workout count"]] : [],
+      ...d.sleep ? [["sleep_timing", "Sleep timing"], ["coverage", "Nights with sleep data"]] : []]}/>
     <div class="dim" style=${{ fontSize: "12px", textAlign: "center", margin: "18px 0 4px" }}>←/→ keys move between weeks · tap a day's bar to open it</div>
   </div>`;
 }
@@ -385,6 +405,8 @@ function SleepStages() {
     ${nights.length > 1 && html`<div class="muted" style=${{ fontSize: "12.5px", marginTop: "10px", lineHeight: 1.5 }}>
       ${`Across these nights: deep ${avg("deep")} %, core/light ${avg("light")} %, REM ${avg("rem")} % of sleep. `}
       <span class="dim">Watches estimate stages from movement and heart rate, so treat single nights loosely; they agree with lab sleep studies better on totals than on minute-by-minute stages.</span></div>`}
+    <${MetricHelp} category="measures" metric="sleep_stages" label="Sleep stages"
+      comparison=${n.target ? "The stage ranges shown are Garmin’s own targets." : undefined}/>
   </div>`;
 }
 
@@ -450,10 +472,14 @@ function HrvWeekly({ weekly }) {
     </svg></div>
     <div class="dim" style=${{ fontSize: "12px", marginTop: "4px", lineHeight: 1.5 }}>Dashed lines: your usual (median of the previous 26 weeks with readings). Red bars: variation 1.5× your usual (weeks with 4+ readings). Hollow dot: this week so far.</div>
     <div class="dim" style=${{ fontSize: "12px", marginTop: "8px", lineHeight: 1.5 }}>Each week's HRV is averaged on a log scale and its variation is the coefficient of variation of those log values — the weekly pair sports scientists track (Plews et al. 2012, 2013). That work used RMSSD. Garmin measures RMSSD overnight; Apple Watch measures SDNN at varying times of day, so expect more noise. The line breaks when you switch devices, and they're never compared. The 1.5× cut-off for red bars is this app's choice.</div>
+    <${MetricHelp} metric="hrv" label="Weekly heart rate variability"/>
+    <${MetricHelp} category="measures" metric="hrv_variation" label="Variation within the week"/>
   </div>`;
 }
 
 /* -------------------------------------------------------------- training load */
+const LOAD_METRICS = [["effort", "Training effort"], ["long_load", "Long-term load"],
+  ["short_load", "Short-term load"], ["balance", "Balance"], ["coverage", "Heart-rate coverage"]];
 const SPORT_LABEL = { running: "Running", cycling: "Cycling", swimming: "Swimming", other: "Other" };
 const HOW = { samples: "every heart-rate sample", average: "average heart rate (estimate)", "no heart rate": "no heart rate, so no effort", "left out": "left out" };
 
@@ -570,6 +596,7 @@ function LoadChart({ nav, sport }) {
         <${CountChoice} s=${s} onSaved=${reload}/></div>`)}</div>`}
     <details style=${{ marginTop: "10px", fontSize: "12.5px" }}><summary style=${{ cursor: "pointer", fontWeight: 600 }}>How this works</summary>
       <div class="muted" style=${{ lineHeight: 1.5, marginTop: "6px" }}>${data.note} ${"Shaded: the first 84 days with heart rate, while load is still filling up, so a rise there isn't all training. When sessions overlap, each minute counts once."}</div></details>
+    <${MetricKey} items=${LOAD_METRICS}/>
   </div>`;
 }
 
@@ -613,6 +640,9 @@ function Correlate() {
       <text x=${L - 6} y=${y(by0)} text-anchor="end" font-size="10.5" fill="var(--dim)">${fmtVal(b, by0, data?.b_unit)}</text>
       <text x=${L + 6} y=${T + 10} font-size="10.5" fill="var(--dim)">${SHORT[b] + (lag ? " (next day)" : "")}</text>
     </svg>`}</div>
+    <${MetricHelp} category="measures" metric="association" label="Relationship between measures"/>
+    <${MetricHelp} metric=${a} label=${SHORT[a] || a} compact=${true}/>
+    ${b !== a && html`<${MetricHelp} metric=${b} label=${SHORT[b] || b} compact=${true}/>`}
   </div>`;
 }
 
@@ -651,7 +681,7 @@ function MiniLine({ data, color, refs = [] }) {
   </div>`;
 }
 
-function FieldCard({ c, color, nav, i }) {
+function FieldCard({ c, color, nav, i, source }) {
   const ch = c.change;
   const chip = !ch || ch.pct == null ? null
     : html`<span class=${"chip " + (ch.favourable == null ? "" : ch.favourable ? "good" : "watch")}>${`${ch.pct > 0 ? "▲" : "▼"} ${Math.abs(ch.pct)}%`}</span>`;
@@ -659,7 +689,7 @@ function FieldCard({ c, color, nav, i }) {
   const fixed = /^(workout|reading):/.test(c.field);
   const open = fixed ? {} : press(() => nav("field/" + encodeURIComponent(c.field)), `${c.label}: open`);
   const timed = ["s", "m"].includes(c.unit);
-  return html`<div class=${"card pad rise" + (fixed ? "" : " tap")} ...${open}
+  return html`<div class="card rise explained-card"><div class=${"pad" + (fixed ? "" : " tap")} ...${open}
       style=${{ animationDelay: `${i * 40}ms`, padding: "14px 16px 12px" }}>
     <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
       <span style=${{ fontWeight: 650, fontSize: "13.5px" }}>${c.label}</span>${chip}</div>
@@ -669,7 +699,8 @@ function FieldCard({ c, color, nav, i }) {
     <div class="dim" style=${{ fontSize: "11px", display: "flex", justifyContent: "space-between", marginTop: "2px" }}>
       <span>${new Date(c.first + "T12:00").toLocaleDateString(undefined, { month: "short", year: "numeric" })}</span><span>${`${nf(c.days)} days · monthly average`}</span></div>
     ${c.note && html`<div class="muted" style=${{ fontSize: "12px", marginTop: "8px", lineHeight: 1.45 }}>${c.note}</div>`}
-  </div>`;
+  </div><div class="metric-info-inset"><${MetricHelp} field=${c.field} label=${c.label} unit=${c.unit}
+    source=${source} compact=${true}/></div></div>`;
 }
 
 const MACRO = [["protein", "Protein", "var(--c-blue)"], ["carbs", "Carbs", "var(--c-green)"], ["fat", "Fat", "var(--c-lightblue)"]];
@@ -690,7 +721,8 @@ function NutritionHero({ d, nav }) {
         <div style=${{ display: "grid", gap: "6px" }}>${MACRO.map(([k, l, c]) => html`<div key=${k} style=${{ display: "flex", gap: "8px", alignItems: "center", fontSize: "13.5px" }}>
           <i style=${{ width: "10px", height: "10px", borderRadius: "3px", background: c }}></i><span style=${{ width: "70px" }}>${l}</span><b class="num">${d.split[k] + " %"}</b></div>`)}</div>
       </div>
-      <div class="dim" style=${{ fontSize: "11.5px", marginTop: "10px" }}>Share of energy from each macronutrient (protein and carbs 4 kcal/g, fat 9 kcal/g).</div></div>
+      <div class="dim" style=${{ fontSize: "11.5px", marginTop: "10px" }}>Share of energy from each macronutrient (protein and carbs 4 kcal/g, fat 9 kcal/g).</div>
+      <${MetricHelp} category="measures" metric="macro_share" label="Macronutrient shares"/></div>
     <div class="card pad rise"><div style=${{ display: "flex", justifyContent: "space-between" }}><span class="label">Each logged day · kcal</span><span class="dim" style=${{ fontSize: "12px" }}>last ${days.length} logs</span></div>
       <div ref=${box} style=${{ marginTop: "10px" }}><svg viewBox=${`0 0 ${W} ${H}`} style=${{ width: "100%", height: H + "px", display: "block" }} onPointerLeave=${() => setHover(null)}>
         ${days.map((m, i) => { let acc = 0; return html`<g key=${m.date} onPointerEnter=${() => setHover(i)} onClick=${() => nav("day/" + m.date)} style=${{ cursor: "pointer" }}>
@@ -700,6 +732,8 @@ function NutritionHero({ d, nav }) {
       </svg></div>
       <${Readout} hint="Tap a day to open it">${h && html`<strong style=${{ color: "var(--text)" }}>${dayLabel(h.date, true)}</strong>${` · ${nf(h.kcal)} kcal from macros · protein ${nf(h.protein / 4)} g, carbs ${nf(h.carbs / 4)} g, fat ${nf(h.fat / 9)} g`}`}<//>
       ${bal.length > 0 && html`<div class="muted" style=${{ fontSize: "12.5px", marginTop: "6px" }}>${`On ${bal.length} days with both, you logged ${nf(bal.reduce((a, b) => a + b.eaten, 0) / bal.length)} kcal eaten against ${nf(bal.reduce((a, b) => a + b.burned, 0) / bal.length)} kcal burned on average. Unlogged snacks and meals make intake look lower than it was.`}</div>`}
+      <${MetricHelp} category="measures" metric="food_intake" label="Logged food energy"/>
+      <${MetricHelp} metric="total_energy" label="Estimated energy burned"/>
     </div>
   </div>`;
 }
@@ -729,6 +763,7 @@ function HearingHero({ d }) {
     </svg></div>
     <${Readout} hint="Blue: headphones · light blue: surroundings · ^ marks a week beyond the scale — tap it for the value">${h && html`<strong style=${{ color: "var(--text)" }}>${`Week of ${dayLabel(h.week, true)}`}</strong>${` · headphones ${nf(h.headphone, 1)} % · surroundings ${nf(h.environment, 1)} %`}`}<//>
     <div class="dim" style=${{ fontSize: "11.5px", lineHeight: 1.5 }}>${d.dose_note}</div>
+    <${MetricHelp} category="measures" metric="sound_dose" label="Weekly sound dose"/>
   </div>`;
 }
 
@@ -740,10 +775,13 @@ function GarminExtras({ d }) {
         <div class="muted" style=${{ fontSize: "12.5px" }}>${s.label}</div>
         <div style=${{ fontWeight: 650 }}>${s.latest} <span class="dim" style=${{ fontSize: "11.5px", fontWeight: 400 }}>${dayLabel(s.date, true)}</span></div>
         ${s.recent.length > 1 && html`<div style=${{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "4px" }}>${s.recent.map(r => html`<span key=${r.value} class="chip">${`${r.value} · ${r.days}`}</span>`)}</div>`}
+        <${MetricHelp} field=${s.field} label=${s.label} source="garmin" kind="status" compact=${true}/>
       </div>`)}</div></div></div>`}
     ${(d.lists || []).map(t => html`<${Table} key=${t.title} t=${t} sub=${`Latest: ${dayLabel(t.date, true)}`}/>`)}
     ${(d.snapshot || []).map(s => html`<div key=${s.title}><div class="section"><h2>${s.title}</h2></div>
-      <div class="card">${s.rows.map((r, i) => html`<div key=${i} class="row"><div class="row-main">${r.label}</div><div style=${{ textAlign: "right" }}>${r.value}</div></div>`)}</div></div>`)}
+      <div class="card">${s.rows.map((r, i) => html`<div key=${i} class="row"><div class="row-main">${r.label}
+        <${MetricHelp} field=${r.field} label=${r.label} source="garmin" unit=${r.unit} kind=${r.kind} compact=${true}/>
+        </div><div style=${{ textAlign: "right" }}>${r.value}</div></div>`)}</div></div>`)}
   </div>`;
 }
 
@@ -753,11 +791,16 @@ function Table({ t, sub }) {
     <div class="card" style=${{ overflowX: "auto" }}><table class="tbl" style=${{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
       <thead><tr>${t.columns.map(c => html`<th key=${c} style=${{ textAlign: "left", padding: "10px 12px", whiteSpace: "nowrap", color: "var(--muted)", fontWeight: 600 }}>${c}</th>`)}</tr></thead>
       <tbody>${t.rows.map((r, i) => html`<tr key=${i} style=${{ borderTop: "1px solid var(--outline)" }}>${r.map((v, j) => html`<td key=${j} style=${{ padding: "8px 12px", whiteSpace: "nowrap" }}>${v}</td>`)}</tr>`)}</tbody>
-    </table></div></div>`;
+    </table></div>
+    <${MetricKey} title="Column explanations" items=${t.columns.map((label, i) => {
+      const info = t.column_info?.[i];
+      return [label, label, { field: info?.field, unit: info?.unit, kind: info?.kind, source: "garmin" }];
+    })}/></div>`;
 }
 
 function GroupPage({ name, nav }) {
   const { data: d } = useFetch(`/api/group?name=${name}`);
+  const source = name.startsWith("garmin.") ? "garmin" : "apple";
   const [icon, color] = GROUP_META[name] || (d?.icon ? [d.icon, d.color] : ["chart", "var(--c-blue)"]);
   if (!d) return html`<div class="page"><${Skel} h=${40} style=${{ margin: "18px 0", width: "40%" }}/><div class="grid g3">${[0, 1, 2].map(i => html`<${Skel} key=${i} h=${190}/>`)}</div></div>`;
   if (d.error) return html`<div class="page"><h1 class="page-title">Not found</h1></div>`;
@@ -771,8 +814,8 @@ function GroupPage({ name, nav }) {
       ${name === "hearing" && html`<${HearingHero} d=${d}/>`}
     </div>
     ${d.cards.length > 0 && html`<div class="section"><div><h2>${name === "nutrition" ? "Every nutrient" : "Every measure"}</h2><div class="sub">Chip: last 30 days vs the 90 before · green is the better direction · tap for the full history</div></div></div>
-    <div class="grid g3">${d.cards.map((c, i) => html`<${FieldCard} key=${c.field} c=${c} color=${color} nav=${nav} i=${i}/>`)}</div>`}
-    ${name.startsWith("garmin.") && html`<${GarminExtras} d=${d}/>`}
+    <div class="grid g3">${d.cards.map((c, i) => html`<${FieldCard} key=${c.field} c=${c} color=${color} nav=${nav} i=${i} source=${source}/>`)}</div>`}
+    ${source === "garmin" && html`<${GarminExtras} d=${d}/>`}
   </div>`;
 }
 
