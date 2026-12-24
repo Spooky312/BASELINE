@@ -22,7 +22,7 @@ def fixture_dir() -> Path | None:
 
 
 class LiveServer:
-    def __init__(self, fixture: Path | None, **extra_env: str):
+    def __init__(self, fixture: Path | None, *, legacy: bool = False, **extra_env: str):
         """With no fixture, the app starts with no database, as on first run."""
         self.tmp = Path(tempfile.mkdtemp())
         self.db = self.tmp / "garmin.db"
@@ -39,7 +39,8 @@ class LiveServer:
         # A file, because a full pipe that nothing reads would freeze the server.
         self.log = self.tmp / "server.log"
         self.log_file = self.log.open("wb")
-        self.proc = subprocess.Popen([sys.executable, "-m", "baseline.dashboard.server"], cwd=ROOT, env=env,
+        args = [str(ROOT / "server.py")] if legacy else ["-m", "baseline.dashboard.server"]
+        self.proc = subprocess.Popen([sys.executable, *args], cwd=self.tmp if legacy else ROOT, env=env,
                                      stdout=self.log_file, stderr=subprocess.STDOUT)
         for _ in range(150):
             try:
