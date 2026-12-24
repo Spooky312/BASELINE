@@ -805,7 +805,7 @@ def workout_detail(conn, activity_id: int) -> dict:
         w["efficiency"] = {"ef": ef, "decoupling": drift} if ef is not None else None
         w["route"]["gap_pace"] = running_mod.adjusted_pace(found["grid"]) or w["route"]["gap_pace"]      # without pauses
     w["sport"] = training.sport_of(w["type"])
-    w["zones"] = hr_zones(conn, (found or {}).get("hr_hist") or (route or {}).get("hr_hist") or {}, w["sport"])
+    w["zones"] = workout_zones(conn, activity_id, w["sport"], w["source"], payload, found, (route or {}).get("hr_hist"))
     w["note"] = user_notes(conn).get(activity_id)
     if w["duplicate_of"] is None and w["start"]:
         day = w["start"][:10]
@@ -867,9 +867,20 @@ def garmin_zones(conn) -> dict[str, dict]:
                        " ORDER BY fetched_at DESC LIMIT 1").fetchone()
     try:
         zones = json.loads(row[0]) if row else []
-        return {{"DEFAULT": "general"}.get(z["sport"], str(z["sport"]).lower()): z for z in zones if z.get("zone1Floor")}
-    except (ValueError, TypeError, KeyError, AttributeError):
+    except (ValueError, TypeError):
         return {}
+    if not isinstance(zones, list):
+        return {}
+    return {("general" if z["sport"].lower() == "default" else z["sport"].lower()): z
+            for z in zones if isinstance(z, dict) and isinstance(z.get("sport"), str) and z.get("zone1Floor")}
+
+
+def garmin_zone_floors(zone: dict) -> list | None:
+    floors = [zone.get(f"zone{i}Floor") for i in range(1, 6)]
+    if all(type(v) in (int, float) and math.isfinite(v) and v > 0 for v in floors) \
+            and all(a < b for a, b in zip(floors, floors[1:])):
+        return floors
+    return None
 
 
 # What people tell the app about themselves and their workouts. It's in the
@@ -925,8 +936,17 @@ def save_note(conn, activity_id: int, changes: dict) -> None:
 def training_settings(conn) -> dict:
     """Units and maximum heart rates: what was chosen, and what's used."""
     saved, units = user_settings(conn), units_in_use(conn)
+    zones = garmin_zones(conn)
+    profiles = []
+    for sport in ("general", "running", "cycling", "swimming"):
+        zone = zones.get(sport, {})
+        if floors := garmin_zone_floors(zone):
+            method = zone.get("trainingMethod")
+            profiles.append({"sport": sport, "floors": floors, "max_hr": zone.get("maxHeartRateUsed"),
+                             "method": garmin_mod.ZONE_METHODS.get(method, method) if isinstance(method, str) else None})
     return {"units": units, "units_chosen": "units" in saved, "max_hr": max_heart_rates(conn),
-            "max_hr_chosen": {k.removeprefix("max_hr."): v for k, v in saved.items() if k.startswith("max_hr.")}}
+            "max_hr_chosen": {k.removeprefix("max_hr."): v for k, v in saved.items() if k.startswith("max_hr.")},
+            "garmin_zones": profiles}
 
 
 def max_heart_rates(conn) -> dict[str, dict]:
@@ -958,9 +978,9 @@ def zone_floors(conn, sport: str = "running") -> tuple:
     zones = garmin_zones(conn)
     for key, name in ((sport, "Your Garmin Connect heart-rate zones"),
                       ("general", "Your general Garmin Connect heart-rate zones")):
-        z = zones.get(key)
-        if z and all(z.get(f"zone{i}Floor") for i in range(1, 6)):
-            return [z[f"zone{i}Floor"] for i in range(1, 6)], z.get("maxHeartRateUsed"), name
+        z = zones.get(key, {})
+        if floors := garmin_zone_floors(z):
+            return floors, z.get("maxHeartRateUsed"), name
     used = max_heart_rates(conn)[sport]
     if not used["bpm"]:
         return None, None, None
@@ -1092,24 +1112,56 @@ def session_summary(s: dict) -> dict:
             "overlap_s": round((s["seconds"] or 0) - s["counted_s"]) if s["included"] else 0}
 
 
-def hr_zones(conn, hist: dict, sport: str = "running") -> dict | None:
-    """Time in each heart-rate zone for one session."""
+ZONE_NAMES = ("Below zone 1", "Zone 1 · Warm up", "Zone 2 · Easy", "Zone 3 · Aerobic",
+              "Zone 4 · Threshold", "Zone 5 · Maximum", "Above zone 5")
+
+
+def zone_breakdown(secs, bounds, source, origin, *, method=None, sample_basis=None, samples=None) -> dict | None:
+    total = sum(secs)
+    if not total:
+        return None
+    return {"source": source, "origin": origin, "total_s": round(total), "method": method,
+            "sample_basis": sample_basis, "zones": [
+        {"zone": i, "name": ZONE_NAMES[i], "from": lo, "to": hi, "seconds": round(t),
+         "pct": round(t / total * 100, 1), "cross_engineered": (samples or {}).get(str(i))}
+        for i, (t, (lo, hi)) in enumerate(zip(secs, bounds)) if 1 <= i <= 5 or t > 0 or str(i) in (samples or {})]}
+
+
+def hr_zones(conn, hist: dict, sport: str = "running", grid: dict | None = None) -> dict | None:
+    """Time in each current zone when no workout-specific Garmin record is available."""
     if not hist:
         return None
     floors, max_hr, source = zone_floors(conn, sport)
     if not floors:
         return None
-    secs = [0.0] * 6     # [below zone 1, z1..z5]
+    secs = [0.0] * 6
     for bpm, t in hist.items():
         secs[zone_of(float(bpm), floors)] += t
-    total = sum(secs) or 1
-    names = ["Below zone 1", "Zone 1 · Warm up", "Zone 2 · Easy", "Zone 3 · Aerobic",
-             "Zone 4 · Threshold", "Zone 5 · Maximum"]
-    bounds = [(None, floors[0])] + [(floors[i], floors[i + 1] if i < 4 else max_hr) for i in range(5)]
-    return {"source": source, "total_s": round(total), "zones": [
-        {"zone": i, "name": names[i], "from": bounds[i][0], "to": bounds[i][1],
-         "seconds": round(secs[i]), "pct": round(secs[i] / total * 100, 1)}
-        for i in range(6) if i > 0 or secs[0] > 0]}
+    bounds = [(None, floors[0]), *zip(floors, [*floors[1:], max_hr])]
+    samples = analysis_mod.grid_zone_metrics(grid, floors)
+    # Averages over 15 seconds can land in a zone the original samples only
+    # crossed. Don't attach such a bin to a row with no matching sample time.
+    samples = {key: value for key, value in samples.items() if secs[int(key)] > 0}
+    return zone_breakdown(secs, bounds, source, "samples", sample_basis="15-second averages" if samples else None, samples=samples)
+
+
+def workout_zones(conn, activity_id: int, sport: str, source: str, payload: dict, analysis: dict | None,
+                  route_hist: dict | None = None) -> dict | None:
+    """Use the recording's own zones when Garmin made them available."""
+    found = analysis or {}
+    if source == "garmin":
+        info = found.get("info") or {}
+        watch = info.get("watch_hr_zones") if "watch_hr_zones" in info else pull_mod.kept_watch_hr_zones(conn, activity_id)
+        if watch:
+            high = watch["high"]
+            bounds = list(zip([None, *high], [*high, None]))
+            return zone_breakdown(watch["seconds"], bounds, "Garmin watch recording", "garmin_watch",
+                                  method=garmin_mod.ZONE_METHODS.get(watch.get("method")),
+                                  sample_basis="recorded sensor samples" if watch.get("samples") else None,
+                                  samples=watch.get("samples"))
+        if seconds := garmin_mod.workout_zone_seconds(payload):
+            return zone_breakdown(seconds, [(None, None)] * 6, "Garmin Connect workout summary", "garmin_summary")
+    return hr_zones(conn, found.get("hr_hist") or route_hist or {}, sport, found.get("grid"))
 
 
 STREAMS = [("gps", "GPS position", None), ("speed", "Speed / pace", None), ("ele", "Elevation", "m"),
@@ -2574,6 +2626,18 @@ EXPORT_WORKOUT_FIELDS = {
     "avg_speed_mps": ("Average speed", "m/s"), "elevation_gain_m": ("Elevation gain", "m"),
     "elevation_loss_m": ("Elevation loss", "m"),
 }
+EXPORT_ZONE_FIELDS = {
+    "sample_s": ("Paired heart-rate sample time", "s"), "distance_sample_s": ("Paired distance sample time", "s"),
+    "distance_m": ("Sampled distance", "m"), "distance_share_pct": ("Share of sampled distance", "%"),
+    "speed_mps": ("Average sampled speed", "m/s"), "pace_s_per_km": ("Average sampled pace", "s/km"),
+    "metres_per_beat": ("Sampled distance per heartbeat", "m/beat"),
+    "avg_hr": ("Average sampled heart rate", "bpm"), "max_hr": ("Peak sampled heart rate", "bpm"),
+    "avg_cadence": ("Average sampled cadence", "per min"), "avg_power_w": ("Average sampled power", "W"),
+    "watts_per_bpm": ("Sampled power per bpm", "W/bpm"), "work_kj": ("Sampled mechanical work", "kJ"),
+    "gain_m": ("Sampled elevation gain", "m"), "loss_m": ("Sampled elevation loss", "m"),
+    "avg_stride_m": ("Average sampled stride length", "m"), "avg_ground_contact_ms": ("Average ground contact time", "ms"),
+    "avg_vertical_oscillation_cm": ("Average vertical oscillation", "cm"),
+}
 EXPORT_SPORT_UNITS = {
     "distance": "m", "distance_m": "m", "duration": "s", "race_time": "s", "count": "count", "kcal": "kcal",
     "points": "points", "zones": "min", "pace": "s/km", "speed": "m/s", "climb": "m", "watts": "W", "wkg": "W/kg",
@@ -2699,6 +2763,34 @@ def export_health_csv(conn: sqlite3.Connection | None, handle, today: date) -> N
     route_columns = {r[1] for r in conn.execute("PRAGMA table_info(routes)")}
     if not {"source_name", "duplicate_of"} <= activity_columns or not {"efforts", "hr_hist", "sensors"} <= route_columns:
         return
+    hist, joins = hr_hist_sql(conn)
+    workouts_by_zone = conn.execute(
+        f"SELECT a.activity_id, a.start_time_local, a.type, a.source, a.payload, a.duplicate_of, {hist}"
+        f" FROM activities a {joins} ORDER BY a.activity_id")
+    for aid, start, kind, source, payload, duplicate_of, route_hist in workouts_by_zone:
+        sport = training.sport_of(kind)
+        zones = workout_zones(conn, aid, sport, source, json.loads(payload or "{}"), analysis_mod.load(conn, aid),
+                              json.loads(route_hist) if route_hist else None)
+        if not zones:
+            continue
+        day, origin = start[:10] if start else None, zones["origin"]
+        for zone in zones["zones"]:
+            samples = zone["cross_engineered"] or {}
+            details = {"zone": zone["zone"], "sport": sport, "duplicate_of": duplicate_of,
+                       "from_bpm": zone["from"], "to_bpm": zone["to"],
+                       "origin": origin, "zone_source": zones["source"], "method": zones["method"],
+                       "sample_basis": zones["sample_basis"], "sample_s": samples.get("sample_s"),
+                       "distance_sample_s": samples.get("distance_sample_s"), "zone_seconds": zone["seconds"]}
+            record("cross_engineered" if origin == "samples" else "workout_zone", day,
+                   "baseline" if origin == "samples" else "garmin", "heart_rate_zone", aid,
+                   "zone_time_s", zone["name"], zone["seconds"], "s", details)
+            record("cross_engineered", day, "baseline", "heart_rate_zone", aid,
+                   "zone_share_pct", "Share of reported zone time", zone["pct"], "%", details)
+            for key, value in samples.items():
+                label, unit = EXPORT_ZONE_FIELDS[key]
+                if key == "avg_cadence":
+                    unit = {"running": "steps/min", "cycling": "rpm"}.get(sport, unit)
+                record("cross_engineered", day, "baseline", "heart_rate_zone", aid, key, label, value, unit, details)
     scored = scored_sessions(conn)
     for session in scored:
         record("workout_effort", session["start"][:10], "baseline", session["sport"], session["id"],

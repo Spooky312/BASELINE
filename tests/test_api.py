@@ -36,8 +36,8 @@ class ApiTest(unittest.TestCase):
         cls.srv.stop()
 
     # -- helpers -------------------------------------------------------------
-    def get(self, path: str) -> dict:
-        with urllib.request.urlopen(self.base + path, timeout=30) as r:
+    def get(self, path: str, *, base: str | None = None) -> dict:
+        with urllib.request.urlopen((base or self.base) + path, timeout=30) as r:
             self.assertEqual(r.status, 200, path)
             d = json.loads(r.read())
         if isinstance(d, dict):
@@ -154,6 +154,40 @@ class ApiTest(unittest.TestCase):
         blob = json.dumps(w)
         for key in ("splits", "efforts", "zones"):
             self.assertIn(key, blob, key)
+
+    def test_garmin_watch_zones_and_csv_provenance(self):
+        from make_fixture import SUMMARY_ZONE_WORKOUT_ID, WATCH_ZONE_WORKOUT_ID, add_watch_zone_workouts  # noqa: PLC0415
+
+        watch_server = LiveServer(None)
+        self.addCleanup(watch_server.stop)
+        add_watch_zone_workouts(watch_server.db)
+        base = watch_server.base
+        workout = self.get(f"/api/workout?id={WATCH_ZONE_WORKOUT_ID}", base=base)["zones"]
+        self.assertEqual((workout["origin"], workout["total_s"], workout["method"]), ("garmin_watch", 240, "Lactate threshold"))
+        zone = next(z for z in workout["zones"] if z["zone"] == 2)
+        self.assertEqual((zone["from"], zone["to"], zone["seconds"]), (118, 142, 60))
+        metrics = zone["cross_engineered"]
+        self.assertEqual((metrics["distance_m"], metrics["distance_sample_s"], metrics["avg_power_w"]), (210, 60, 0))
+        profile, = self.get("/api/training-settings", base=base)["garmin_zones"]
+        self.assertEqual((profile["sport"], profile["floors"], profile["method"]),
+                         ("running", [105, 120, 145, 165, 185], "Maximum heart rate"))
+
+        summary = self.get(f"/api/workout?id={SUMMARY_ZONE_WORKOUT_ID}", base=base)["zones"]
+        self.assertEqual(summary["origin"], "garmin_summary")
+        self.assertEqual([z["seconds"] for z in summary["zones"]], [0, 60, 60, 120, 0])
+        self.assertTrue(all(z["from"] is None and z["to"] is None and z["cross_engineered"] is None for z in summary["zones"]))
+
+        with urllib.request.urlopen(base + "/api/export.csv", timeout=60) as response:
+            rows = [(row, json.loads(row["details_json"]))
+                    for row in csv.DictReader(io.TextIOWrapper(response, encoding="utf-8", newline=""))
+                    if row["dataset"] == "heart_rate_zone" and row["activity_id"] == str(WATCH_ZONE_WORKOUT_ID)]
+        rows = {row["field"]: (row, details) for row, details in rows if details["zone"] == 2}
+        native, native_details = rows["zone_time_s"]
+        self.assertEqual((native["record_type"], float(native["value"]), native["unit"]), ("workout_zone", 60, "s"))
+        self.assertEqual((native_details["from_bpm"], native_details["to_bpm"], native_details["origin"]), (118, 142, "garmin_watch"))
+        distance, details = rows["distance_m"]
+        self.assertEqual((distance["record_type"], float(distance["value"]), distance["unit"]), ("cross_engineered", 210, "m"))
+        self.assertEqual((details["sample_s"], details["distance_sample_s"], details["method"]), (60, 60, "Lactate threshold"))
 
     def test_day_week_sleep_load(self):
         s = self.get("/api/state")

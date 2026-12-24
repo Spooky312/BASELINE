@@ -26,6 +26,8 @@ MESSAGES = {
     "length": (101, {"timestamp": (253, UINT32, 1, 0), "start_time": (2, UINT32, 1, 0), "total_elapsed_time": (3, UINT32, 1000, 0),
                      "total_timer_time": (4, UINT32, 1000, 0), "total_strokes": (5, UINT16, 1, 0), "swim_stroke": (7, ENUM, 1, 0),
                      "length_type": (12, ENUM, 1, 0)}),
+    "time_in_zone": (216, {"reference_mesg": (0, UINT16, 1, 0), "time_in_hr_zone": (2, UINT32, 1000, 0),
+                           "hr_zone_high_boundary": (6, UINT8, 1, 0), "hr_calc_type": (10, ENUM, 1, 0)}),
 }
 RUNNING, CYCLING, SWIMMING = 1, 2, 5
 TREADMILL, INDOOR_CYCLING, LAP_SWIMMING, OPEN_WATER = 1, 6, 17, 18
@@ -52,19 +54,22 @@ def fit(*messages: tuple[str, dict]) -> bytes:
         number, fields = MESSAGES[name]
         used = {k: fields[k] for k in values}
         body += struct.pack("<BBBHB", 0x40, 0, 0, number, len(used))
-        body += b"".join(struct.pack("<BBB", num, struct.calcsize(FORMAT[kind]), kind) for num, kind, _, _ in used.values())
+        body += b"".join(struct.pack("<BBB", num, struct.calcsize(FORMAT[kind]) * len(values[key]
+                                     if isinstance(values[key], tuple) else (values[key],)), kind)
+                         for key, (num, kind, _, _) in used.items())
         body += b"\x00"
         for key, (_, kind, scale, offset) in used.items():
-            v = values[key]
-            if v is None:
-                v = MISSING[kind]
-            elif key in ("timestamp", "start_time"):
-                v = round(v - EPOCH)
-            elif key.startswith("position_"):
-                v = round(v * 2 ** 31 / 180)
-            else:
-                v = round((v + offset) * scale)
-            body += struct.pack("<" + FORMAT[kind], v)
+            field = values[key]
+            for v in field if isinstance(field, tuple) else (field,):
+                if v is None:
+                    v = MISSING[kind]
+                elif key in ("timestamp", "start_time"):
+                    v = round(v - EPOCH)
+                elif key.startswith("position_"):
+                    v = round(v * 2 ** 31 / 180)
+                else:
+                    v = round((v + offset) * scale)
+                body += struct.pack("<" + FORMAT[kind], v)
     head = struct.pack("<BBHI4s", 14, 0x20, 2140, len(body), b".FIT")
     head += struct.pack("<H", crc(head))
     return head + body + struct.pack("<H", crc(head + body))

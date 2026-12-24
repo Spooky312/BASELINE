@@ -169,8 +169,13 @@ Open one for:
   been on the flat), heart rate, cadence and power.
 - **Best efforts** — 400 m to 50 K, ranked against all your runs. Tap one to
   see where on the route it happened.
-- **Zones** — time in each heart-rate zone, from your Garmin Connect zones for
-  that sport, then your general ones, then 50–90 % of your maximum.
+- **Zones** — the watch's recorded heart-rate zones and times when its FIT file
+  includes them. Garmin Connect workout times are shown when only the summary is
+  available. Otherwise Baseline calculates time from samples using the current
+  sport profile, general profile, or 50–90 % of maximum heart rate. Where samples
+  can be paired to the displayed zones, this tab also shows distance, pace or
+  speed, heart rate, and available elevation, power, cadence and running
+  dynamics. The extra figures are labelled **Cross-engineered**.
 - **Was this all-out?** — mark a run, ride or swim as a race, all-out effort or
   test. Estimates become more reliable when they can use it.
 - **Analysis** — pace, heart rate, cadence, power, running dynamics and
@@ -255,7 +260,9 @@ The engine room.
   your data](#exporting-your-data).
 - **Training** — kilometres or miles, and your maximum heart rate for each
   sport. Leave it empty if you're not sure: it's never guessed from your age.
-  Pool swims always use the pool's own units.
+  Pool swims always use the pool's own units. **Garmin heart-rate zones** shows
+  each profile Garmin Connect returned, including the current BPM floors and
+  the calculation method when provided.
 - **Older Garmin data** — gets data from before the last 30 days. See
   [Older Garmin data](#older-garmin-data).
 - **Older workouts** — updates workouts saved before newer features. It asks
@@ -285,7 +292,12 @@ zeroes are real values. The `daily_trend` rows are the reconciled daily numbers
 shown by Baseline. Use these for daily totals rather than adding up overlapping
 source readings. Workouts with a `duplicate_of` link are copies of another
 recording. `workout_measurement` rows give common workout statistics as numeric
-values. Training metrics include their aggregation period.
+values. Training metrics include their aggregation period. `workout_zone` rows
+preserve Garmin's reported times. The `cross_engineered` rows in the
+`heart_rate_zone` dataset identify Baseline's zone calculations, with the zone,
+source, bounds when known, duplicate link, and matched sample times in `details_json`. The
+[training metric inventory](docs/training-metric-inventory.md) explains the
+measurements, calculations and limits.
 
 The download is generated from the locally synced database. It does not contact
 Garmin again or upload anything. The CSV can contain private health information,
@@ -538,12 +550,14 @@ outcome. Data that failed is fetched again next time automatically.
 for sleep (or all day) in Garmin Connect → your device → health settings, then
 sync after a night.
 
-**I changed my heart-rate zones.** Press **Sync**. Baseline works out time in
-zones when you open a workout, so old workouts follow your new zones too. Garmin
-Connect's own zone chart may still show the zones the watch had at the time, so
-update the watch too. **Effort and load don't use these zones**, only your
-maximum heart rate. If you haven't set one in **Sources → Training**, they use
-Garmin's, so changing that in Garmin does change your load, including past load.
+**I changed my heart-rate zones.** Sync the watch with Garmin Connect, then
+press **Sync** in Baseline. Check the profiles under **Sources → Training**.
+Garmin may adjust thresholds as your maximum, resting or lactate-threshold
+heart rate changes, depending on your chosen method. Workouts with saved watch
+zones keep the thresholds and times from that recording. The sport Trends chart
+uses the currently synced zone profile for a consistent comparison. Effort and
+load still use their own percentage-of-maximum method. A change to the selected
+maximum heart rate can affect past load.
 
 **A reading moved to "History only" under Body check.** It comes only from
 Apple Health and hasn't had a new reading for a few days — for example because

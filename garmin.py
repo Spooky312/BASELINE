@@ -12,6 +12,7 @@ Garmin's calculations. They're shown as Garmin gives them, not checked here.
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 from collections import Counter, defaultdict
@@ -624,6 +625,21 @@ def topic_summary(conn) -> list[dict]:
             out.append({"name": "garmin." + slug, "title": topic["title"], "icon": topic["icon"], "color": topic["color"],
                         "days": days})
     return out
+
+
+ZONE_METHODS = {
+    "HR_MAX": "Maximum heart rate", "percent_max_hr": "Maximum heart rate",
+    "HR_RESERVE": "Heart-rate reserve", "percent_hrr": "Heart-rate reserve",
+    "LACTATE_THRESHOLD": "Lactate threshold", "percent_lthr": "Lactate threshold",
+    "CUSTOM": "Custom", "custom": "Custom",
+}
+
+
+def workout_zone_seconds(payload: dict) -> list[float] | None:
+    """Garmin's reported activity times, without guessing its historical BPM limits."""
+    seconds = [payload.get(f"hrTimeInZone_{i}") for i in range(1, 6)]
+    valid = all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in seconds)
+    return [0.0, *seconds] if valid and sum(seconds) > 0 else None
 
 
 def workout_extras(conn, activity_id: int, payload: dict) -> tuple[list[dict], list[dict]]:

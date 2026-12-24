@@ -16,6 +16,7 @@ import random
 import sqlite3
 import sys
 import zipfile
+from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -23,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
+import fit_writer  # noqa: E402
 import garmin_samples  # noqa: E402
 import import_apple_health  # noqa: E402
 import pull  # noqa: E402
@@ -31,6 +33,36 @@ WATCH = 'device="&lt;&lt;HKDevice&gt;, name:Apple Watch, model:Watch&gt;"'
 PHONE = 'device="&lt;&lt;HKDevice&gt;, name:iPhone, model:iPhone&gt;"'
 TZ = "+0000"
 PARK = (51.5073, -0.1657)   # a public park; the route itself is synthetic
+WATCH_ZONE_WORKOUT_ID = 801_001
+SUMMARY_ZONE_WORKOUT_ID = 801_002
+
+
+def add_watch_zone_workouts(db: Path) -> None:
+    """Give an isolated test server historical FIT and current Connect zones that differ."""
+    start = "2026-03-01 07:00:00"
+    profile = {"sport": "RUNNING", "trainingMethod": "HR_MAX", "maxHeartRateUsed": 210,
+               **{f"zone{i}Floor": floor for i, floor in enumerate((105, 120, 145, 165, 185), 1)}}
+    recorded = (0, 0, 60, 60, 120, 0, 0)
+    fit = fit_writer.fit(
+        *fit_writer.records(49, every=5, heart_rate=lambda i: 132 if i <= 12 else 151 if i <= 24 else 171,
+                            distance=lambda i: 17.5 * i, cadence=84, power=lambda i: 0 if i <= 12 else 170),
+        fit_writer.session(fit_writer.RUNNING, fit_writer.TREADMILL),
+        ("time_in_zone", {"reference_mesg": 18, "time_in_hr_zone": recorded,
+                          "hr_zone_high_boundary": (100, 118, 142, 161, 178, 202), "hr_calc_type": 3}),
+    )
+    zones = {f"hrTimeInZone_{i}": recorded[i] for i in range(1, 6)}
+    with contextlib.closing(pull.init_db(db)) as conn:
+        pull.store(conn, "heart_rate_zones", "static", [profile])
+        for activity_id, name, began in (
+            (WATCH_ZONE_WORKOUT_ID, "Synthetic watch workout", start),
+            (SUMMARY_ZONE_WORKOUT_ID, "Synthetic summary workout", "2026-03-02 07:00:00"),
+        ):
+            pull.store_activity(conn, {"activityId": activity_id, "activityName": name,
+                                       "activityType": {"typeKey": "treadmill_running"},
+                                       "startTimeLocal": began, "startTimeGMT": began,
+                                       "duration": 240.0, "distance": 840.0, **zones})
+        pull.save_download(conn, WATCH_ZONE_WORKOUT_ID, fit, Counter(), keep=False)
+        conn.commit()
 
 
 def stamp(dt: datetime) -> str:

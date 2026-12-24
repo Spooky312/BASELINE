@@ -12,9 +12,11 @@ Rules used throughout:
 
 from __future__ import annotations
 
+import bisect
 import json
 import sqlite3
 import statistics
+from collections import defaultdict
 from datetime import datetime, timezone
 
 import routes
@@ -298,6 +300,100 @@ def best_swims(lengths: list[dict], pool_length: float, whole: bool = False) -> 
     return out
 
 
+# ---------------------------------------------------------- zone samples
+
+ZONE_SENSORS = {
+    "hr": "avg_hr", "cadence": "avg_cadence", "power": "avg_power_w",
+    "stride": "avg_stride_m", "gct": "avg_ground_contact_ms", "vosc": "avg_vertical_oscillation_cm",
+}
+
+
+def zone_sample_metrics(intervals, floors: list[int], ceiling: int | None = None) -> dict:
+    """Sum or time-weight only the sensor readings paired with a heart-rate interval."""
+    buckets = defaultdict(lambda: {"sample_s": 0.0, "sums": defaultdict(float), "times": defaultdict(float), "max_hr": 0})
+    for seconds, metres, rise, sensors in intervals:
+        hr = sensors.get("hr")
+        if not hr or seconds <= 0:
+            continue
+        zone = 6 if ceiling is not None and hr > ceiling else bisect.bisect_right(floors, hr)
+        bucket = buckets[zone]
+        bucket["sample_s"] += seconds
+        bucket["max_hr"] = max(bucket["max_hr"], hr)
+        sums, times = bucket["sums"], bucket["times"]
+        if metres is not None and metres >= 0:
+            sums["distance_m"] += metres
+            sums["distance_heartbeats"] += hr * seconds / 60
+            times["distance_m"] += seconds
+        if rise is not None:
+            sums["gain_m"] += max(0, rise)
+            sums["loss_m"] += max(0, -rise)
+        for key, field in ZONE_SENSORS.items():
+            value = sensors.get(key)
+            if value is not None and (value > 0 or (key == "power" and value == 0)):
+                sums[field] += value * seconds
+                times[field] += seconds
+                if key == "power":
+                    sums["power_hr"] += hr * seconds
+    out = {}
+    total_distance = sum(b["sums"].get("distance_m", 0) for b in buckets.values())
+    for zone, bucket in buckets.items():
+        sums, times = bucket["sums"], bucket["times"]
+        result = {"sample_s": round(bucket["sample_s"], 1), "max_hr": bucket["max_hr"]}
+        result.update({field: round(sums[field] / times[field], 1) for field in ZONE_SENSORS.values() if times[field]})
+        if times["distance_m"]:
+            result.update(distance_m=round(sums["distance_m"], 1), distance_sample_s=round(times["distance_m"], 1),
+                          speed_mps=round(sums["distance_m"] / times["distance_m"], 3))
+            if total_distance > 0:
+                result["distance_share_pct"] = round(100 * sums["distance_m"] / total_distance, 1)
+            if sums["distance_m"] > 0:
+                result["pace_s_per_km"] = round(1000 * times["distance_m"] / sums["distance_m"], 1)
+                result["metres_per_beat"] = round(sums["distance_m"] / sums["distance_heartbeats"], 3)
+        if "gain_m" in sums:
+            result.update(gain_m=round(sums["gain_m"], 1), loss_m=round(sums["loss_m"], 1))
+        if times["avg_power_w"]:
+            result["work_kj"] = round(sums["avg_power_w"] / 1000, 1)
+            result["watts_per_bpm"] = round(sums["avg_power_w"] / sums["power_hr"], 3)
+        out[str(zone)] = result
+    return out
+
+
+def watch_zone_metrics(points: list[dict], clock: list[float], high: list[int]) -> dict:
+    """Pair original FIT samples with the watch's saved boundaries. Skip gaps and pauses."""
+    elevations = routes._smooth([p.get("ele") for p in points], 7)
+
+    def intervals():
+        for i, (a, b) in enumerate(zip(points, points[1:]), 1):
+            seconds = clock[i] - clock[i - 1]
+            if not 0 < seconds <= MAX_GAP_S or abs(seconds - (b["t"] - a["t"])) > 0.001:
+                continue
+            if a.get("dist") is not None and b.get("dist") is not None:
+                metres = b["dist"] - a["dist"]
+            elif all(p.get("lat") is not None and p.get("lon") is not None for p in (a, b)):
+                metres = routes._haversine((a["lat"], a["lon"]), (b["lat"], b["lon"]))
+            else:
+                metres = b["speed"] * seconds if b.get("speed") is not None else None
+            e0, e1 = elevations[i - 1], elevations[i]
+            rise = e1 - e0 if e0 is not None and e1 is not None else None
+            yield seconds, metres, rise, b
+
+    return zone_sample_metrics(intervals(), high[:-1], high[-1])
+
+
+def grid_zone_metrics(grid: dict | None, floors: list[int]) -> dict:
+    """Estimate from 15-second averages when the original recording isn't used."""
+    if not grid or not grid.get("hr"):
+        return {}
+    keys = [k for k in ZONE_SENSORS if k in grid]
+    speed = grid.get("speed")
+    result = zone_sample_metrics(((seconds, speed[i] * seconds if speed and speed[i] is not None else None,
+                                   None, {key: grid[key][i] for key in keys})
+                                  for i, seconds in enumerate(grid["secs"])), floors)
+    for metrics in result.values():
+        metrics.pop("max_hr", None)     # a 15-second mean cannot recover the peak
+        metrics.pop("work_kj", None)    # the mean may stand for only part of the window
+    return result
+
+
 # ------------------------------------------------------------ one workout
 
 def analyse(points: list[dict], *, pauses: list | None = None, lengths: list | None = None,
@@ -313,13 +409,16 @@ def analyse(points: list[dict], *, pauses: list | None = None, lengths: list | N
     hist = hr_histogram(pts, clock)
     power = power_summary(pts, clock, meter)
     grid = timeline(pts, clock)
-    if not (hist or power or swim or (grid and len(grid) > 2)):
+    watch = session.get("watch_hr_zones")
+    if watch:
+        watch = {**watch, "samples": watch_zone_metrics(pts, clock, watch["high"])}
+    if not (hist or power or swim or watch or (grid and len(grid) > 2)):
         return None
     elapsed = pts[-1]["t"] - pts[0]["t"] if pts else None
     return {"info": {"timer_s": round(clock[-1], 1) if clock else None, "elapsed_s": round(elapsed, 1) if elapsed is not None else None,
                      "points": len(pts), "sub_sport": session.get("sub_sport"),
                      "gps": bool(pts) and all(p.get("lat") is not None for p in pts),
-                     "hill_efforts": hill_adjusted_efforts(pts)},
+                     "hill_efforts": hill_adjusted_efforts(pts), "watch_hr_zones": watch},
             "hr_hist": hist, "power": power, "swim": swim, "grid": grid}
 
 
