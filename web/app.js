@@ -7,7 +7,8 @@ const TOKEN = window.__SYNC_TOKEN__;
 const NAME = window.APP_NAME || "Baseline";
 if (!TOKEN || TOKEN.includes("SYNC_TOKEN")) console.error("Sync token missing. Open the dashboard through the BASELINE server.");
 
-const NAV = [["", "Today", "home"], ["trends", "Trends", "trend"], ["workouts", "Workouts", "run"], ["data", "Data", "grid"]];
+const NAV = [["", "Today", "home"], ["trends", "Trends", "trend"], ["recovery", "Recovery", "heartpulse"],
+  ["workouts", "Workouts", "run"], ["data", "Data", "grid"]];
 const SOURCES = ["sources", "Sources", "sliders"];
 const COOLDOWN = 60;
 
@@ -214,6 +215,7 @@ function App() {
   let body;
   if (!state) body = html`<div class="page" style=${{ paddingTop: "20px" }}>${[60, 220, 160].map((h, i) => html`<div key=${i} class="skel" style=${{ height: h + "px", marginBottom: "12px" }}></div>`)}</div>`;
   else if (route.page === "trends") body = html`<${Trends} ...${common} arg=${route.arg}/>`;
+  else if (route.page === "recovery") body = html`<${window.Recovery.Recovery} syncFinished=${state.sync?.finished_at}/>`;
   else if (route.page === "workouts") body = html`<${Workouts} key=${location.hash} nav=${nav} query=${route.query}/>`;
   else if (route.page === "workout") body = html`<${Workout} key=${route.arg} id=${route.arg} nav=${nav}/>`;
   else if (route.page === "training") body = html`<${window.Training.TrainingMetric} key=${route.arg} arg=${route.arg} query=${route.query} nav=${nav} syncFinished=${state.sync?.finished_at}/>`;
