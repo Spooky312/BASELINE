@@ -11,6 +11,7 @@ from __future__ import annotations
 import bisect
 import math
 from collections import defaultdict
+from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 
 SPORTS = ("running", "cycling", "swimming", "other")
@@ -56,7 +57,7 @@ def effort_floors(max_hr: float | None) -> list[float] | None:
     return [max_hr * share for share in ZONE_STARTS] if max_hr else None
 
 
-def zone_of(bpm: float, floors: list) -> int:
+def zone_of(bpm: float, floors: Sequence[float]) -> int:
     """0 below zone 1, otherwise 1-5."""
     return sum(1 for f in floors if bpm >= f)
 

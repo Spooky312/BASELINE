@@ -53,7 +53,10 @@ class EveryoneGetsWorkingPages(PersonTest):
                 for by in card["by"]:
                     for days in (30, 0):
                         got = self.graph(sport, card["name"], by=by, days=days)
-                        self.assertTrue(all(p["value"] is not None for p in got["points"]), where)
+                        unknown = [p for p in got["points"] if p["value"] is None]
+                        if unknown:
+                            self.assertEqual((sport, card["name"]), ("running", "zones"), where)
+                            self.assertTrue(all(p["n"] > 0 and p["time_s"] is None and p["hr_runs"] == 0 for p in unknown), where)
                         if got["state"] == "not_enough":
                             self.assertEqual(got["points"], [], where)
             self.get(f"/api/load?sport={sport}")

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from baseline.training import cycling
+from baseline.training import intensity
 from baseline.training import running
 from baseline.training import swimming
 from baseline.training import rules as training
@@ -49,6 +50,7 @@ class Context:
     max_hr: dict = field(default_factory=dict)
     weights: list[tuple[str, float]] = field(default_factory=list)
     grid: Callable = lambda _id: None          # a session's 15-second timeline, only read when needed
+    running_zone_reference: intensity.ZoneReference | None = None
 
 
 # ------------------------------------------------------------------ helpers
@@ -252,6 +254,25 @@ def build_zones(ctx: Context, by: str) -> dict | None:
     for w in weeks:
         w["parts"], w["value"] = w["value"], round(sum(w["value"]), 1)
     return ready(weeks, floors=[round(f) for f in floors], zones_from=ctx.zones[2])
+
+
+def build_intensity_mix(ctx: Context, by: str) -> dict | None:
+    """Weekly running time and distance compared against the same reference."""
+    if not ctx.sessions:
+        return None
+    through = ctx.today.isoformat()
+    runs = [s for s in counted(ctx) if s["start"][:10] <= through]
+    current = intensity.valid_floors(ctx.zones[0])
+    reference = ctx.running_zone_reference
+    floors = reference.floors if reference else current
+    zones = {"floors": list(floors) if floors else None, "zones_from": reference.source if reference else ctx.zones[2],
+             "reference": reference.as_dict() if reference else None, "current_floors": list(current) if current else None}
+    if not floors:
+        if not any(s["hist"] for s in runs):
+            return None
+        return not_enough("It needs heart-rate zones from Garmin, or your maximum heart rate. You can add it in Sources.", **zones)
+    weeks = weekly(ctx, runs, lambda sessions: intensity.summarise_week(sessions, floors, ctx.grid))
+    return ready([{**week, **week["value"]} for week in weeks], **zones)
 
 
 # ------------------------------------------------------------------ running
@@ -629,7 +650,16 @@ METRICS: list[Metric] = [
                   "self-reported, and the authors want other studies to confirm the result. Most runs over 10 % don't end in an injury, "
                   "and shorter ones aren't always safe. If something hurts, talk to a health professional.",
            sources=(("Schuster Brandt Frandsen 2025", "https://pure.au.dk/portal/en/publications/how-much-running-is-too-much-identifying-high-risk-running-sessio/"),)),
-    Metric("zones", "Time in heart-rate zones", "Training load", WORKOUT_SPORTS, "zones", "How long you spent at each intensity.",
+    Metric("zones", "Intensity mix", "Training load", ("running",), "zones",
+           "Sampled time and estimated distance in each running heart-rate zone.",
+           "Heart-rate samples give time in each zone. Distance adds up speed × recorded seconds in 15-second windows "
+           "with both readings. Each share uses the total for its own samples. A saved BPM reference applies to every week. "
+           "The preview uses your current running zones, general Garmin zones or maximum heart rate.",
+           build_intensity_mix,
+           limits="The distance covers qualifying windows and may differ from workout distance. Window averages can smooth short "
+                  "efforts and zone crossings.",
+           choices="A run contributes distance when windows with both readings cover at least half its recorded duration."),
+    Metric("zones", "Time in heart-rate zones", "Training load", ("cycling", "swimming"), "zones", "How long you spent at each intensity.",
            "Minutes in each zone, from heart-rate samples. It uses this sport's Garmin zones, then your general Garmin zones, then 50, 60, "
            "70, 80 and 90 % of your maximum.", build_zones,
            limits="It's only as good as your zones, which can be wrong for anyone. There's no target mix: studies disagree on what's best, "

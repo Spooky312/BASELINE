@@ -44,6 +44,7 @@ from baseline.storage import backup as backup_mod
 from baseline.storage import has_table
 from baseline.storage.preferences import UserPreferences
 from baseline.training import analysis as analysis_mod
+from baseline.training import intensity
 from baseline.training import metrics as metrics_mod
 from baseline.training import routes as routes_mod
 from baseline.training import rules as training
@@ -780,7 +781,9 @@ def training_settings(conn) -> dict:
             method = zone.get("trainingMethod")
             profiles.append({"sport": sport, "floors": floors, "max_hr": zone.get("maxHeartRateUsed"),
                              "method": garmin_mod.ZONE_METHODS.get(method, method) if isinstance(method, str) else None})
+    reference = intensity.ZoneReference.from_saved(saved.get(intensity.REFERENCE_KEY))
     return {"units": units, "units_chosen": "units" in saved, "max_hr": max_heart_rates(conn),
+            "running_zone_reference": reference.as_dict() if reference else None,
             "max_hr_chosen": {k.removeprefix("max_hr."): v for k, v in saved.items() if k.startswith("max_hr.")},
             "garmin_zones": profiles}
 
@@ -822,6 +825,22 @@ def zone_floors(conn, sport: str = "running") -> tuple:
         return None, None, None
     return ([round(used["bpm"] * f) for f in training.ZONE_STARTS], used["bpm"],
             f"50–90 % of {round(used['bpm'])} bpm ({used['source']})")
+
+
+def training_setting_changes(conn, body: dict) -> dict:
+    """Validate settings and resolve a request to save the current running zones."""
+    if intensity.REFERENCE_KEY not in body:
+        return training.clean_settings(body)
+    if body[intensity.REFERENCE_KEY] != "save_current":
+        raise ValueError("Use save_current to save the current running zones.")
+    ordinary = {key: value for key, value in body.items() if key != intensity.REFERENCE_KEY}
+    changes = training.clean_settings(ordinary) if ordinary else {}
+    floors, _, source = zone_floors(conn, "running")
+    floors = intensity.valid_floors(floors)
+    if not floors:
+        raise ValueError("No running zones are available to save. Sync Garmin or set your maximum heart rate in Sources.")
+    reference = intensity.ZoneReference(floors, source, datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    return {**changes, intensity.REFERENCE_KEY: reference.as_dict()}
 
 
 def scored_sessions(conn, since: str | None = None) -> list[dict]:
@@ -870,7 +889,8 @@ def training_context(conn, sport: str, scored: list[dict] | None = None) -> metr
     """One sport's workouts, with everything its metrics can use."""
     rows = [s for s in (scored_sessions(conn) if scored is None else scored) if s["sport"] == sport]
     has_routes, has_analysis = has_table(conn, "routes"), has_table(conn, "activity_analysis")
-    notes = UserPreferences(conn).notes()
+    preferences = UserPreferences(conn)
+    notes = preferences.notes()
     extra = {r[0]: r[1:] for r in conn.execute(
         "SELECT activity_id, source, elevation_gain_m, CASE WHEN json_valid(payload) THEN json_extract(payload, '$.indoor') END,"
         " CASE WHEN json_valid(payload) THEN json_extract(payload, '$.meta.SwimmingLocationType') END FROM activities")}
@@ -900,9 +920,11 @@ def training_context(conn, sport: str, scored: list[dict] | None = None) -> metr
         row = conn.execute("SELECT grid FROM activity_analysis WHERE activity_id = ?", (activity_id,)).fetchone() if has_analysis else None
         return json.loads(row[0]) if row and row[0] else None
 
+    reference = (intensity.ZoneReference.from_saved(preferences.settings().get(intensity.REFERENCE_KEY))
+                 if sport == "running" else None)
     return metrics_mod.Context(
         sport=sport, sessions=rows, today=local_today(), zones=zone_floors(conn, sport), max_hr=max_heart_rates(conn)[sport],
-        weights=[(d, v) for d, v, *_ in _combined(conn, SERIES["weight"])], grid=grid)
+        weights=[(d, v) for d, v, *_ in _combined(conn, SERIES["weight"])], grid=grid, running_zone_reference=reference)
 
 
 def trends_page(conn, sport: str) -> dict:
@@ -3072,7 +3094,7 @@ class Handler(BaseHTTPRequestHandler):
             prefs = UserPreferences(conn)
             try:
                 if path == "/api/training-settings":
-                    prefs.save_settings(training.clean_settings(body))
+                    prefs.save_settings(training_setting_changes(conn, body))
                     self._json(200, {"ok": True, **training_settings(conn)})
                 else:
                     changes = training.clean_note(body)
