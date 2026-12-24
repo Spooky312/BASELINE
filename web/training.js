@@ -4,6 +4,8 @@
 const { html, useState, useEffect, useFetch, postJson, useWidth, useRef, nf, dur, dayLabel, dayMonth, pretty, press, Icon, Badge, Skel, LineChart, Bars, Readout,
   SPORT_COLOR, typeIcon, show, raceClock, readClock, kmOrMiles, MILE, unitsNow, usePicker, sliderProps, PickBar, nearest } = window.H;
 
+const { WeekStructure, ZoneReference, IntensityMix, runDays } = window.RunningTrends;
+
 const SPORTS = { running: ["Running", "run"], cycling: ["Cycling", "bike"], swimming: ["Swimming", "swim"], other: ["Other", "sparkle"] };
 const TABS = { overview: ["Overview", "home"], ...SPORTS, health: ["Health", "heart"] };
 const ASKS = { Overview: "How much am I doing?", Performance: "How fast or strong am I?", "Training load": "How hard has my training been?",
@@ -120,15 +122,16 @@ function EffortMark({ w, onSaved }) {
 /* Every metric's card: name, plain sentence, value, and what it's based on. */
 function MetricCard({ card, sport, nav, i }) {
   const color = SPORT_COLOR[sport], p = card.latest, week = card.shown_by === "week";
+  const display = q => card.name === "week_structure" ? runDays(q.value) : show(card.fmt, q.value, q);
   return html`<div class="card pad tap rise" style=${{ animationDelay: `${i * 30}ms`, display: "flex", flexDirection: "column" }}
       ...${press(() => nav(`training/${sport}/${card.name}`), `${card.label}: open graph`)}>
     <div style=${{ display: "flex", gap: "8px", alignItems: "center", justifyContent: "space-between" }}>
       <span style=${{ fontWeight: 650, fontSize: "14px" }}>${card.label}</span><${Level} state=${card.state}/></div>
     <div class="muted" style=${{ fontSize: "12.5px", lineHeight: 1.4, margin: "3px 0 10px", flex: 1 }}>${card.what}</div>
     ${card.state === "not_enough" ? html`<${Missing} m=${card}/>` : card.rows ? html`<${ResultRows} rows=${card.name === "best_efforts" ? card.rows.slice(-4) : card.rows.slice(0, 5)} nav=${nav} brief=${true}/>` : p && html`<div>
-      <div class="big" style=${{ fontSize: "25px" }}>${show(card.fmt, p.value, p)}</div>
+      <div class="big" style=${{ fontSize: "25px" }}>${display(p)}</div>
       <div class="dim" style=${{ fontSize: "12px", marginBottom: "8px" }}>${[week ? (p.so_far ? "this week so far" : `week of ${dayMonth(p.date)}`) : dayLabel(p.start || p.date, true),
-        card.groups?.length > 1 && p.group, card.previous && `last week ${show(card.fmt, card.previous.value, card.previous)}`, compared(card, p)].filter(Boolean).join(" · ")}</div>
+        card.groups?.length > 1 && p.group, card.previous && `last week ${display(card.previous)}`, compared(card, p)].filter(Boolean).join(" · ")}</div>
       ${!card.warning && html`<${Recent} card=${card} color=${color}/>`}</div>`}
     <${Warning} text=${card.warning}/>
   </div>`;
@@ -220,14 +223,17 @@ function ZoneBars({ m, loading }) {
 }
 
 const PERIODS = [["98", "14W"], ["30", "1M"], ["90", "3M"], ["365", "1Y"], ["0", "All"]];
-function TrainingMetric({ arg, query, nav }) {
+function TrainingMetric({ arg, query, nav, syncFinished }) {
   const [sport, name] = arg.split("/");
+  const weekStructure = sport === "running" && name === "week_structure", intensity = sport === "running" && name === "zones";
+  const [version, setVersion] = useState(0);
   const [by, setBy] = useState(query.by || "");
   const [days, setDays] = useState(PERIODS.some(p => p[0] === query.days) ? query.days : "");
   const [group, setGroup] = useState(query.group || "");
   const { data: first, loading: starting } = useFetch(`/api/derived?name=${encodeURIComponent(name)}&sport=${encodeURIComponent(sport)}&days=1`);
   const shownBy = by || first?.by?.[0] || "", period = days || (shownBy === "week" ? "98" : "365");
-  const { data: m, loading } = useFetch(first && !first.error ? `/api/derived?name=${encodeURIComponent(name)}&sport=${sport}&by=${shownBy}&days=${period}` : null);
+  const refresh = intensity ? `&v=${version}&sync=${encodeURIComponent(syncFinished || "")}` : "";
+  const { data: m, loading } = useFetch(first && !first.error ? `/api/derived?name=${encodeURIComponent(name)}&sport=${sport}&by=${shownBy}&days=${period}${refresh}` : null);
   useEffect(() => {      // keep the choices in the link, so refresh and sharing it keep them
     const q = new URLSearchParams(Object.entries({ by, days, group }).filter(([, v]) => v)).toString();
     history.replaceState(null, "", `#/training/${arg}${q ? "?" + q : ""}`);
@@ -254,7 +260,7 @@ function TrainingMetric({ arg, query, nav }) {
     <div class="card pad rise" style=${{ marginTop: "14px" }}>
       ${m.rows?.some(r => r.kind) && html`<span class="label">How your estimates have changed</span>`}
       <div style=${{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
-        <div>${last && html`<div class="label">${m.shown_by === "week" ? weekName(last) : `Latest · ${dayLabel(last.start || last.date, true)}`}</div>
+        <div>${last && !weekStructure && !intensity && html`<div class="label">${m.shown_by === "week" ? weekName(last) : `Latest · ${dayLabel(last.start || last.date, true)}`}</div>
           <div class="big" style=${{ fontSize: "32px" }}>${show(m.fmt, last.value, last)}</div>
           ${compared(m, last) && html`<div class="muted" style=${{ fontSize: "13px" }}>${compared(m, last)}</div>`}`}</div><${Level} state=${m.state}/></div>
       <${Warning} text=${m.warning}/>
@@ -263,9 +269,12 @@ function TrainingMetric({ arg, query, nav }) {
         ${m.state !== "hidden" && m.state !== "not_enough" && seg(PERIODS, period, setDays, "Period")}</div>
       ${groups.length > 1 && html`<div class="scroller" role="group" aria-label="Compare within" style=${{ margin: "4px 0 8px" }}>${groups.map(g => html`<button key=${g} class=${"filter" + (g === current ? " on" : "")}
           aria-pressed=${g === current} onClick=${() => setGroup(g)}>${g}</button>`)}</div>`}
+      ${intensity && m.state !== "hidden" && html`<${ZoneReference} m=${m} loading=${loading} onSaved=${() => setVersion(v => v + 1)}/>`}
       ${m.state === "hidden" ? html`<div class="muted" style=${{ padding: "24px 0" }}>Nothing has been recorded that this needs.</div>`
         : m.state === "not_enough" ? html`<${Missing} m=${m}/>`
         : !points.length ? html`<div class="muted" style=${{ padding: "24px 0", textAlign: "center" }}>No data in this period.</div>`
+        : weekStructure ? html`<${WeekStructure} key=${`${points[0].date}|${last.date}`} points=${points} loading=${loading} color=${color} open=${open} nav=${nav}/>`
+        : intensity ? html`<${IntensityMix} m=${m} points=${points} colours=${ZONE} loading=${loading}/>`
         : m.fmt === "zones" ? html`<${ZoneBars} m=${{ ...m, points }} loading=${loading}/>`
         : m.shown_by === "week" && ADDS_UP.has(m.fmt) ? html`<${Bars} data=${points} value=${p => p.value} color=${color} fmt=${fmt} height=${170} loading=${loading} name=${m.label}
             unfinished=${!!last.so_far} label=${p => dayMonth(p.date)} action=${open} hint="Dashed: average of finished weeks"
