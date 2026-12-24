@@ -41,6 +41,8 @@ from baseline.dashboard import garmin as garmin_mod
 from baseline.dashboard.jobs import SyncJob
 from baseline.ingest import pull as pull_mod
 from baseline.storage import backup as backup_mod
+from baseline.storage import has_table
+from baseline.storage.preferences import UserPreferences
 from baseline.training import analysis as analysis_mod
 from baseline.training import metrics as metrics_mod
 from baseline.training import routes as routes_mod
@@ -242,7 +244,7 @@ def _spec_for(name: str | None, field: str | None, conn) -> dict | None:
         return dict(SERIES[name], key=name)
     if field:
         row = BODY_FIELDS.get(field) or (conn.execute("SELECT label, unit FROM field_info WHERE field = ?",
-                                                      (field,)).fetchone() if _has_table(conn, "field_info") else None)
+                                                      (field,)).fetchone() if has_table(conn, "field_info") else None)
         scale = 1
         if not row and (found := garmin_mod.field_info(conn, field)):
             row, scale = (found["label"], found["unit"]), found["scale"]
@@ -250,11 +252,6 @@ def _spec_for(name: str | None, field: str | None, conn) -> dict | None:
         return {"fields": [field], "combine": "raw", "unit": "bpm" if unit == "count/min" else unit,
                 "label": (row[0] if row and row[0] else field), "key": "field:" + field, "scale": scale}
     return None
-
-
-def _has_table(conn, name: str) -> bool:
-    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-                        (name,)).fetchone() is not None
 
 
 def baseline(rows, before: str, days: int = 30, min_days: int = 7) -> dict | None:
@@ -477,7 +474,7 @@ def metric_detail(conn, name: str | None, days: int | None, field: str | None = 
 def catalog(conn) -> dict:
     """Every measurement in the database, grouped, for the All Data browser."""
     info = {}
-    if _has_table(conn, "field_info"):
+    if has_table(conn, "field_info"):
         info = {r[0]: (r[1], r[2], r[3]) for r in conn.execute(
             "SELECT field, label, unit, kind FROM field_info")}
     info.update({field: (label, unit, None) for field, (label, unit) in BODY_FIELDS.items()})
@@ -541,7 +538,7 @@ def catalog(conn) -> dict:
 # ---------------------------------------------------------------- workouts
 
 def _route(conn, activity_id: int, full: bool):
-    if not _has_table(conn, "routes"):
+    if not has_table(conn, "routes"):
         return None
     cols = ("activity_id, source, file, n_points, distance_m, elapsed_s, moving_s,"
             " gain_m, loss_m, has_hr, bounds, thumb")
@@ -695,7 +692,7 @@ def workout_detail(conn, activity_id: int) -> dict:
         w["route"]["gap_pace"] = running_mod.adjusted_pace(found["grid"]) or w["route"]["gap_pace"]      # without pauses
     w["sport"] = training.sport_of(w["type"])
     w["zones"] = workout_zones(conn, activity_id, w["sport"], w["source"], payload, found, (route or {}).get("hr_hist"))
-    w["note"] = user_notes(conn).get(activity_id)
+    w["note"] = UserPreferences(conn).note(activity_id)
     if w["duplicate_of"] is None and w["start"]:
         day = w["start"][:10]
         mine = next((s for s in scored_sessions(conn, day) if s["id"] == activity_id), None)
@@ -772,59 +769,9 @@ def garmin_zone_floors(zone: dict) -> list | None:
     return None
 
 
-# What people tell the app about themselves and their workouts. It's in the
-# database so that backups include it, and in its own tables so that syncs and
-# imports never touch it. Workout ids don't change when Apple data is imported again.
-USER_TABLES = """
-CREATE TABLE IF NOT EXISTS user_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
-CREATE TABLE IF NOT EXISTS user_notes (
-    activity_id INTEGER PRIMARY KEY, effort TEXT, official_distance_m REAL,
-    official_seconds REAL, counting TEXT, updated_at TEXT);
-"""
-NOTE_FIELDS = ("effort", "official_distance_m", "official_seconds", "counting")
-
-
-def user_settings(conn) -> dict:
-    if not _has_table(conn, "user_settings"):
-        return {}
-    return {k: json.loads(v) for k, v in conn.execute("SELECT key, value FROM user_settings")}
-
-
-def user_notes(conn) -> dict[int, dict]:
-    if not _has_table(conn, "user_notes"):
-        return {}
-    return {r[0]: dict(zip(NOTE_FIELDS, r[1:])) for r in conn.execute(
-        f"SELECT activity_id, {', '.join(NOTE_FIELDS)} FROM user_notes")}
-
-
-def save_settings(conn, changes: dict) -> None:
-    conn.executescript(USER_TABLES)
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    for key, value in changes.items():
-        if value is None:
-            conn.execute("DELETE FROM user_settings WHERE key = ?", (key,))
-        else:
-            conn.execute("INSERT INTO user_settings VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET"
-                         " value = excluded.value, updated_at = excluded.updated_at", (key, json.dumps(value), now))
-    conn.commit()
-
-
-def save_note(conn, activity_id: int, changes: dict) -> None:
-    """Change only what was sent. Raises LookupError if there's no such workout."""
-    if not conn.execute("SELECT 1 FROM activities WHERE activity_id = ?", (activity_id,)).fetchone():
-        raise LookupError("no such workout")
-    conn.executescript(USER_TABLES)
-    note = {**dict.fromkeys(NOTE_FIELDS), **user_notes(conn).get(activity_id, {}), **changes}
-    conn.execute("DELETE FROM user_notes WHERE activity_id = ?", (activity_id,))
-    if any(v is not None for v in note.values()):
-        conn.execute(f"INSERT INTO user_notes (activity_id, {', '.join(NOTE_FIELDS)}, updated_at) VALUES (?,?,?,?,?,?)",
-                     (activity_id, *(note[f] for f in NOTE_FIELDS), datetime.now(timezone.utc).isoformat(timespec="seconds")))
-    conn.commit()
-
-
 def training_settings(conn) -> dict:
     """Units and maximum heart rates: what was chosen, and what's used."""
-    saved, units = user_settings(conn), units_in_use(conn)
+    saved, units = UserPreferences(conn).settings(), units_in_use(conn)
     zones = garmin_zones(conn)
     profiles = []
     for sport in ("general", "running", "cycling", "swimming"):
@@ -839,7 +786,7 @@ def training_settings(conn) -> dict:
 
 
 def max_heart_rates(conn) -> dict[str, dict]:
-    saved = {k.removeprefix("max_hr."): v for k, v in user_settings(conn).items() if k.startswith("max_hr.")}
+    saved = {k.removeprefix("max_hr."): v for k, v in UserPreferences(conn).settings().items() if k.startswith("max_hr.")}
     garmin = {sport: z.get("maxHeartRateUsed") for sport, z in garmin_zones(conn).items() if z.get("maxHeartRateUsed")}
     got = training.max_hr_by_sport(saved, garmin, [])
     if all(v["bpm"] for v in got.values()):
@@ -853,7 +800,7 @@ def max_heart_rates(conn) -> dict[str, dict]:
 def hr_hist_sql(conn) -> tuple[str, str]:
     """SQL for a workout's seconds at each heart rate, and the joins it needs.
     The sensor analysis leaves out pauses and doesn't need GPS; older routes don't have it."""
-    tables = [(t, f"{t}.hr_hist") for t in ("activity_analysis", "routes") if _has_table(conn, t)]
+    tables = [(t, f"{t}.hr_hist") for t in ("activity_analysis", "routes") if has_table(conn, t)]
     joins = " ".join(f"LEFT JOIN {t} ON {t}.activity_id = a.activity_id" for t, _ in tables)
     columns = [c for _, c in tables]
     return (f"COALESCE({', '.join(columns)}, NULL)" if columns else "NULL"), joins
@@ -899,13 +846,13 @@ def scored_sessions(conn, since: str | None = None) -> list[dict]:
             original["hist"] = s["hist"]
         if original and s["avg_hr"] and not original["avg_hr"]:
             original["avg_hr"] = s["avg_hr"]
-    choices = {i: n["counting"] for i, n in user_notes(conn).items() if n["counting"]}
+    choices = {i: n["counting"] for i, n in UserPreferences(conn).notes().items() if n["counting"]}
     out = training.score(list(main.values()), max_heart_rates(conn), choices)
     return [s for s in out if not since or s["start"][:10] >= since]
 
 
 def units_in_use(conn) -> str:
-    saved = user_settings(conn).get("units")
+    saved = UserPreferences(conn).settings().get("units")
     if saved:
         return saved
     row = conn.execute("SELECT payload FROM raw_json WHERE metric = 'profile_settings' LIMIT 1").fetchone()
@@ -922,8 +869,8 @@ INDOOR_SUB_SPORTS = {"treadmill", "indoor_running", "indoor_cycling", "spin", "v
 def training_context(conn, sport: str, scored: list[dict] | None = None) -> metrics_mod.Context:
     """One sport's workouts, with everything its metrics can use."""
     rows = [s for s in (scored_sessions(conn) if scored is None else scored) if s["sport"] == sport]
-    has_routes, has_analysis = _has_table(conn, "routes"), _has_table(conn, "activity_analysis")
-    notes = user_notes(conn)
+    has_routes, has_analysis = has_table(conn, "routes"), has_table(conn, "activity_analysis")
+    notes = UserPreferences(conn).notes()
     extra = {r[0]: r[1:] for r in conn.execute(
         "SELECT activity_id, source, elevation_gain_m, CASE WHEN json_valid(payload) THEN json_extract(payload, '$.indoor') END,"
         " CASE WHEN json_valid(payload) THEN json_extract(payload, '$.meta.SwimmingLocationType') END FROM activities")}
@@ -1464,7 +1411,7 @@ def redo_state() -> dict:
         folder = DB_PATH.parent / "fit"
         out["kept"] = sum((folder / f"{i}.{ext}").is_file() for i in todo for ext in pull_mod.ORIGINALS) if folder.is_dir() else 0
         newer = " AND a.activity_id NOT IN (SELECT activity_id FROM activity_analysis WHERE calc_version >= ?)" \
-            if _has_table(conn, "activity_analysis") else ""
+            if has_table(conn, "activity_analysis") else ""
         out["apple"] = conn.execute(
             "SELECT COUNT(*) FROM activities a WHERE a.activity_id < 0" + newer, (analysis_mod.CALC_VERSION,) if newer else ()).fetchone()[0]
     except sqlite3.Error:
@@ -1502,7 +1449,7 @@ def older_state(text: str | None) -> dict:
     start, end = older_dates(text)
     conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True) if DB_PATH.exists() else None
     try:
-        if conn is None or not _has_table(conn, "fetch_log") or not _has_table(conn, "routes"):
+        if conn is None or not has_table(conn, "fetch_log") or not has_table(conn, "routes"):
             if conn:
                 conn.close()
             conn = pull_mod.init_db(":memory:")
@@ -2078,7 +2025,7 @@ def _garmin_offset(payload: dict) -> int:
 def day_detail(conn, day: str) -> dict:
     """One day, hour by hour: movement, heart rate, workouts and sleep either side."""
     out = {"date": day, "hourly": {}, "intraday": {}, "totals": {}}
-    if _has_table(conn, "hourly_metrics"):
+    if has_table(conn, "hourly_metrics"):
         for field, hour, value in conn.execute(
                 "SELECT field, hour, value FROM hourly_metrics WHERE date_key = ?", (day,)):
             out["hourly"].setdefault(field, [None] * 24)[hour] = value
@@ -2144,7 +2091,7 @@ def _shift(day: str, n: int) -> str:
 def rhythm(conn, name: str, days: int | None) -> dict:
     """Average by hour of day x weekday — when in the week and day this happens."""
     field = HOURLY.get(name)
-    if not field or not _has_table(conn, "hourly_metrics"):
+    if not field or not has_table(conn, "hourly_metrics"):
         return {"found": False}
     since = (local_today() - timedelta(days=days or 90)).isoformat()
     rows = conn.execute("SELECT date_key, hour, value FROM hourly_metrics WHERE field = ? AND date_key >= ?",
@@ -2171,7 +2118,7 @@ def rhythm(conn, name: str, days: int | None) -> dict:
 
 def _nights(conn, start: str, end: str) -> list[dict]:
     """Sleep nights between two dates (a night belongs to the morning it ends)."""
-    if not _has_table(conn, "sleep_intervals"):
+    if not has_table(conn, "sleep_intervals"):
         return []
     nights: dict[str, dict] = {}
     for night, st, en, stage, off in conn.execute(
@@ -2251,7 +2198,7 @@ def stage_nights(conn) -> list[dict]:
     segments for a hypnogram. Where both exist, Garmin's totals win (it's
     the current device) and Apple's timeline is dropped to avoid mixing."""
     out: dict[str, dict] = {}
-    if _has_table(conn, "sleep_intervals"):
+    if has_table(conn, "sleep_intervals"):
         for n in _nights(conn, "0000-01-01", "9999-12-31"):
             segs = [x for x in n["segments"] if x["stage"] in APPLE_STAGES.values()]
             if not any(x["stage"] != "Awake" for x in segs):
@@ -2463,7 +2410,7 @@ def build_summary() -> dict:
                 "duplicates": scalar("SELECT COUNT(*) FROM activities"
                                      " WHERE duplicate_of IS NOT NULL") or 0,
                 "routes": scalar("SELECT COUNT(*) FROM routes WHERE n_points > 0")
-                          if _has_table(conn, "routes") else 0,
+                          if has_table(conn, "routes") else 0,
                 "days": scalar("SELECT COUNT(DISTINCT date_key) FROM daily_metrics"
                                " WHERE length(date_key) = 10") or 0,
             },
@@ -2560,7 +2507,7 @@ def export_health_csv(conn: sqlite3.Connection | None, handle, today: date) -> N
         writer.writerow([csv_cell(v) for v in (kind, day, source, dataset, activity_id, field, label, value, unit)]
                         + [json.dumps(details, ensure_ascii=False, separators=(",", ":")) if details is not None else ""])
 
-    tables = {t for t in EXPORT_TABLES if _has_table(conn, t)}
+    tables = {t for t in EXPORT_TABLES if has_table(conn, t)}
     workouts = {}
     if "activities" in tables:
         workouts = {i: (start, source) for i, start, source in conn.execute(
@@ -3122,16 +3069,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(409, {"ok": False, "message": "There's no data yet. Sync or import first."})
                 return
             conn = sqlite3.connect(DB_PATH, timeout=30)
+            prefs = UserPreferences(conn)
             try:
                 if path == "/api/training-settings":
-                    save_settings(conn, training.clean_settings(body))
+                    prefs.save_settings(training.clean_settings(body))
                     self._json(200, {"ok": True, **training_settings(conn)})
                 else:
                     changes = training.clean_note(body)
                     if isinstance(body.get("id"), bool) or not isinstance(body.get("id"), int) or abs(body["id"]) >= 2 ** 63:
                         raise ValueError("id must be a workout's id")
-                    save_note(conn, body["id"], changes)
-                    self._json(200, {"ok": True, "note": user_notes(conn).get(body["id"])})
+                    prefs.save_note(body["id"], changes)
+                    self._json(200, {"ok": True, "note": prefs.note(body["id"])})
             except ValueError as e:
                 self._json(400, {"ok": False, "message": str(e)})
             except LookupError as e:

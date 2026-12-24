@@ -21,7 +21,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import fit_writer as fw  # noqa: E402
 
 from baseline.ingest import pull  # noqa: E402
-from baseline.dashboard import server  # noqa: E402
+from baseline.storage.preferences import UserPreferences  # noqa: E402
 
 TODAY = date.today()
 M = 1 / 111195                     # degrees of latitude in a metre
@@ -31,6 +31,7 @@ class Person:
     def __init__(self, folder: Path, today: date = TODAY):
         Path(folder).mkdir(parents=True, exist_ok=True)
         self.conn = pull.init_db(Path(folder) / "garmin.db")
+        self.preferences = UserPreferences(self.conn)
         self.today, self.next = today, 1
 
     def add(self, kind: str, days_ago: float, minutes: float, metres: float | None = None, fit: bytes | None = None,
@@ -79,10 +80,10 @@ class Person:
         return self.add("open_water_swimming", days_ago, minutes, minutes * 60 * speed, fit, **more)
 
     def setting(self, **values):
-        server.save_settings(self.conn, {k.replace("max_hr_", "max_hr."): v for k, v in values.items()})
+        self.preferences.save_settings({k.replace("max_hr_", "max_hr."): v for k, v in values.items()})
 
     def race(self, aid, effort="race", metres=None, seconds=None):
-        server.save_note(self.conn, aid, {"effort": effort, "official_distance_m": metres, "official_seconds": seconds})
+        self.preferences.save_note(aid, {"effort": effort, "official_distance_m": metres, "official_seconds": seconds})
 
 
 def lengths(n, seconds=30, strokes=20, stroke=fw.FREESTYLE):

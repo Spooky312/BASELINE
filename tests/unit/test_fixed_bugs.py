@@ -13,6 +13,7 @@ from unittest import mock
 
 from common import ROOT, DatabaseTest, TempDirTest
 
+from baseline.storage.preferences import NOTE_FIELDS, UserPreferences
 from baseline.training import analysis
 from baseline.dashboard import autosync, jobs, server
 from baseline.ingest import import_apple_health
@@ -451,7 +452,7 @@ class LoadFromTheDatabase(OnAFixedDay):
     def setUp(self):
         super().setUp()
         self.conn.executescript(routes.ROUTES_SCHEMA)
-        server.save_settings(self.conn, {"max_hr.general": 200})
+        UserPreferences(self.conn).save_settings({"max_hr.general": 200})
         for aid, day, kind in ((1, "14", "running"), (2, "15", "road_biking"), (3, "16", "lap_swimming"), (4, "17", "walking")):
             self.workout(aid, f"2026-03-{day} 08:00:00", 3600, kind, avg_hr=150)
 
@@ -482,30 +483,30 @@ class LoadFromTheDatabase(OnAFixedDay):
                          [(6, 50, "samples")])
 
     def test_notes_change_only_what_was_sent(self):
-        server.save_note(self.conn, 1, {"effort": "race", "official_distance_m": 5000.0, "official_seconds": 1500.0})
-        server.save_note(self.conn, 1, {"counting": "exclude"})
-        self.assertEqual(server.user_notes(self.conn)[1], {"effort": "race", "official_distance_m": 5000, "official_seconds": 1500,
+        UserPreferences(self.conn).save_note(1, {"effort": "race", "official_distance_m": 5000.0, "official_seconds": 1500.0})
+        UserPreferences(self.conn).save_note(1, {"counting": "exclude"})
+        self.assertEqual(UserPreferences(self.conn).notes()[1], {"effort": "race", "official_distance_m": 5000, "official_seconds": 1500,
                                                            "counting": "exclude"})
         self.assertEqual(server.load_day(self.conn, "2026-03-14")["sessions"][0]["how"], "left out")
-        server.save_note(self.conn, 1, dict.fromkeys(server.NOTE_FIELDS))
-        self.assertEqual(server.user_notes(self.conn), {})
+        UserPreferences(self.conn).save_note(1, dict.fromkeys(NOTE_FIELDS))
+        self.assertEqual(UserPreferences(self.conn).notes(), {})
         with self.assertRaises(LookupError):
-            server.save_note(self.conn, 999, {"effort": "race"})
+            UserPreferences(self.conn).save_note(999, {"effort": "race"})
 
     def test_settings(self):
         self.assertEqual(server.training_settings(self.conn)["units"], "metric")
         pull.upsert_raw(self.conn, "profile_settings", "static", {"userData": {"measurementSystem": "statute_us"}}, SEEN)
         self.assertEqual((lambda s: (s["units"], s["units_chosen"]))(server.training_settings(self.conn)), ("imperial", False))
-        server.save_settings(self.conn, {"units": "metric", "max_hr.general": None, "max_hr.swimming": 170})
+        UserPreferences(self.conn).save_settings({"units": "metric", "max_hr.general": None, "max_hr.swimming": 170})
         got = server.training_settings(self.conn)
         self.assertEqual((got["units"], got["units_chosen"], got["max_hr_chosen"]), ("metric", True, {"swimming": 170}))
         self.assertEqual((got["max_hr"]["swimming"]["bpm"], got["max_hr"]["running"]["bpm"]), (170, None))
         self.conn.execute("UPDATE raw_json SET payload = '[1]'")
-        server.save_settings(self.conn, {"units": None})
+        UserPreferences(self.conn).save_settings({"units": None})
         self.assertEqual(server.training_settings(self.conn)["units"], "metric", "an unreadable profile isn't a problem")
 
     def test_no_heart_rate_at_all(self):
-        server.save_settings(self.conn, {"max_hr.general": None})
+        UserPreferences(self.conn).save_settings({"max_hr.general": None})
         got = server.training_load(self.conn)
         self.assertEqual((got["found"], got["coverage"]["none"]), (False, 4))
         self.assertEqual(server.build_training(self.conn)["weeks"][-1]["seconds"], 7200, "time still counts")
