@@ -19,7 +19,7 @@ import statistics
 from collections import defaultdict
 from datetime import datetime, timezone
 
-import routes
+from baseline.training import routes
 
 CALC_VERSION = 1            # raise this when a calculation below changes, so old workouts can be redone
 

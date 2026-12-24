@@ -14,11 +14,12 @@ from common import ROOT, DatabaseTest
 sys.path.insert(0, str(ROOT / "tests"))
 import fit_writer as fw  # noqa: E402
 
-import analysis  # noqa: E402
-import import_apple_health as apple  # noqa: E402
-import pull  # noqa: E402
-import routes  # noqa: E402
-import server  # noqa: E402
+from baseline.storage.preferences import UserPreferences
+from baseline.training import analysis  # noqa: E402
+from baseline.ingest import import_apple_health as apple  # noqa: E402
+from baseline.ingest import pull  # noqa: E402
+from baseline.training import routes  # noqa: E402
+from baseline.dashboard import server  # noqa: E402
 
 
 def points(n, every=1, **fields):
@@ -390,7 +391,7 @@ class RedoingOldWorkouts(DatabaseTest):
 
 class OnTheServer(DatabaseTest):
     def test_a_treadmill_run_has_zones_and_effort(self):
-        server.save_settings(self.conn, {"max_hr.general": 200})
+        UserPreferences(self.conn).save_settings({"max_hr.general": 200})
         self.conn.execute("INSERT INTO activities (activity_id, type, start_time_local, duration_s) VALUES (1, 'treadmill_running', '2026-03-01 08:00:00', 600)")
         self.assertIsNone(server.workout_detail(self.conn, 1)["zones"])
         pull.save_download(self.conn, 1, fw.fit(*fw.records(601, heart_rate=150), fw.session(fw.RUNNING, fw.TREADMILL)), Counter())

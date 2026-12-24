@@ -99,7 +99,7 @@ weight had Apple's name instead, which hid that Garmin weight wasn't used.
   worked out by hand. It covers units, steps counted by two devices, midnight,
   a +05:30 time zone, sleep nights, which map belongs to which workout, older
   formats, damaged records, importing again and importing an older export.
-- **Syncs:** the real `pull.py` and Garmin's real SDK, talking to a stand-in
+- **Syncs:** the real `baseline/ingest/pull.py` and Garmin's real SDK, talking to a stand-in
   Garmin on this computer (`fake_garmin.py`). It can refuse the key, answer
   429, drop the connection or send nonsense. It only lists a multisport workout's
   legs when they're asked for, as Garmin does.
@@ -107,6 +107,15 @@ weight had Apple's name instead, which hid that Garmin weight wasn't used.
   time, the daily sync, uploads, and undoing a bad import from its backup. Older
   data only starts when asked, makes a backup first, and can be stopped and
   carried on to the end.
+
+### Running Trends
+
+The unit tests hand-check Monday–Sunday grouping, unknown distance, and the
+separate time and estimated distance denominators. The API test uses a
+synthetic Garmin FIT recording and a Connect profile. It updates the profile
+to verify that the saved reference stays fixed until replaced, and checks the
+CSV against the graph data. The browser test exercises week selection, distance
+coverage and saving the reference on desktop and phone.
 
 ### How your data stays safe
 
@@ -129,15 +138,15 @@ Coverage shows which code the tests run. It counts **branches** (both ways an
 
 | File | Before | Now |
 |---|---|---|
-| `autosync.py` | 97% | 100% |
-| `routes.py` | 77% | 98% |
-| `pull.py` | 58% | 98% |
-| `backup.py` | 75% | 96% |
-| `import_apple_health.py` | 42% | 95% |
-| `server.py` | 81% | 94% |
-| `training.py`, `swimming.py` | new | 100% |
-| `analysis.py`, `metrics.py` | new | 99% |
-| `running.py`, `cycling.py` | new | 98% |
+| `baseline/dashboard/autosync.py` | 97% | 100% |
+| `baseline/training/routes.py` | 77% | 98% |
+| `baseline/ingest/pull.py` | 58% | 98% |
+| `baseline/storage/backup.py` | 75% | 96% |
+| `baseline/ingest/import_apple_health.py` | 42% | 95% |
+| `baseline/dashboard/server.py` | 81% | 94% |
+| `baseline/training/rules.py`, `swimming.py` | new | 100% |
+| `baseline/training/analysis.py`, `metrics.py` | new | 99% |
+| `baseline/training/running.py`, `cycling.py` | new | 98% |
 | **Total** | **68%** | **96%** |
 
 The "before" figures didn't count the importer building the sample database, so
@@ -166,7 +175,7 @@ not measured. Check a new test the way described below.
 | You changed | Add it to |
 |---|---|
 | A calculation, or how something is read or stored | `tests/unit/test_<file>.py` |
-| A training metric | `metrics.py` for what it needs and its explanation, then the unit tests for its sport |
+| A training metric | `baseline/training/metrics.py` for what it needs and its explanation, then the unit tests for its sport |
 | How numbers are shown, or the map tiles | `tests/unit/lib.test.mjs` |
 | A command, a sync, an import or a server job | `tests/integration/` |
 | Who may read or write | `tests/unit/test_server.py` and `tests/test_api.py` |

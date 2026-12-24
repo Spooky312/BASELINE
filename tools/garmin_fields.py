@@ -17,9 +17,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from garmin import label  # noqa: E402 - the same names the app uses
+from baseline.dashboard.garmin import FIELDS_FILE, label  # noqa: E402 - the same names the app uses
 
-OUT = Path(__file__).resolve().parents[1] / "garmin_fields.json"
+OUT = FIELDS_FILE
 
 # Garmin's path -> (this app's name for it, a wrapper to leave off). From pull.METRICS.
 ENDPOINTS = {

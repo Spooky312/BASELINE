@@ -7,7 +7,7 @@ import zipfile
 
 from common import TempDirTest
 
-import import_apple_health as iah
+from baseline.ingest import import_apple_health as iah
 
 
 def samples(*rows) -> iah.Samples:

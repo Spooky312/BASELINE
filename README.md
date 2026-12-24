@@ -10,6 +10,7 @@ with your own usual range, with the method shown wherever a number is worked out
 
 - [Getting started](#getting-started)
 - [Using Baseline](#using-baseline)
+- [Running Trends](docs/running-trends.md)
 - [On your phone](#on-your-phone)
 - [Automatic sync](#automatic-sync)
 - [Backups](#backups)
@@ -36,7 +37,7 @@ Either source works on its own; together they're reconciled day by day.
 ### 1. Start the app
 
 ```bash
-git clone <this repo> baseline && cd baseline
+git clone https://github.com/Spooky312/BASELINE.git baseline && cd baseline
 ./start.sh
 ```
 
@@ -156,6 +157,22 @@ starts closed.
 the arrow keys. It stays picked, and its value is shown above the graph. Tap it
 again, press **×** or **Esc** to clear it. Lines break at long gaps and when the
 device changes.
+
+#### Plan your running week
+
+Open **Trends → Running** after your first sync or import.
+
+1. In **Overview**, open **Week structure**. Pick a week to see run days,
+   session count, running time, indoor and outdoor distances, and the longest
+   outdoor run's share of the week. Use the previous week's column to compare
+   totals, and look for **so far** on the current week.
+2. In **Training load**, open **Intensity mix**. Choose **Time** or
+   **Estimated distance** and check how many runs contributed. Choose
+   **Save current zones** to use one set of BPM boundaries across the series.
+   If Garmin changes the current boundaries, choose **Use updated zones** when
+   you want to apply those boundaries to all weeks.
+3. To take these calculations with you, download the CSV from
+   **Sources → Export data**. [Running Trends guide](docs/running-trends.md)
 
 ### Workouts
 
@@ -295,9 +312,11 @@ recording. `workout_measurement` rows give common workout statistics as numeric
 values. Training metrics include their aggregation period. `workout_zone` rows
 preserve Garmin's reported times. The `cross_engineered` rows in the
 `heart_rate_zone` dataset identify Baseline's zone calculations, with the zone,
-source, bounds when known, duplicate link, and matched sample times in `details_json`. The
-[training metric inventory](docs/training-metric-inventory.md) explains the
-measurements, calculations and limits.
+source, bounds when known, duplicate link, and matched sample times in `details_json`.
+Filter the same record type to `running_week_structure` or `running_intensity_mix`
+for weekly running calculations, including the zone reference and sample coverage.
+The training metric inventory explains the calculations and their limits.
+[Training metric inventory](docs/training-metric-inventory.md)
 
 The download is generated from the locally synced database. It does not contact
 Garmin again or upload anything. The CSV can contain private health information,
@@ -401,9 +420,9 @@ working.
 
 ### Updating
 
-Tailscale just forwards the phone to the app on your computer, so updating the
-app there updates both. Make sure no sync or import is running, because a
-restart would cut it off. Then, in this folder:
+Updating the app on your computer also updates what you see on your phone.
+Wait for active syncs and imports to finish and use **Sources → Back up now**
+before restarting. Then run these commands from the repository folder.
 
 ```bash
 git switch main && git pull
@@ -554,10 +573,11 @@ sync after a night.
 press **Sync** in Baseline. Check the profiles under **Sources → Training**.
 Garmin may adjust thresholds as your maximum, resting or lactate-threshold
 heart rate changes, depending on your chosen method. Workouts with saved watch
-zones keep the thresholds and times from that recording. The sport Trends chart
-uses the currently synced zone profile for a consistent comparison. Effort and
-load still use their own percentage-of-maximum method. A change to the selected
-maximum heart rate can affect past load.
+zones keep the thresholds and times from that recording. Running's
+**Intensity mix** uses your saved reference when you have one. Use **Use updated
+zones** to apply the latest thresholds to the series. Effort and load use a
+percentage-of-maximum method. A change to the selected maximum heart rate can
+affect past load.
 
 **A reading moved to "History only" under Body check.** It comes only from
 Apple Health and hasn't had a new reading for a few days — for example because
@@ -758,8 +778,10 @@ light/dark and reduced-motion settings.
 
 ## Privacy and security
 
-Your data stays in `data/garmin.db` on your computer. Garmin's original
-files are kept in `data/fit/` (with `--local`, in `fit/`), so future improvements
+Garmin API results and Apple Health imports are stored in your own SQLite
+database. Docker uses `data/garmin.db` on your computer. A local Python run uses
+`garmin.db` unless you set `GARMIN_DB`. Garmin's original files are kept in
+`data/fit/` (with `--local`, in `fit/`), so future improvements
 don't need to download them again. They can include where you were, so Git and
 Docker ignore them, and the app never serves them. **Backups don't include these
 files**, but they do include the results.
@@ -806,28 +828,23 @@ Set these in `.env`, then `./start.sh --rebuild`.
 
 ## For developers
 
-### Files
+### Repository layout
 
-| File | Purpose |
-|---|---|
-| `start.sh` | The one command |
-| `Dockerfile`, `compose.yaml` | Container; data mounted from `./data` |
-| `server.py` | Web server, reconciliation, baselines, scheduler, all API endpoints |
-| `pull.py` | Garmin puller (all endpoints, routes, rate limiter) |
-| `import_apple_health.py` | Apple Health importer |
-| `routes.py` | GPX/FIT parsing, splits, elevation, route geometry |
-| `analysis.py` | Heart rate, power, pool lengths and timelines, with or without GPS |
-| `training.py` | Sports, effort, load, overlaps and ACWR. Calculations only, no database or web code |
-| `running.py`, `cycling.py`, `swimming.py` | Each sport's calculations |
-| `metrics.py` | Every training metric: where it's shown, what it needs and how it's explained |
-| `garmin.py` | Garmin's topic pages and each workout's Garmin figures |
-| `garmin_fields.json` | A label, unit and kind for each of the 1,852 fields Garmin documents. Made by `tools/garmin_fields.py` from Garmin's API description |
-| `autosync.py` | When the daily sync should run |
-| `backup.py` | Rotating database copies, mirror, list and restore |
-| `web/` | `index.html` (design tokens and styles), `lib.js` (charts, dials, maps), `views.js`, `training.js` (sport pages), `pages.js`, `app.js` |
-| `selftest.py` | Offline checks |
-| `tests/` | Synthetic-data generator, made-up people and FIT files; unit, integration, API, browser, map and regression tests |
-| `docs/` | Testing guide, and how the phone map was fixed |
+| Path | Purpose |
+| --- | --- |
+| [`baseline/dashboard/`](baseline/dashboard/) | HTTP routes, JSON and CSV views, daily scheduling, Garmin field labels and the `SyncJob` worker |
+| [`baseline/ingest/`](baseline/ingest/) | Garmin API sync and rate limiting, plus the Apple Health importer |
+| [`baseline/storage/`](baseline/storage/) | Database backups and `UserPreferences` for local settings and workout notes |
+| [`baseline/training/`](baseline/training/) | Workout file parsing, sensor analysis, sport calculations and the metric registry |
+| [`web/`](web/) | React and htm pages, shared charts and maps, styles and static assets |
+| [`tests/`](tests/) | Synthetic fixtures and unit, integration, API and browser suites |
+| [`docs/`](docs/) | Usage guides, the metric inventory and the testing guide |
+
+Use `./start.sh` for Docker or `./start.sh --local` for Python. The Python server
+can also start with `python -m baseline.dashboard.server`. The root
+`server.py`, `pull.py`, `import_apple_health.py` and `backup.py` commands
+delegate to their packages. Run `python selftest.py` for the offline checks.
+[Running Trends release plan](docs/trends-training-plan.md)
 
 ### Database (`data/garmin.db`, SQLite)
 
@@ -840,7 +857,7 @@ Set these in `.env`, then `./start.sh --rebuild`.
 | `activities` | Workouts, with `source`, `source_name`, `duplicate_of` |
 | `routes` | Per-workout track, splits, chart series |
 | `activity_analysis` | Per-workout heart rate, power, pool lengths and timeline |
-| `user_notes`, `user_settings` | Marked efforts, official results, what counts towards load, units and maximum heart rates. Imports never change them |
+| `user_notes`, `user_settings` | Marked efforts, official results, what counts towards load, units, maximum heart rates and the saved running zone reference |
 | `fetch_log` | Outcome of every request |
 | `rate_limit` | The shared request budget |
 

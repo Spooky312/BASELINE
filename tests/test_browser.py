@@ -204,6 +204,46 @@ class BrowserTest(unittest.TestCase):
                 finally:
                     ctx.close()
 
+    def test_running_trends_planning(self):
+        from make_fixture import add_watch_zone_workouts  # noqa: PLC0415
+
+        for view, viewport, scheme in VIEWS:
+            with self.subTest(view=view):
+                watch_server = LiveServer(None)
+                self.addCleanup(watch_server.stop)
+                add_watch_zone_workouts(watch_server.db)
+                ctx, page, problems = self.open(viewport, scheme, reduced=True)
+                try:
+                    page.goto(f"{watch_server.base}/#/trends/running")
+                    page.get_by_role("button", name="Week structure: open graph", exact=True).wait_for()
+                    page.get_by_role("button", name="Intensity mix: open graph", exact=True).wait_for()
+                    page.goto(f"{watch_server.base}/#/training/running/week_structure?days=0")
+                    week = page.get_by_role("slider", name=re.compile("^Run days by week"))
+                    week.press("Home")
+                    self.assertEqual(week.get_attribute("aria-valuenow"), "1")
+                    page.get_by_role("table", name="Weekly running totals").wait_for()
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 1)
+
+                    page.goto(f"{watch_server.base}/#/training/running/zones?days=0")
+                    time = page.get_by_role("slider", name=re.compile("^Time in heart-rate zones each week"))
+                    time.press("Home")
+                    page.get_by_text(re.compile("^Heart-rate time from 1 of 1")).wait_for()
+                    page.get_by_role("button", name="Estimated distance", exact=True).click()
+                    distance = page.get_by_role("slider", name=re.compile("^Estimated distance in heart-rate zones each week"))
+                    distance.press("Home")
+                    page.get_by_text(re.compile("^Estimated distance from 1 of 1")).wait_for()
+                    page.get_by_role("button", name="Save current zones", exact=True).click()
+                    page.get_by_text("Running zone reference saved.", exact=True).wait_for()
+                    saved = json.loads(urllib.request.urlopen(f"{watch_server.base}/api/training-settings").read())
+                    self.assertEqual(saved["running_zone_reference"]["floors"], [105, 120, 145, 165, 185])
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 1)
+                    self.assertEqual(problems, [])
+                except Exception as e:
+                    keep_evidence(page, f"{view} Running Trends planning", problems, e)
+                    raise
+                finally:
+                    ctx.close()
+
 
 # Chart text that runs past the edge of its chart, so part of it can't be read.
 CUT_OFF = """els => els.filter(e => {
@@ -216,6 +256,7 @@ class PeopleTest(BrowserTest):
 
     WHO = ("new_runner", "pro_cyclist", "competitive_swimmer", "amateur_runner", "triathlete", "adaptive_athletes", "no_devices", "nothing_yet")
     test_every_page = test_interactions = test_reduced_motion = test_garmin_watch_zone_display = None  # tested above
+    test_running_trends_planning = None
 
     @classmethod
     def setUpClass(cls):

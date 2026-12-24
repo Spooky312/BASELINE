@@ -5,7 +5,7 @@ const { html, useState, useEffect, useRef, useCallback, ago, nf, Icon, BrandMark
 const { todayOrder, Today, Trends, Workouts, Workout, Metric, Browse, Sources, TODAY_SECTIONS, ACTIVITY, BODY, SHORT } = window.Pages;
 const TOKEN = window.__SYNC_TOKEN__;
 const NAME = window.APP_NAME || "Baseline";
-if (!TOKEN || TOKEN.includes("SYNC_TOKEN")) console.error("Sync token missing — page not served by server.py.");
+if (!TOKEN || TOKEN.includes("SYNC_TOKEN")) console.error("Sync token missing. Open the dashboard through the BASELINE server.");
 
 const NAV = [["", "Today", "home"], ["trends", "Trends", "trend"], ["workouts", "Workouts", "run"], ["data", "Data", "grid"]];
 const SOURCES = ["sources", "Sources", "sliders"];
@@ -216,7 +216,7 @@ function App() {
   else if (route.page === "trends") body = html`<${Trends} ...${common} arg=${route.arg}/>`;
   else if (route.page === "workouts") body = html`<${Workouts} key=${location.hash} nav=${nav} query=${route.query}/>`;
   else if (route.page === "workout") body = html`<${Workout} key=${route.arg} id=${route.arg} nav=${nav}/>`;
-  else if (route.page === "training") body = html`<${window.Training.TrainingMetric} key=${route.arg} arg=${route.arg} query=${route.query} nav=${nav}/>`;
+  else if (route.page === "training") body = html`<${window.Training.TrainingMetric} key=${route.arg} arg=${route.arg} query=${route.query} nav=${nav} syncFinished=${state.sync?.finished_at}/>`;
   else if (route.page === "metric") body = html`<${Metric} key=${route.arg} name=${route.arg} nav=${nav}/>`;
   else if (route.page === "field") body = html`<${Metric} key=${route.arg} field=${decodeURIComponent(route.arg)} nav=${nav}/>`;
   else if (route.page === "data") body = html`<${Browse} nav=${nav}/>`;

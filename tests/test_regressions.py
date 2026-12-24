@@ -41,7 +41,8 @@ class StaticFilesTest(unittest.TestCase):
     def test_only_web_files_are_served(self):
         """Not a past bug, but the worst one to introduce: .env holds the Garmin key."""
         for path in ("/.env", "/server.py", "/static/../server.py", "/static/../.env", "/static/..%2fserver.py",
-                     "/static/../README.md", "/static//etc/passwd", "/garmin.db", "/data/garmin.db"):
+                     "/static/../README.md", "/static/../baseline/dashboard/server.py",
+                     "/baseline/dashboard/garmin_fields.json", "/static//etc/passwd", "/garmin.db", "/data/garmin.db"):
             # http.client sends the path as written; urllib and browsers tidy it first.
             conn = http.client.HTTPConnection("127.0.0.1", self.srv.port, timeout=5)
             try:

@@ -7,8 +7,8 @@ from datetime import timedelta
 from common import ROOT  # noqa: F401 - keeps tests away from real data
 from test_metrics import TODAY, context, graph, session
 
-import cycling as c
-import metrics
+from baseline.training import cycling as c
+from baseline.training import metrics
 
 
 def ride(ago=0, watts=200, kind="road_biking", meter="a", best=None, minutes=60, **extra):

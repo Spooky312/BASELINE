@@ -9,14 +9,16 @@ There are no skill levels: what's shown depends only on what's been recorded.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from itertools import groupby
 
-import cycling
-import running
-import swimming
-import training
+from baseline.training import cycling
+from baseline.training import intensity
+from baseline.training import running
+from baseline.training import swimming
+from baseline.training import rules as training
 
 SECTIONS = ("Overview", "Performance", "Training load", "Technique", "Advanced")
 WORKOUT_SPORTS = ("running", "cycling", "swimming")
@@ -49,6 +51,7 @@ class Context:
     max_hr: dict = field(default_factory=dict)
     weights: list[tuple[str, float]] = field(default_factory=list)
     grid: Callable = lambda _id: None          # a session's 15-second timeline, only read when needed
+    running_zone_reference: intensity.ZoneReference | None = None
 
 
 # ------------------------------------------------------------------ helpers
@@ -67,26 +70,32 @@ def monday(day: str | date) -> date:
     return d - timedelta(days=d.weekday())
 
 
+def week_groups(ctx: Context, rows: list[dict]) -> Iterator[tuple[date, list[dict]]]:
+    """Group rows by local week, including empty weeks since the first session."""
+    if not ctx.sessions:
+        return
+    groups: dict[date, list[dict]] = {}
+    for session in rows:
+        groups.setdefault(monday(session["start"]), []).append(session)
+    week, this = monday(ctx.sessions[0]["start"]), monday(ctx.today)
+    while week <= this:
+        yield week, groups.get(week, [])
+        week += timedelta(days=7)
+
+
 def weekly(ctx: Context, rows: list[dict], combine: Callable, unknown: Callable | None = None) -> list[dict]:
     """One point a week, from the first session in the sport to this week.
     `combine` turns a week's rows into a value; None means it can't be worked
     out. `unknown` says which sessions should have had a value but don't: a week
     with only those is left out, because unknown isn't 0. A week without any
     workouts is a real 0. The current week is marked, because it isn't finished."""
-    if not ctx.sessions:
-        return []
-    groups: dict[date, list] = {}
-    for s in rows:
-        groups.setdefault(monday(s["start"]), []).append(s)
     unsure = {monday(s["start"]) for s in counted(ctx) if unknown and unknown(s)}
-    out, week, this = [], monday(ctx.sessions[0]["start"]), monday(ctx.today)
-    while week <= this:
-        if week in unsure and week not in groups:
-            week += timedelta(days=7)
+    out, this = [], monday(ctx.today)
+    for week, sessions in week_groups(ctx, rows):
+        if week in unsure and not sessions:
             continue
         out.append({"date": week.isoformat(), "end": (week + timedelta(days=6)).isoformat(),
-                    "value": combine(groups.get(week, [])), "n": len(groups.get(week, [])), "so_far": week == this})
-        week += timedelta(days=7)
+                    "value": combine(sessions), "n": len(sessions), "so_far": week == this})
     return [p for p in out if p["value"] is not None]
 
 
@@ -120,6 +129,45 @@ def ratio(rows: list[dict], top: str, bottom: str, scale: float = 1.0) -> float 
 
 
 # ----------------------------------------------------------------- overview
+
+def _complete_distance(sessions: list[dict]) -> float | None:
+    metres = [session["meters"] for session in sessions]
+    return sum(metres) if all(d is not None and d >= 0 for d in metres) else None
+
+
+def _week_structure_point(week: date, sessions: list[dict], today: date) -> dict:
+    run_days = {session["start"][:10] for session in sessions}
+    dates = [week + timedelta(days=i) for i in range(7)]
+    days = [day.isoformat() in run_days if day <= today else None for day in dates]
+    outdoor = [session for session in sessions if not session["indoor"]]
+    indoor = [session for session in sessions if session["indoor"]]
+    outdoor_distance = _complete_distance(outdoor)
+    indoor_distance = _complete_distance(indoor)
+    longest = max(outdoor, key=lambda session: session["meters"]) if outdoor and outdoor_distance is not None else None
+    seconds = round(sum(session["counted_s"] for session in sessions)) if all((s["seconds"] or 0) > 0 for s in sessions) else None
+    return {
+        "date": week.isoformat(),
+        "end": dates[-1].isoformat(),
+        "so_far": today <= dates[-1],
+        "value": len(run_days),
+        "n": len(sessions),
+        "days": days,
+        "gap_days": max((sum(1 for _ in gap) for flag, gap in groupby(days) if flag is False), default=0),
+        "seconds": seconds,
+        "outdoor_distance_m": round(outdoor_distance, 1) if outdoor_distance is not None else None,
+        "indoor_distance_m": round(indoor_distance, 1) if indoor_distance is not None else None,
+        "longest_run_m": round(longest["meters"], 1) if longest else None,
+        "longest_run_id": longest["id"] if longest else None,
+        "longest_share_pct": round(100 * longest["meters"] / outdoor_distance, 1) if outdoor_distance else None,
+    }
+
+
+def build_week_structure(ctx: Context, by: str) -> dict | None:
+    today = ctx.today.isoformat()
+    rows = [session for session in counted(ctx) if session["start"][:10] <= today]
+    points = [_week_structure_point(week, sessions, ctx.today) for week, sessions in week_groups(ctx, rows)]
+    return ready(points) if points else None
+
 
 def build_distance(ctx: Context, by: str) -> dict | None:
     rows = outdoors(ctx)
@@ -252,6 +300,25 @@ def build_zones(ctx: Context, by: str) -> dict | None:
     for w in weeks:
         w["parts"], w["value"] = w["value"], round(sum(w["value"]), 1)
     return ready(weeks, floors=[round(f) for f in floors], zones_from=ctx.zones[2])
+
+
+def build_intensity_mix(ctx: Context, by: str) -> dict | None:
+    """Weekly running time and distance compared against the same reference."""
+    if not ctx.sessions:
+        return None
+    through = ctx.today.isoformat()
+    runs = [s for s in counted(ctx) if s["start"][:10] <= through]
+    current = intensity.valid_floors(ctx.zones[0])
+    reference = ctx.running_zone_reference
+    floors = reference.floors if reference else current
+    zones = {"floors": list(floors) if floors else None, "zones_from": reference.source if reference else ctx.zones[2],
+             "reference": reference.as_dict() if reference else None, "current_floors": list(current) if current else None}
+    if not floors:
+        if not any(s["hist"] for s in runs):
+            return None
+        return not_enough("It needs heart-rate zones from Garmin, or your maximum heart rate. You can add it in Sources.", **zones)
+    weeks = weekly(ctx, runs, lambda sessions: intensity.summarise_week(sessions, floors, ctx.grid))
+    return ready([{**week, **week["value"]} for week in weeks], **zones)
 
 
 # ------------------------------------------------------------------ running
@@ -488,6 +555,11 @@ METRICS: list[Metric] = [
            build_time),
     Metric("sessions", "Workouts", "Overview", ("running", "cycling", "swimming", "other"), "count", "How often you trained.",
            "The number of workouts. The same workout saved by two apps counts once.", build_sessions),
+    Metric("week_structure", "Week structure", "Overview", ("running",), "count", "How your running is spread across the week.",
+           "Count distinct run days and workouts in each Monday–Sunday week. Add the counted time, keeping indoor and outdoor "
+           "distances separate. Divide the longest outdoor run by the week's outdoor distance for its share.", build_week_structure,
+           limits="Gaps are days without a logged run in the selected week. The current week counts through today. Totals are blank "
+                  "when any included run in the group has an unreported measurement."),
     Metric("calories", "Workout energy", "Overview", ("other",), "kcal", "The energy your devices estimate you used.",
            "Each workout's energy from your watch or app, added up.", build_calories,
            limits="Devices estimate energy in their own ways, so don't compare different devices."),
@@ -629,7 +701,16 @@ METRICS: list[Metric] = [
                   "self-reported, and the authors want other studies to confirm the result. Most runs over 10 % don't end in an injury, "
                   "and shorter ones aren't always safe. If something hurts, talk to a health professional.",
            sources=(("Schuster Brandt Frandsen 2025", "https://pure.au.dk/portal/en/publications/how-much-running-is-too-much-identifying-high-risk-running-sessio/"),)),
-    Metric("zones", "Time in heart-rate zones", "Training load", WORKOUT_SPORTS, "zones", "How long you spent at each intensity.",
+    Metric("zones", "Intensity mix", "Training load", ("running",), "zones",
+           "Sampled time and estimated distance in each running heart-rate zone.",
+           "Heart-rate samples give time in each zone. Distance adds up speed × recorded seconds in 15-second windows "
+           "with both readings. Each share uses the total for its own samples. A saved BPM reference applies to every week. "
+           "The preview uses your current running zones, general Garmin zones or maximum heart rate.",
+           build_intensity_mix,
+           limits="The distance covers qualifying windows and may differ from workout distance. Window averages can smooth short "
+                  "efforts and zone crossings.",
+           choices="A run contributes distance when windows with both readings cover at least half its recorded duration."),
+    Metric("zones", "Time in heart-rate zones", "Training load", ("cycling", "swimming"), "zones", "How long you spent at each intensity.",
            "Minutes in each zone, from heart-rate samples. It uses this sport's Garmin zones, then your general Garmin zones, then 50, 60, "
            "70, 80 and 90 % of your maximum.", build_zones,
            limits="It's only as good as your zones, which can be wrong for anyone. There's no target mix: studies disagree on what's best, "

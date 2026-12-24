@@ -39,7 +39,7 @@ class LiveServer:
         # A file, because a full pipe that nothing reads would freeze the server.
         self.log = self.tmp / "server.log"
         self.log_file = self.log.open("wb")
-        self.proc = subprocess.Popen([sys.executable, str(ROOT / "server.py")], cwd=ROOT, env=env,
+        self.proc = subprocess.Popen([sys.executable, "-m", "baseline.dashboard.server"], cwd=ROOT, env=env,
                                      stdout=self.log_file, stderr=subprocess.STDOUT)
         for _ in range(150):
             try:

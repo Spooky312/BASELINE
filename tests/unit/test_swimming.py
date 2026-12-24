@@ -7,8 +7,8 @@ from datetime import timedelta
 from common import ROOT  # noqa: F401 - keeps tests away from real data
 from test_metrics import TODAY, context, graph, session
 
-import metrics
-import swimming as sw
+from baseline.training import metrics
+from baseline.training import swimming as sw
 
 
 def swim(ago=0, best=None, whole=None, pool="25 m", stroke="freestyle", strokes=None, **extra):

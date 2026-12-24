@@ -12,9 +12,9 @@ from common import ROOT, DatabaseTest
 sys.path.insert(0, str(ROOT / "tests"))
 import garmin_samples as gs  # noqa: E402
 
-import garmin  # noqa: E402
-import pull  # noqa: E402
-import server  # noqa: E402
+from baseline.dashboard import garmin  # noqa: E402
+from baseline.ingest import pull  # noqa: E402
+from baseline.dashboard import server  # noqa: E402
 
 TODAY = date(2026, 3, 31)
 
@@ -44,7 +44,7 @@ class FieldList(unittest.TestCase):
     def test_it_goes_into_the_docker_image(self):
         """The image only copied *.py, so the field list was left out."""
         copied = [line for line in (ROOT / "Dockerfile").read_text().splitlines() if line.startswith("COPY")]
-        self.assertTrue(any("garmin_fields.json" in line for line in copied), copied)
+        self.assertIn("COPY baseline/ ./baseline/", copied)
         self.assertNotIn("garmin_fields.json", (ROOT / ".dockerignore").read_text())
 
     def test_labels_read_well(self):
