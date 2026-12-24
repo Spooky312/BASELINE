@@ -1143,6 +1143,7 @@ function Sources({ state, log, onUnits, onImport, onBackup, onUpload, onSettings
           <div class="dim" style=${{ fontSize: "12px", marginTop: "6px" }}>${`Paced at ${nf(rate.per_minute)}/min${rate.slowed_until ? " — slowed after Garmin asked us to back off" : ""}.`} ${(() => { const w = state.next_window; if (!w) return "";
             const f = iso => new Date(iso + "T12:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
             return w.start === w.end ? `Next sync fetches just ${f(w.start)}, ${w.why}.` : `Next sync fetches ${f(w.start)} – ${f(w.end)}, ${w.why}.`; })()}</div>
+          <${MetricHelp} category="measures" metric="api_budget" label="Garmin API budget" compact=${true}/>
         </div>
         <${AutoSync} a=${state.auto_sync} keyPresent=${state.key_present} onSettings=${onSettings}/>
       </div>
@@ -1154,6 +1155,7 @@ function Sources({ state, log, onUnits, onImport, onBackup, onUpload, onSettings
         </div>
         ${apple && html`<div class=${appleAge > 21 ? "note" : "dim"} style=${{ fontSize: "12.5px", marginTop: "10px" }}>${appleAge <= 1 ? "Apple data is up to date."
           : `Newest Apple data is ${appleAge} days old${appleAge > 21 ? " — export again from your iPhone to bring it up to date." : "."}`}</div>`}
+        ${apple && html`<${MetricHelp} category="measures" metric="import_age" label="Apple Health import coverage" compact=${true}/>`}
         <${ExportDrop} onUpload=${onUpload} running=${running}/>
         ${(state.imports || []).map(f => html`<div class="row" key=${f.name} style=${{ padding: "12px 0 0", borderTop: 0 }}>
           <div class="row-main"><div style=${{ fontWeight: 600 }}>${f.name}</div><div class="row-sub">${`${f.mb} MB · ${f.imported ? "already imported" : "not imported yet"}`}</div></div>
@@ -1194,6 +1196,7 @@ function Sources({ state, log, onUnits, onImport, onBackup, onUpload, onSettings
           : html`<span><b>Also copied off-machine</b><span class="muted">${` · ${m.copies} kept · last copy ${m.last_ok ? ago(m.last_ok) : "not yet"}`}</span></span>`;
         return html`<div class=${m.configured && m.last_error && (!m.last_ok || m.last_error_at > m.last_ok) ? "note" : ""} style=${{ fontSize: "13px", marginTop: "12px", paddingTop: "10px", borderTop: "1px solid var(--outline)" }}>${body}</div>`; })()}
       <div class="dim" style=${{ fontSize: "12px", marginTop: "10px" }}>Stored in <code>data/backups</code>. To roll back, follow “Backups” in the README; the current database is copied first, so a restore can be undone.</div>
+      <${MetricHelp} category="measures" metric="backup_storage" label="Backup count and size" compact=${true}/>
     </div>
 
     <div class="section"><h2>Display</h2></div>

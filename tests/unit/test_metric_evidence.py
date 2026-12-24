@@ -36,6 +36,9 @@ class MetricEvidenceTest(unittest.TestCase):
         self.assertIn("wearable overnight", health["spo2"]["reference"].lower())
         self.assertIn("clinical treadmill protocol", measures["hr_recovery"]["reference"])
         self.assertIn("adult listening reference", measures["sound_dose"]["reference"])
+        self.assertIn("Garmin's 0–100 scale", measures["sleep_score"]["reference"])
+        self.assertIn("1.2–2.0 g per kg", measures["protein"]["reference"])
+        self.assertIn("1,300 mg", measures["calcium"]["reference"])
         recovery = recovery_explanations(self.snapshot)
         for key in ("hrv", "body_battery", "stress", "hydration", "weight", "sleep_seconds"):
             self.assertEqual(health[key], recovery[key])
@@ -47,5 +50,5 @@ class MetricEvidenceTest(unittest.TestCase):
                 self.assertTrue(target in self.guide["health"] or target in self.guide["measures"])
                 self.assertIsInstance(unit, (str, tuple))
         self.assertEqual(fields["hk.WalkingSpeed"], ("walking_speed", "m/s"))
-        for unknown in ("value", "hk.WalkingSpeed.max", "dailySleepDTO.sleepScores.overall.value"):
+        for unknown in ("value", "hk.WalkingSpeed.max", "dailySleepDTO.sleepScores.deepPercentage.optimalStart"):
             self.assertNotIn(unknown, fields)

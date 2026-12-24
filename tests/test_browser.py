@@ -334,6 +334,10 @@ class BrowserTest(unittest.TestCase):
                     page.unroute(speed, incompatible_speed_unit)
                     self.visit(page, "field/dailySleepDTO.sleepScores.overall.value")
                     page.get_by_text("About Sleep score", exact=True).click()
+                    page.get_by_text(re.compile("90–100 excellent")).wait_for()
+                    page.get_by_role("link", name="Garmin sleep tracking and scores").wait_for()
+                    self.visit(page, "field/dailySleepDTO.sleepScores.deepPercentage.optimalStart")
+                    page.get_by_text("About Deep percentage: optimal start", exact=True).click()
                     page.get_by_text(re.compile("A validated target range is unavailable")).wait_for()
                     page.get_by_role("link", name="Garmin Personal API").wait_for()
 
@@ -350,6 +354,10 @@ class BrowserTest(unittest.TestCase):
                     page.get_by_text("About Split pace", exact=True).click()
                     page.get_by_text(re.compile("lower pace value is faster")).first.wait_for()
                     self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 1)
+
+                    self.visit(page, "sources")
+                    page.locator('summary[aria-label="About Garmin API budget"]').click()
+                    page.get_by_text(re.compile("At the hourly cap, syncing waits")).wait_for()
                     self.assertEqual(problems, [])
                 except Exception as e:
                     keep_evidence(page, f"{view} metric explanations", problems, e)

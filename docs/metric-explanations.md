@@ -9,6 +9,7 @@ Open **About** next to a reading to see what it measures and how to interpret hi
 | Recovery | Watch countdown, weekly intensity, hydration and recovery readings |
 | Workouts | Pace, time, distance, effort, zones, splits, recorded sensors and derived values |
 | Data | Garmin and Apple Health fields, nutrition, mobility, hearing, correlations and source table columns |
+| Sources | Garmin request budget, Apple Health import coverage, backup counts and storage |
 
 ## How to read a reference
 
@@ -26,6 +27,7 @@ Open **About** next to a reading to see what it measures and how to interpret hi
 | Steps and walking speed | Age-group step observations and a short clinical walking test in older adults, each with its study conditions. [Paluch et al.](https://pubmed.ncbi.nlm.nih.gov/35247352/), [Studenski et al.](https://pmc.ncbi.nlm.nih.gov/articles/PMC3080184/) |
 | One-minute heart-rate recovery | Threshold from a specific treadmill testing protocol. Compare your wearable results after workouts with similar efforts and cool-downs. [Cole et al.](https://pubmed.ncbi.nlm.nih.gov/10536127/) |
 | Hearing | Weekly adult sound exposure reference based on both level and time. [WHO–ITU standard](https://www.who.int/publications/i/item/9789241515276) |
-| Nutrition | Adult energy-share ranges and label Daily Values. The amount shown depends on the completeness of your food log. [National Academies](https://www.nationalacademies.org/read/27957/chapter/5), [FDA](https://www.fda.gov/food/nutrition-facts-label/daily-value-nutrition-and-supplement-facts-labels) |
+| Nutrition | Adult energy-share ranges, athlete protein guidance and label Daily Values. The amount shown depends on the completeness of your food log. [National Academies](https://www.nationalacademies.org/read/27957/chapter/5), [Thomas et al.](https://pubmed.ncbi.nlm.nih.gov/26891166/), [FDA](https://www.fda.gov/food/nutrition-facts-label/daily-value-nutrition-and-supplement-facts-labels) |
+| Garmin Sleep Score | The device's four score categories. [Garmin sleep tracking](https://support.garmin.com/en-US/?faq=mBRMf4ks7XAQ03qtsbI8J6) |
 
 The app uses the same explanation catalogue across pages. `baseline/dashboard/metric_evidence.py` links raw fields to an exact measurement and compatible units. Training definitions use the existing sport registry, including its methods, study populations and limitations. Recovery references use the preferences already stored in the local database. The explanations come from the local dashboard and their citations open only when clicked.

@@ -7,6 +7,7 @@ from baseline.training import metrics
 STEP_STUDY = ("Paluch et al., daily steps and mortality", "https://pubmed.ncbi.nlm.nih.gov/35247352/")
 ADULT_ACTIVITY = ("CDC adult physical activity", "https://www.cdc.gov/physical-activity-basics/guidelines/adults.html")
 GARMIN = ("Garmin Personal API", "https://developer.garmin.com/gc-developer-program/personal/swagger-docs/")
+GARMIN_SLEEP = ("Garmin sleep tracking and scores", "https://support.garmin.com/en-US/?faq=mBRMf4ks7XAQ03qtsbI8J6")
 APPLE = ("Apple HealthKit data types", "https://developer.apple.com/documentation/healthkit/data-types")
 APPLE_SUPPORT = ("Apple walking double support", "https://developer.apple.com/documentation/healthkit/hkquantitytypeidentifier/walkingdoublesupportpercentage")
 APPLE_STEADINESS = ("Apple walking steadiness", "https://developer.apple.com/documentation/healthkit/hkquantitytypeidentifier/applewalkingsteadiness")
@@ -15,6 +16,7 @@ GAIT = ("Studenski et al., gait speed in older adults", "https://pmc.ncbi.nlm.ni
 COLE = ("Cole et al., clinical treadmill recovery", "https://pubmed.ncbi.nlm.nih.gov/10536127/")
 MACROS = ("National Academies dietary reference ranges", "https://www.nationalacademies.org/read/27957/chapter/5")
 FDA_VALUES = ("FDA Nutrition Facts Daily Values", "https://www.fda.gov/food/nutrition-facts-label/daily-value-nutrition-and-supplement-facts-labels")
+SPORT_NUTRITION = ("Thomas et al., nutrition and athletic performance", "https://pubmed.ncbi.nlm.nih.gov/26891166/")
 SLEEP_STUDY = ("Phillips et al., sleep regularity", "https://doi.org/10.1038/s41598-017-03171-4")
 DEFAULT_REF = "Compare with your own readings under similar conditions. A universal target does not apply."
 DEVICE_LIMIT = "Devices, environments and recording coverage can affect the estimate."
@@ -22,6 +24,12 @@ DEVICE_LIMIT = "Devices, environments and recording coverage can affect the esti
 
 def guide(meaning, direction, reference=DEFAULT_REF, limitations=DEVICE_LIMIT, *sources) -> Explanation:
     return Explanation(meaning, direction, reference, limitations, sources)
+
+
+def daily_value(nutrient: str, amount: str) -> Explanation:
+    return guide(f"Logged intake of {nutrient} from food records.", "Higher means more was logged.",
+                 f"The US FDA label Daily Value is {amount}. It is a general nutrition labelling reference.",
+                 "The log can miss ingredients and meals. Individual intake needs can differ by life stage.", FDA_VALUES)
 
 
 HEALTH = {
@@ -169,9 +177,17 @@ MEASURES = {
                           "Higher means more time assigned to that stage. More of one stage is not automatically beneficial.",
                           "Compare sleep across several nights from the same device. Wearable stage percentages have no universal personal target.",
                           "Consumer sensors infer stages from indirect signals.", SLEEP_STUDY),
-    "regularity": guide("Sleep Regularity Index compares whether you're asleep or awake at the same clock time on consecutive days.",
-                       "A higher score indicates more consistent timing in the recorded periods.",
-                       "Compare across weeks with similar recording coverage. A universal personal target does not apply.",
+    "sleep_score": guide("Garmin's overall estimate of sleep quality using sleep duration and other overnight inputs.",
+                         "Higher scores reflect a more favourable night on Garmin's scale.",
+                         "Garmin's 0–100 scale labels 90–100 excellent, 80–89 good, 60–79 fair and below 60 poor.",
+                         "The categories describe the watch's estimates. The same sleep can be assessed differently by another device.", GARMIN_SLEEP),
+    "sleep_need": guide("Garmin's estimate of your sleep need for the night or its usual sleep-need baseline, as labelled.",
+                        "Higher means Garmin is suggesting more sleep or has a higher baseline estimate. Actual sleep duration is measured separately.",
+                        "Use your current Garmin recommendation and compare it with your recorded sleep over several nights.",
+                        "Recommendations depend on supported device features and available history.", GARMIN_SLEEP),
+    "regularity": guide("Sleep Regularity Index compares whether you're in the same state at the same clock time on consecutive days. When only time in bed is available, Baseline uses time in and out of bed.",
+                       "A higher score indicates more consistent timing for the recorded state.",
+                       "The index runs from −100 to 100. Compare weeks with the same measurement basis and similar recording coverage.",
                        "Long gaps, naps and irregular shift schedules can affect the measurement.", SLEEP_STUDY),
     "hrv_variation": guide("The spread of log-transformed HRV readings in the week, divided by their mean on that scale.",
                            "Higher means more day-to-day variation. Compare only values measured using the same source and method.",
@@ -224,16 +240,37 @@ MEASURES = {
                          "Higher means more was logged. Missing meals and serving estimates change the comparison.",
                          "An appropriate intake depends on the nutrient, life stage and overall diet.",
                          "Logged amounts describe recorded intake, and can differ from actual intake.", MACROS),
+    "protein": guide("Protein from the foods logged, in grams.", "Higher means more protein was logged.",
+                     "The sports nutrition position statement gives 1.2–2.0 g per kg of body mass per day as a typical range for athletes.",
+                     "Needs depend on training and nutrition context. This is an athlete reference and the food log can be incomplete.", SPORT_NUTRITION),
     "sodium": guide("Sodium from the foods logged, in milligrams.", "Higher means more sodium was logged.",
                     "The US FDA label Daily Value is 2,300 mg as an upper reference for general nutrition labelling.",
                     "The log can miss ingredients and meals. Individual needs and clinical guidance may differ.", FDA_VALUES),
     "fibre": guide("Dietary fibre from the foods logged, in grams.", "Higher means more fibre was logged.",
                    "The US FDA label Daily Value is 28 g for a 2,000 kcal reference diet.",
                    "The Daily Value describes the label reference. Food logs can be incomplete.", FDA_VALUES),
+    "saturated_fat": daily_value("saturated fat", "20 g"),
+    "cholesterol": daily_value("cholesterol", "300 mg"),
+    "potassium": daily_value("potassium", "4,700 mg"),
+    "calcium": daily_value("calcium", "1,300 mg"),
+    "iron": daily_value("iron", "18 mg"),
+    "vitamin_c": daily_value("vitamin C", "90 mg"),
     "statistics": guide("Statistics summarise the recorded values in the displayed period.",
                         "The mean averages the observations, the median is the middle value and the 25th–75th percentiles span the middle half.",
                         "Highest, lowest and percentile values describe the selected recordings.",
                         "Missing days are tracked in coverage. An incomplete interval can change the distribution."),
+    "api_budget": guide("Requests used in the current hourly window, the configured hourly cap and the paced requests per minute.",
+                        "A high count uses more of the remaining budget. At the hourly cap, syncing waits for the next window.",
+                        "The displayed caps are the app's settings. Pacing can slow temporarily after Garmin asks the app to back off.",
+                        "The request count describes sync traffic. It does not measure how many health readings were found.", GARMIN),
+    "import_age": guide("Days represented by the Apple Health import and time since the newest recorded day.",
+                        "More days means broader imported coverage. A higher age means the latest imported day is farther in the past.",
+                        "Use the displayed first and last dates to check which part of your history is present.",
+                        "Each imported day may contain a different mix of readings."),
+    "backup_storage": guide("The count and combined size of database copies kept by Baseline.",
+                            "More copies provide more restore points and can take more disk space. A recent copy captures more recent changes.",
+                            "The backup settings determine how many automatic copies are kept. The off-machine mirror is counted separately.",
+                            "Counts and sizes describe saved copies. Check the copy date for the restore point you need."),
     "run_gap": guide("Longest sequence of elapsed days in the displayed week without a logged included run.",
                      "Higher means a longer gap in the log. It can reflect rest, other activities or missing workouts."),
     "long_run_share": guide("The longest outdoor run divided by total outdoor running distance in that week.",
@@ -261,23 +298,28 @@ FIELD_KEYS = {
     "hk.EnvironmentalAudioExposure": ("audio", ("dBASPL", "dB")),
     "hk.HeadphoneAudioExposure.hours": ("sound_time", "h"),
     "hk.EnvironmentalAudioExposure.hours": ("sound_time", "h"),
-    "hk.DietaryProtein": ("food_intake", "g"),
+    "hk.DietaryProtein": ("protein", "g"),
     "hk.DietaryCarbohydrates": ("food_intake", "g"),
     "hk.DietaryFatTotal": ("food_intake", "g"),
-    "hk.DietaryFatSaturated": ("food_intake", "g"),
+    "hk.DietaryFatSaturated": ("saturated_fat", "g"),
     "hk.DietaryFatMonounsaturated": ("food_intake", "g"),
     "hk.DietaryFatPolyunsaturated": ("food_intake", "g"),
     "hk.DietarySugar": ("food_intake", "g"),
-    "hk.DietaryCholesterol": ("food_intake", "mg"),
-    "hk.DietaryPotassium": ("food_intake", "mg"),
-    "hk.DietaryCalcium": ("food_intake", "mg"),
-    "hk.DietaryIron": ("food_intake", "mg"),
-    "hk.DietaryVitaminC": ("food_intake", "mg"),
+    "hk.DietaryCholesterol": ("cholesterol", "mg"),
+    "hk.DietaryPotassium": ("potassium", "mg"),
+    "hk.DietaryCalcium": ("calcium", "mg"),
+    "hk.DietaryIron": ("iron", "mg"),
+    "hk.DietaryVitaminC": ("vitamin_c", "mg"),
     "hk.DietaryEnergyConsumed": ("food_intake", "kcal"),
     "hk.DietarySodium": ("sodium", "mg"),
     "hk.DietaryFiber": ("fibre", "g"),
     "hk.DietaryWater": ("hydration", ("mL", "L", "fl_oz_us", "fl_oz_imp")),
     "dailySleepDTO.sleepTimeSeconds": ("sleep_seconds", "s"),
+    "sleepTimeSeconds": ("sleep_seconds", "s"),
+    "dailySleepDTO.sleepScores.overall.value": ("sleep_score", ""),
+    "sleepScores.overall.value": ("sleep_score", ""),
+    "dailySleepDTO.sleepNeed.actual": ("sleep_need", "s"),
+    "dailySleepDTO.sleepNeed.baseline": ("sleep_need", "s"),
     "restingHeartRate": ("resting_hr", "bpm"),
     "heartRate.restingValue": ("resting_hr", "bpm"),
     "hrvSummary.lastNightAvg": ("hrv", "ms"),
