@@ -266,6 +266,29 @@ class ApiTest(unittest.TestCase):
                           and row["date"] == summary["date"] and d["zone"] == 0)
         self.assertEqual(missing["value"], "")
 
+    def test_metric_guide_reads_optional_profile_without_creating_storage(self):
+        from recovery_samples import add_recovery_days  # noqa: PLC0415
+
+        srv = LiveServer(None)
+        self.addCleanup(srv.stop)
+        path = "/api/metric-guide"
+        empty = self.get(path, base=srv.base)
+        self.assertFalse(srv.db.exists(), "reading the guide should not create a database")
+        self.assertNotIn("BMI of", empty["health"]["weight"]["reference"])
+        self.assertIn("7–9 hours", empty["health"]["sleep_seconds"]["reference"])
+        self.assertEqual(empty["fields"]["hk.WalkingSpeed"], ["walking_speed", "m/s"])
+        self.assertIn("method", empty["sport"]["running/pace"])
+        score = self.get("/api/metric?field=dailySleepDTO.sleepScores.overall.value")
+        self.assertEqual(score["latest_source"], "garmin")
+
+        status, saved = self.post("/api/recovery", b'{"age": 65, "height_cm": 180}', server=srv)
+        self.assertEqual(status, 200, saved)
+        add_recovery_days(srv.db, date.fromisoformat(saved["today"]))
+        guide = self.get(path, base=srv.base)
+        self.assertIn("7–8 hours", guide["health"]["sleep_seconds"]["reference"])
+        self.assertIn("BMI of 22.2", guide["health"]["weight"]["reference"])
+        self.assertEqual(guide["health"]["hydration"], self.get("/api/recovery", base=srv.base)["explanations"]["hydration"])
+
     def test_recovery_empty_settings_readings_and_csv(self):
         from recovery_samples import add_recovery_days  # noqa: PLC0415
 

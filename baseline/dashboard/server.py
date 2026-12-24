@@ -449,6 +449,7 @@ def metric_detail(conn, name: str | None, days: int | None, field: str | None = 
     out = {**head, "found": True, "points": points,
            "latest": points[-1]["value"] if points else rows[-1][1],
            "latest_date": rows[-1][0],
+           "latest_source": rows[-1][2],
            "stale_days": (today - date.fromisoformat(rows[-1][0])).days,
            "total_days": len(rows), "first_date": rows[0][0], "window_days": days,
            "by_source": [], "fields_used": [],
