@@ -61,7 +61,8 @@ class ApiTest(unittest.TestCase):
 
     # -- reads ---------------------------------------------------------------
     def test_page_and_assets(self):
-        for p in ("/", "/static/lib.js", "/static/views.js", "/static/training.js", "/static/pages.js", "/static/app.js"):
+        for p in ("/", "/static/lib.js", "/static/views.js", "/static/running-trends.js", "/static/training.js",
+                  "/static/pages.js", "/static/app.js"):
             with urllib.request.urlopen(self.base + p, timeout=5) as r:
                 self.assertEqual(r.status, 200, p)
                 self.assertGreater(len(r.read()), 500, p)
