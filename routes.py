@@ -208,7 +208,7 @@ def read_fit(data: bytes) -> dict:
     import fitdecode  # imported lazily so GPX-only use needs no extra package
 
     semicircle = 180.0 / 2 ** 31
-    points, lengths, pauses, session = [], [], [], {}
+    points, lengths, pauses, session, watch_zones = [], [], [], {}, []
     sport, sessions, meter, stopped = None, 0, None, None
     with fitdecode.FitReader(io.BytesIO(data)) as fit:
         for frame in fit:
@@ -233,6 +233,17 @@ def read_fit(data: bytes) -> dict:
                 sessions += 1
                 if sessions == 1:
                     session = {k: get(k) for k in ("sport", "sub_sport", "pool_length", "pool_length_unit")}
+            elif frame.name == "time_in_zone" and get("reference_mesg") == "session":
+                high, seconds = get("hr_zone_high_boundary"), get("time_in_hr_zone")
+                # Garmin gives six boundaries and time below zone 1, in zones
+                # 1–5, and (when present) above its highest boundary.
+                if (isinstance(high, tuple) and len(high) == 6
+                        and all(type(v) is int and v > 0 for v in high)
+                        and all(a < b for a, b in zip(high, high[1:]))
+                        and isinstance(seconds, tuple) and len(seconds) in (6, 7)
+                        and all(isinstance(v, (int, float)) and math.isfinite(v) and v >= 0 for v in seconds)
+                        and sum(seconds) > 0):
+                    watch_zones.append({"high": list(high), "seconds": list(seconds), "method": get("hr_calc_type")})
             elif frame.name == "event" and str(get("event")) == "timer":
                 kind, at = str(get("event_type")), when("timestamp")
                 if kind.startswith("stop") and at is not None and stopped is None:
@@ -273,6 +284,8 @@ def read_fit(data: bytes) -> dict:
             if get("distance") is not None:
                 p["dist"] = get("distance")
             points.append(p)
+    if sessions == 1 and len(watch_zones) == 1:
+        session["watch_hr_zones"] = watch_zones[0]
     # Running cadence in FIT counts one foot (strides per minute); show steps.
     if sport in ("running", "walking", "hiking", "training"):
         for p in points:

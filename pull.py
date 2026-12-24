@@ -1043,6 +1043,42 @@ def leg_of(conn, activity_id: int) -> tuple[int, float, float] | None:
         return None
 
 
+def activity_file(blob: bytes) -> tuple[str, bytes] | None:
+    """The activity file itself, whether Garmin sent it inside a ZIP or directly."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(blob)) as z:
+            member = next((m for m in z.namelist() if m.lower().endswith((".fit", ".gpx", ".tcx"))), None)
+            return (member, z.read(member)) if member else None
+    except zipfile.BadZipFile:
+        return f"activity.{kind_of(blob)}", blob
+
+
+def whole_race(points: list[dict], leg: tuple[int, float, float] | None) -> bool:
+    if not leg:
+        return False
+    times = [p["t"] for p in points if p.get("t") is not None]
+    return bool(times and (min(times) < leg[1] - training.EDGE or max(times) > leg[2] + training.EDGE))
+
+
+def kept_watch_hr_zones(conn, activity_id: int) -> dict | None:
+    """Read the watch's zone data from recordings saved before the app kept it."""
+    blob = kept_original(conn, activity_id)
+    if not blob:
+        return None
+    try:
+        file = activity_file(blob)
+        if not file or not file[0].lower().endswith(".fit"):
+            return None
+        fit = routes.read_fit(file[1])
+        watch = fit["session"].get("watch_hr_zones")
+        if not watch or whole_race(fit["points"], leg_of(conn, activity_id)):
+            return None
+        points = sorted((p for p in fit["points"] if p.get("t") is not None), key=lambda p: p["t"])
+        return {**watch, "samples": analysis.watch_zone_metrics(points, analysis.timer_times(points, fit["pauses"]), watch["high"])}
+    except Exception:  # noqa: BLE001 - an unreadable original must not hide the Garmin summary or samples
+        return None
+
+
 def read_download(activity_id: int, blob: bytes, leg: tuple[int, float, float] | None = None,
                   ) -> tuple[dict | None, dict | None, str | None]:
     """(map and track, sensor analysis, file name) from a downloaded activity.
@@ -1050,10 +1086,6 @@ def read_download(activity_id: int, blob: bytes, leg: tuple[int, float, float] |
 
     Garmin might send the whole race's file for one of its legs. Then only the
     heart rate during that leg is used, because it means the same in any sport."""
-    def whole_race(points: list[dict]) -> bool:
-        times = [p["t"] for p in points if p.get("t") is not None]
-        return bool(leg and times) and (min(times) < leg[1] - training.EDGE or max(times) > leg[2] + training.EDGE)
-
     def read(name: str, data: bytes):
         if name.lower().endswith(".gpx"):
             fit = {"points": routes.parse_gpx(data), "pauses": None, "sports": 1}
@@ -1062,7 +1094,7 @@ def read_download(activity_id: int, blob: bytes, leg: tuple[int, float, float] |
             fit = {"points": points, "pauses": None, "sports": sports}
         else:
             fit = routes.read_fit(data)
-        if whole_race(fit["points"]):
+        if whole_race(fit["points"], leg):
             during = [{"t": p["t"], "hr": p.get("hr")} for p in fit["points"] if p.get("t") is not None and leg[1] <= p["t"] <= leg[2]]
             return None, analysis.analyse(during, pauses=fit["pauses"]), name
         if "session" not in fit:
@@ -1072,12 +1104,8 @@ def read_download(activity_id: int, blob: bytes, leg: tuple[int, float, float] |
         return routes.process_track(fit["points"], fit["pauses"]), result, name
 
     try:
-        try:
-            with zipfile.ZipFile(io.BytesIO(blob)) as z:
-                member = next((m for m in z.namelist() if m.lower().endswith((".fit", ".gpx", ".tcx"))), None)
-                return read(member, z.read(member)) if member else (None, None, None)
-        except zipfile.BadZipFile:
-            return read(f"activity.{kind_of(blob)}", blob)      # some downloads aren't zipped
+        file = activity_file(blob)
+        return read(*file) if file else (None, None, None)
     except Exception as exc:  # noqa: BLE001 - logged, never fatal
         LOG.warning("route %s unreadable: %s", activity_id, exc)
         return None, None, None

@@ -243,3 +243,14 @@ made all 28 kinds of request, but that didn't mean it got all the data. All are 
 | Food and water was listed with no meals or water logged: Garmin's reply for each day had only its date and clocks | Topics count only days with something to show |
 | Lists that only name the columns of Garmin's readings were shown as tables | They label the readings instead |
 | Hourly SpO₂ readings weren't shown anywhere | Shown with their trend. Columns Garmin leaves empty are hidden |
+
+### Garmin watch zones
+
+Earlier workout charts always reclassified samples against the current profile.
+A workout's original FIT can include the watch's own thresholds and time in each
+zone, which can differ from its current profile. Synthetic FIT tests check that
+workout-specific thresholds and times survive later profile changes, only a
+single-session zone message is used, and Garmin summary times work without
+inventing BPM limits. The paired-sample tests cover pauses, missing heart rate,
+zero power and distance, and the limits of compact 15-second data. The API and
+browser tests cover the workout and Sources views and labelled CSV export.

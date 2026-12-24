@@ -3,7 +3,7 @@
    session) · Data (curiosity) · Sources (setup, kept out of the way). */
 (function () {
 const { html, useState, useEffect, useMemo, useRef, useWidth, nf, dur, clock, ago, dayLabel, isoDay, mondayOf, timeOf, pretty, esc,
-  metaOf, fmtVal, unitOf, CountUp, useFetch, postJson, kmOrMiles, paceText, unitsNow, MILE, press, Readout, Icon, Badge, Dial, RangeBar, Sparkline, LineChart,
+  metaOf, fmtVal, unitOf, CountUp, useFetch, postJson, kmOrMiles, paceText, unitsNow, MILE, show: formatTraining, press, Readout, Icon, Badge, Dial, RangeBar, Sparkline, LineChart,
   Bars, Donut, typeColor, typeIcon, RouteThumb, RouteMap, MapModal, Skel, Delta, SourceChip } = window.H;
 
 const BODY = ["sleep_seconds", "hrv", "resting_hr", "walking_hr", "respiration", "vo2max", "body_battery", "stress", "spo2", "weight"];
@@ -551,7 +551,80 @@ function Matched({ w, nav }) {
 }
 
 const ZONE_COLOR = ["var(--ash)", "var(--c-lightblue)", "var(--c-blue)", "var(--c-green)",
-                    "color-mix(in srgb, var(--c-red) 62%, var(--surface))", "var(--c-red)"];
+                    "color-mix(in srgb, var(--c-red) 62%, var(--surface))", "var(--c-red)", "var(--c-red)"];
+
+function zoneRange({ zone, from, to }) {
+  if (from != null && to != null) return `${nf(from)}–${nf(to)} bpm`;
+  if (from != null) return zone === 6 ? `Above ${nf(from)} bpm` : `${nf(from)} bpm and up`;
+  return to != null ? `Below ${nf(to)} bpm` : null;
+}
+
+function ZoneSamples({ samples: m, sport, type }) {
+  const swim = sport === "swimming";
+  const onFoot = sport === "running" || /walk|hik/.test(type || "");
+  const cadenceUnit = sport === "cycling" ? "rpm" : onFoot ? "steps/min" : "per min";
+  const readings = [
+    ["Distance", m.distance_m, v => swim ? `${nf(v, 1)} m` : kmOrMiles(v, 2)],
+    ["Share of matched distance", m.distance_share_pct, v => `${nf(v, 1)}%`],
+    ["Average pace", (swim || onFoot) ? m.pace_s_per_km : null, v => swim ? formatTraining("pace_100", v / 10) : paceText(v)],
+    ["Average speed", !swim && !onFoot ? m.speed_mps : null, v => formatTraining("speed", v)],
+    ["Average HR", m.avg_hr, v => `${nf(v, 1)} bpm`],
+    ["Peak HR", m.max_hr, v => `${nf(v)} bpm`],
+    ["Average cadence", m.avg_cadence, v => `${nf(v, 1)} ${cadenceUnit}`],
+    ["Average power", m.avg_power_w, v => `${nf(v, 1)} W`],
+    ["Mechanical work", m.work_kj, v => `${nf(v, 1)} kJ`],
+    ["Metres per beat", m.metres_per_beat, v => `${nf(v, 2)} m/beat`],
+    ["Power per bpm", m.watts_per_bpm, v => `${nf(v, 2)} W/bpm`],
+    ["Elevation gain", m.gain_m, v => formatTraining("climb", v)],
+    ["Elevation loss", m.loss_m, v => formatTraining("climb", v)],
+    ["Average stride", m.avg_stride_m, v => `${nf(v, 2)} m`],
+    ["Average ground contact", m.avg_ground_contact_ms, v => `${nf(v, 1)} ms`],
+    ["Average vertical oscillation", m.avg_vertical_oscillation_cm, v => `${nf(v, 1)} cm`],
+  ].filter(([, value]) => Number.isFinite(value));
+  const coverage = [m.sample_s != null && `${dur(m.sample_s)} of paired samples`,
+                    m.distance_sample_s != null && `distance matched for ${dur(m.distance_sample_s)}`].filter(Boolean);
+  return html`<div style=${{ padding: "10px 12px", background: "var(--surface-2)", borderRadius: "var(--r-md)", marginTop: "8px" }}>
+    <dl style=${{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(105px, 1fr))", gap: "8px 12px", margin: 0 }}>
+      ${readings.map(([label, value, format]) => html`<div key=${label}>
+        <dt class="muted" style=${{ fontSize: "11.5px" }}>${label}</dt>
+        <dd class="num" style=${{ margin: 0, fontWeight: 650, fontSize: "13px" }}>${format(value)}</dd></div>`)}
+    </dl>
+    ${coverage.length > 0 && html`<div class="muted" style=${{ fontSize: "11.5px", marginTop: "6px" }}>${coverage.join(" · ")}</div>`}
+  </div>`;
+}
+
+function WorkoutZones({ zones, sport, type }) {
+  const sourceNote = zones.origin === "garmin_watch" ? "Time and BPM cut-offs saved with this workout."
+    : zones.origin === "garmin_summary" ? "Garmin reported time per zone. Historical BPM cut-offs are unavailable."
+    : "Time estimated from workout heart-rate samples using these zone cut-offs.";
+  return html`<section class="card pad rise" aria-label="Workout heart-rate zones">
+    <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: "4px 8px" }}>
+      <h2 class="label" style=${{ margin: 0 }}>Heart-rate zones</h2>
+      <span class="muted num" style=${{ fontSize: "12.5px" }}>${`${hms(zones.total_s)} in shown zones`}</span>
+    </div>
+    <div class="muted" style=${{ fontSize: "12.5px", marginTop: "6px", lineHeight: 1.45 }}>
+      <b>${[zones.source, zones.method].filter(Boolean).join(" · ")}</b>${". "}${sourceNote}
+    </div>
+    ${zones.sample_basis && html`<div class="muted" style=${{ fontSize: "12.5px", marginTop: "8px", lineHeight: 1.45 }}>
+      <b>Cross-engineered metrics</b>${` use ${zones.sample_basis} matched to heart rate. Sample coverage can differ from time in each zone.`}
+    </div>`}
+    <ul style=${{ display: "grid", gap: "14px", padding: 0, margin: "14px 0 0", listStyle: "none" }}>
+      ${[...zones.zones].reverse().map(z => {
+        const range = zoneRange(z);
+        return html`<li key=${z.zone}>
+          <div style=${{ display: "flex", justifyContent: "space-between", fontSize: "13px", gap: "8px", flexWrap: "wrap" }}>
+            <span><b>${z.name}</b>${range && html`<span class="muted">${" · "}${range}</span>`}</span>
+            <span class="num"><b>${hms(z.seconds)}</b><span class="muted">${` · ${z.pct}%`}</span></span>
+          </div>
+          <div aria-hidden="true" style=${{ height: "8px", borderRadius: "5px", background: "var(--surface-2)", marginTop: "5px", overflow: "hidden" }}>
+            <div style=${{ height: "100%", width: `${z.pct}%`, background: ZONE_COLOR[z.zone], borderRadius: "5px", transition: "width .9s var(--ease)" }}></div>
+          </div>
+          ${z.cross_engineered && html`<${ZoneSamples} samples=${z.cross_engineered} sport=${sport} type=${type}/>`}
+        </li>`;
+      })}
+    </ul>
+  </section>`;
+}
 
 function download(name, text, type) {
   const url = URL.createObjectURL(new Blob([text], { type }));
@@ -705,19 +778,7 @@ function Workout({ id, nav }) {
           })}
           <div class="dim" style=${{ fontSize: "11.5px", padding: "10px 18px 14px" }}>${`Fastest stretch of each distance inside this run, by elapsed time like a race clock, ranked against your other ${sessions(w.type)} with GPS. Tap one to see where it was.`}</div></div>`}
 
-        ${active === "zones" && w.zones && html`<div class="card pad rise">
-          <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}><span class="label">Heart-rate zones</span>
-            <span class="muted num" style=${{ fontSize: "12.5px" }}>${hms(w.zones.total_s)}</span></div>
-          <div style=${{ display: "grid", gap: "12px", marginTop: "14px" }}>
-            ${[...w.zones.zones].reverse().map(z => html`<div key=${z.zone}>
-              <div style=${{ display: "flex", justifyContent: "space-between", fontSize: "13px", gap: "8px" }}>
-                <span><b>${z.name}</b><span class="dim">${z.from != null ? `  ${z.from}–${z.to || ""} bpm` : `  under ${z.to} bpm`}</span></span>
-                <span class="num"><b>${hms(z.seconds)}</b><span class="dim">${`  ${z.pct}%`}</span></span></div>
-              <div style=${{ height: "10px", borderRadius: "5px", background: "var(--surface-2)", marginTop: "5px", overflow: "hidden" }}>
-                <div style=${{ height: "100%", width: `${z.pct}%`, background: ZONE_COLOR[z.zone], borderRadius: "5px", transition: "width .9s var(--ease)" }}></div></div>
-            </div>`)}
-          </div>
-          <div class="dim" style=${{ fontSize: "11.5px", marginTop: "14px" }}>${`Zones: ${w.zones.source}. Time is from every heart-rate sample in this workout.`}</div></div>`}
+        ${active === "zones" && w.zones && html`<${WorkoutZones} zones=${w.zones} sport=${w.sport || window.H.sportOf(w.type)} type=${w.type}/>`}
 
         ${active === "analysis" && r?.series && html`<div>
           <div style=${{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "10px", flexWrap: "wrap" }}>
@@ -1059,7 +1120,7 @@ function Sources({ state, log, onUnits, onImport, onBackup, onUpload, onSettings
       </div>
     </div>
 
-    <${window.Training.TrainingSettings} onUnits=${onUnits}/>
+    <${window.Training.TrainingSettings} onUnits=${onUnits} syncFinished=${state.sync?.finished_at}/>
     <${OlderData} keyPresent=${state.key_present} running=${running} trigger=${state.sync?.trigger}/>
     <${RedoWorkouts} r=${state.redo} keyPresent=${state.key_present} running=${running}/>
     <div class="section"><h2>Backups</h2><span class="dim" style=${{ fontSize: "12.5px" }}>${bk.count ? `${bk.count} kept · ${nf(bk.mb, 1)} MB` : "none yet"}</span></div>

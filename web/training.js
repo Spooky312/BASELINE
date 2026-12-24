@@ -282,12 +282,35 @@ function TrainingMetric({ arg, query, nav }) {
     </div></div>`;
 }
 
-/* Units, and the maximum heart rate for each sport. */
-function TrainingSettings({ onUnits }) {
+function GarminZoneProfiles({ profiles }) {
+  return html`<section aria-labelledby="garmin-zone-profiles">
+    <h3 id="garmin-zone-profiles" style=${{ fontSize: "15px", margin: 0 }}>Garmin heart-rate zones</h3>
+    <div class="muted" style=${{ fontSize: "13px", lineHeight: 1.5, marginTop: "4px" }}>
+      ${profiles.length ? "Current zone starts in bpm." : "No Garmin zone profiles synced yet."}${" "}
+      Sync your watch with Garmin Connect, then sync Baseline to refresh these settings.
+    </div>
+    ${profiles.map(profile => html`<div key=${profile.sport} style=${{ borderTop: "1px solid var(--outline)", paddingTop: "8px", marginTop: "10px" }}>
+      <div style=${{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "4px 10px" }}>
+        <h4 style=${{ fontSize: "13.5px", margin: 0 }}>${pretty(profile.sport)}</h4>
+        <span class="muted" style=${{ fontSize: "12px" }}>${[profile.method, profile.max_hr != null && `Max ${nf(profile.max_hr)} bpm`].filter(Boolean).join(" · ")}</span>
+      </div>
+      <dl style=${{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: "4px", margin: "7px 0 0" }}>
+        ${profile.floors.map((floor, i) => html`<div key=${i}>
+          <dt class="muted" style=${{ fontSize: "11.5px" }}>${`Zone ${i + 1}`}</dt>
+          <dd class="num" style=${{ margin: 0, fontWeight: 650, fontSize: "13px" }}>${nf(floor)}</dd></div>`)}
+      </dl>
+    </div>`)}
+  </section>`;
+}
+
+/* Units, maximum heart rate and the profiles synced from Garmin Connect. */
+function TrainingSettings({ onUnits, syncFinished }) {
   const [version, setVersion] = useState(0);
-  const { data } = useFetch(`/api/training-settings?v=${version}`);
+  const { data } = useFetch(`/api/training-settings?v=${version}&sync=${encodeURIComponent(syncFinished || "")}`);
   const [draft, setDraft] = useState({});
   const [message, setMessage] = useState(null);
+  if (data?.error === "no database yet") return html`<div><div class="section"><h2>Training</h2></div>
+    <div class="card pad"><${GarminZoneProfiles} profiles=${[]}/></div></div>`;
   if (!data || data.error) return null;
   const save = async body => {
     setMessage(null);
@@ -312,6 +335,9 @@ function TrainingSettings({ onUnits }) {
     <button class="btn sm primary" style=${{ marginTop: "12px" }} disabled=${!Object.keys(draft).length}
       onClick=${() => save({ max_hr: Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, v === "" ? null : Number(v)])) })}>Save heart rates</button>
     ${message && html`<div role="status" class="muted" style=${{ fontSize: "13px", marginTop: "8px" }}>${message}</div>`}
+    <div style=${{ borderTop: "1px solid var(--outline)", marginTop: "16px", paddingTop: "14px" }}>
+      <${GarminZoneProfiles} profiles=${data.garmin_zones || []}/>
+    </div>
   </div></div>`;
 }
 

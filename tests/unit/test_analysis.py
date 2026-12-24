@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import json
 import sys
 import unittest
 import zipfile
@@ -257,6 +258,77 @@ class Storing(DatabaseTest):
         analysis.store(self.conn, 1, "garmin", None, None, "2099-01-03")
         got = analysis.load(self.conn, 1)
         self.assertEqual((got["hr_hist"], got["power"], got["calc_version"]), ({"150": 60}, None, analysis.CALC_VERSION))
+
+
+class WatchZones(DatabaseTest):
+    TIMES = (5, 80, 90, 30, 0, 7, 2)
+    HIGH = (100, 120, 140, 158, 184, 200)
+
+    def fit(self, *, ref=18, high=HIGH, times=TIMES, extra=()):
+        return fw.fit(*fw.records(40, heart_rate=150), fw.session(fw.RUNNING),
+                      ("time_in_zone", {"reference_mesg": ref, "time_in_hr_zone": times,
+                                        "hr_zone_high_boundary": high, "hr_calc_type": 3}), *extra)
+
+    def workout(self, payload=None):
+        pull.upsert_activity(self.conn, 41, {"source": "garmin", "type": "running", "name": "Synthetic run",
+                                            "start_time_local": "2026-03-01 07:00:00", "duration_s": 214,
+                                            "payload": json.dumps(payload or {})}, pull.now_iso())
+
+    def test_kept_fit_preserves_the_watch_zones_after_connect_changes(self):
+        self.workout({f"hrTimeInZone_{i}": i for i in range(1, 6)})
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("synthetic.fit", self.fit())
+        pull.keep_original(self.conn, 41, archive.getvalue())
+        pull.upsert_raw(self.conn, "heart_rate_zones", "static", [{"sport": "RUNNING", "maxHeartRateUsed": 200,
+                        **{f"zone{i}Floor": 100 + i * 5 for i in range(1, 6)}}], pull.now_iso())
+        zones = server.workout_detail(self.conn, 41)["zones"]
+        self.assertEqual(zones["origin"], "garmin_watch")
+        self.assertEqual(zones["method"], "Lactate threshold")
+        self.assertEqual([z["seconds"] for z in zones["zones"]], list(self.TIMES))
+        self.assertEqual([(z["from"], z["to"]) for z in zones["zones"]],
+                         [(None, 100), (100, 120), (120, 140), (140, 158), (158, 184), (184, 200), (200, None)])
+        self.assertEqual(server.zone_floors(self.conn)[0], [105, 110, 115, 120, 125])
+
+    def test_new_fit_keeps_session_zone_metadata_in_analysis(self):
+        _, result, _ = pull.read_download(41, self.fit())
+        self.assertEqual(result["info"]["watch_hr_zones"]["seconds"], list(self.TIMES))
+        self.assertEqual(result["info"]["watch_hr_zones"]["high"], list(self.HIGH))
+        for data in (self.fit(ref=19), self.fit(high=(100, 120, 120, 158, 184, 200)),
+                     self.fit(times=(0, 0, 0, 0, 0, 0, 0)), self.fit(extra=(fw.session(fw.CYCLING),))):
+            self.assertIsNone(routes.read_fit(data)["session"].get("watch_hr_zones"))
+
+    def test_sample_metrics_use_paired_intervals_and_preserve_zero_watts(self):
+        pts = [{"t": t, "hr": hr, "dist": metres, "power": watts} for t, hr, metres, watts in (
+            (0, 110, 0, 100), (5, 110, 20, 100), (10, 150, 45, 200), (60, 200, 10000, 400),
+            (65, None, 10025, 200), (70, 110, 10025, 0), (75, 200, 10050, 300),
+        )]
+        clock = analysis.timer_times(pts, [(10, 60)])
+        zones = analysis.watch_zone_metrics(pts, clock, list(self.HIGH))
+        self.assertEqual(set(zones), {"1", "3", "5"})
+        easy = zones["1"]
+        self.assertEqual((easy["sample_s"], easy["distance_m"], easy["speed_mps"], easy["pace_s_per_km"]), (10, 20, 2, 500))
+        self.assertEqual((easy["avg_power_w"], easy["work_kj"], easy["watts_per_bpm"]), (50, 0.5, 0.455))
+        self.assertEqual((easy["distance_share_pct"], easy["metres_per_beat"]), (28.6, 1.091))
+        self.assertEqual(sum(z["distance_m"] for z in zones.values()), 70)
+        self.assertNotIn("gain_m", easy)
+
+    def test_compact_samples_cannot_show_peak_heart_rate_or_total_work(self):
+        got = analysis.grid_zone_metrics({"secs": [15, 15, 0], "hr": [120, None, 160], "speed": [3, 4, 5],
+                                          "power": [0, 250, 500]}, [100, 120, 140, 160, 180])
+        self.assertEqual(set(got), {"2"})
+        self.assertEqual((got["2"]["distance_m"], got["2"]["avg_power_w"]), (45, 0))
+        self.assertNotIn("max_hr", got["2"])
+        self.assertNotIn("work_kj", got["2"])
+
+    def test_garmin_summary_shows_native_times_without_guessed_limits(self):
+        self.workout({f"hrTimeInZone_{i}": i * 10 for i in range(1, 6)})
+        zones = server.workout_detail(self.conn, 41)["zones"]
+        self.assertEqual(zones["origin"], "garmin_summary")
+        self.assertEqual([z["seconds"] for z in zones["zones"]], [10, 20, 30, 40, 50])
+        self.assertTrue(all(z["from"] is None and z["to"] is None for z in zones["zones"]))
+        self.workout({"hrTimeInZone_1": 0, "hrTimeInZone_2": 0})
+        self.assertIsNone(server.workout_detail(self.conn, 41)["zones"])
 
 
 class RedoingOldWorkouts(DatabaseTest):

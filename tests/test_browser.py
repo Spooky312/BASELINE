@@ -171,6 +171,39 @@ class BrowserTest(unittest.TestCase):
         finally:
             ctx.close()
 
+    def test_garmin_watch_zone_display(self):
+        from make_fixture import WATCH_ZONE_WORKOUT_ID, add_watch_zone_workouts  # noqa: PLC0415
+
+        watch_server = LiveServer(None)
+        self.addCleanup(watch_server.stop)
+        add_watch_zone_workouts(watch_server.db)
+        for view, viewport, scheme in VIEWS:
+            with self.subTest(view=view):
+                ctx, page, problems = self.open(viewport, scheme)
+                try:
+                    page.goto(f"{watch_server.base}/#/workout/{WATCH_ZONE_WORKOUT_ID}")
+                    page.get_by_role("tab", name="Zones", exact=True).press("Enter")
+                    zones = page.get_by_role("region", name="Workout heart-rate zones")
+                    zones.get_by_text("Garmin watch recording · Lactate threshold", exact=True).wait_for()
+                    zones.get_by_text("Cross-engineered metrics", exact=True).wait_for()
+                    zone = zones.get_by_role("listitem").filter(has_text="Zone 2")
+                    zone.get_by_text("118–142 bpm").wait_for()
+                    zone.get_by_text("Distance", exact=True).wait_for()
+                    zone.get_by_text("0.21 km", exact=True).wait_for()
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 1)
+
+                    page.goto(f"{watch_server.base}/#/sources")
+                    page.get_by_role("heading", name="Garmin heart-rate zones").wait_for()
+                    page.get_by_role("heading", name="Running", exact=True).wait_for()
+                    page.get_by_text("Maximum heart rate · Max 210 bpm", exact=True).wait_for()
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 1)
+                    self.assertEqual(problems, [])
+                except Exception as e:
+                    keep_evidence(page, f"{view} Garmin watch zones", problems, e)
+                    raise
+                finally:
+                    ctx.close()
+
 
 # Chart text that runs past the edge of its chart, so part of it can't be read.
 CUT_OFF = """els => els.filter(e => {
@@ -182,7 +215,7 @@ class PeopleTest(BrowserTest):
     """Trends for made-up people (tests/people.py), from a first run to a professional."""
 
     WHO = ("new_runner", "pro_cyclist", "competitive_swimmer", "amateur_runner", "triathlete", "adaptive_athletes", "no_devices", "nothing_yet")
-    test_every_page = test_interactions = test_reduced_motion = None       # those are tested above
+    test_every_page = test_interactions = test_reduced_motion = test_garmin_watch_zone_display = None  # tested above
 
     @classmethod
     def setUpClass(cls):
