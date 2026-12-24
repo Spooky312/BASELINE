@@ -11,10 +11,23 @@ csv/
 activities/
 /fit/
 *.fit
+*.gpx
+*.tcx
+*.csv
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+backups/
 
 # Private notes
 /TODO.md
 /research/
+/.codex-context/
+/.codex/
+/.claude/
+/AGENTS.md
+/HANDOVER.md
 
 # Your data and settings, including copies of them
 data/

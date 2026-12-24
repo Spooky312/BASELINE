@@ -21,3 +21,20 @@ tests/
 .github/
 research/
 TODO.md
+
+# Local AI context, backups and downloaded health exports
+.codex-context/
+.codex/
+.claude/
+AGENTS.md
+HANDOVER.md
+backups/
+**/*.csv
+**/*.db
+**/*.db-*
+**/*.sqlite*
+**/*.fit
+**/*.gpx
+**/*.tcx
+.env.*
+!.env.example

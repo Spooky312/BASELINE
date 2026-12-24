@@ -1047,6 +1047,18 @@ function Sources({ state, log, onUnits, onImport, onBackup, onUpload, onSettings
       </div>
     </div>
 
+    <div class="section"><h2>Export data</h2></div>
+    <div class="card pad">
+      <div style=${{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+        <div style=${{ flex: 1, minWidth: "200px" }}>
+          <div style=${{ fontWeight: 650 }}>Full health and workout history</div>
+          <div class="muted" style=${{ fontSize: "13px", marginTop: "2px" }}>Download every saved reading, trend, sleep record, workout and its available sensor and route data in one CSV for analysis elsewhere.</div>
+          <div class="dim" style=${{ fontSize: "12px", marginTop: "5px" }}>The CSV contains personal health and location data. It is saved to your device.</div>
+        </div>
+        <a class="btn sm outline" href="/api/export.csv" download style=${{ textDecoration: "none" }}>Download CSV</a>
+      </div>
+    </div>
+
     <${window.Training.TrainingSettings} onUnits=${onUnits}/>
     <${OlderData} keyPresent=${state.key_present} running=${running} trigger=${state.sync?.trigger}/>
     <${RedoWorkouts} r=${state.redo} keyPresent=${state.key_present} running=${running}/>

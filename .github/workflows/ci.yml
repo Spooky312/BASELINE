@@ -21,10 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Refuse databases, exports, keys, research notes
-        run: |
-          bad=$(git ls-files | grep -E '(^|/)(\.env$|[^/]*\.db(-journal)?$|export[^/]*\.(zip|xml)$|[^/]*\.fit$|research/|TODO\.md$|csv/|data/|connect-personal-api-key$|[^/]*\.key$)' || true)
-          if [ -n "$bad" ]; then echo "These must never be committed:"; echo "$bad"; exit 1; fi
+      - name: Refuse databases, exports, keys and private notes
+        run: python3 tools/check_private_paths.py
       - name: Refuse anything that looks like a credential
         run: |
           if git grep -nIE '(BEGIN [A-Z ]*PRIVATE KEY|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})' -- . ':!.github/workflows/ci.yml'; then
