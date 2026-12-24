@@ -24,7 +24,7 @@ PERSONAL_RANGE = (
     "When enough history is available, your usual range is the mean plus or minus one standard deviation "
     "from the preceding 30 days, with at least seven readings."
 )
-BMI_REFERENCE = "CDC adult BMI screening reference: 18.5 to below 25 kg/m² for ages 20 and over."
+BMI_REFERENCE = "For adults aged 20 and over, the CDC BMI screening interval is 18.5 to below 25 kg/m²."
 SLEEP_REFERENCE = "The National Sleep Foundation recommends 7–9 hours for adults aged 18–64 and 7–8 hours from age 65."
 KG_TO_LB = 1 / 0.45359237
 

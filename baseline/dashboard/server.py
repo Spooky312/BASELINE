@@ -41,6 +41,8 @@ from baseline.dashboard import autosync
 from baseline.dashboard import garmin as garmin_mod
 from baseline.dashboard import recovery
 from baseline.dashboard.jobs import SyncJob
+from baseline.dashboard.recovery_evidence import explanations as recovery_explanations
+from baseline.dashboard.recovery_export import write_recovery_export
 from baseline.dashboard.trends_export import write_running_trend
 from baseline.ingest import pull as pull_mod
 from baseline.storage import backup as backup_mod
@@ -372,10 +374,11 @@ def recovery_snapshot(conn: sqlite3.Connection | None, today: date, now: datetim
                              "usual": {k: usual[k] for k in ("low", "high", "days", "window")} if usual else None,
                              "so_far": on == day and bool(spec.get("changes_all_day"))}
     units = units_in_use(conn) if conn is not None and has_table(conn, "raw_json") else saved.get("units", "metric")
-    return {"today": day, "as_of": now.isoformat(), "units": units, "settings": settings,
-            "timer": recovery.timer_snapshot(saved, now),
-            "intensity": recovery.weekly_intensity(data, today, settings["weekly_intensity_goal"]),
-            "hydration": recovery.hydration(data, today), "readings": readings}
+    snapshot = {"today": day, "as_of": now.isoformat(), "units": units, "settings": settings,
+                "timer": recovery.timer_snapshot(saved, now),
+                "intensity": recovery.weekly_intensity(data, today, settings["weekly_intensity_goal"]),
+                "hydration": recovery.hydration(data, today), "readings": readings}
+    return {**snapshot, "explanations": recovery_explanations(snapshot)}
 
 
 def highlights(conn, limit: int = 6) -> list[dict]:
@@ -2647,6 +2650,10 @@ def export_health_csv(conn: sqlite3.Connection | None, handle, today: date) -> N
         sleep.pop("stage_nights", None)
         if sleep.get("found"):
             record("sleep_summary", source="baseline", dataset="sleep", details=sleep)
+
+    recovery_data = recovery_snapshot(conn, today, datetime.now(timezone.utc))
+    intensity_weeks = recovery.intensity_history(conn, today) if "daily_metrics" in tables else ()
+    write_recovery_export(record, recovery_data, intensity_weeks)
 
     # A new database can exist before the first sync's migrations have finished.
     # The source records above are still exportable during that window.

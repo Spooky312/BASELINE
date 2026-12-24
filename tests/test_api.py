@@ -16,6 +16,7 @@ import unittest
 import urllib.error
 import urllib.request
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -61,7 +62,7 @@ class ApiTest(unittest.TestCase):
 
     # -- reads ---------------------------------------------------------------
     def test_page_and_assets(self):
-        for p in ("/", "/static/lib.js", "/static/views.js", "/static/running-trends.js", "/static/training.js",
+        for p in ("/", "/static/lib.js", "/static/views.js", "/static/running-trends.js", "/static/recovery.js", "/static/training.js",
                   "/static/pages.js", "/static/app.js"):
             with urllib.request.urlopen(self.base + p, timeout=5) as r:
                 self.assertEqual(r.status, 200, p)
@@ -264,6 +265,63 @@ class ApiTest(unittest.TestCase):
         missing, _ = next((row, d) for row, d in rows if row["field"] == "zone_distance_m"
                           and row["date"] == summary["date"] and d["zone"] == 0)
         self.assertEqual(missing["value"], "")
+
+    def test_recovery_empty_settings_readings_and_csv(self):
+        from recovery_samples import add_recovery_days  # noqa: PLC0415
+
+        srv = LiveServer(None)
+        self.addCleanup(srv.stop)
+        path = "/api/recovery"
+        empty = self.get(path, base=srv.base)
+        self.assertFalse(srv.db.exists(), "reading Recovery should not create a database")
+        self.assertEqual(empty["timer"]["state"], "missing")
+        self.assertIsNone(empty["intensity"]["weighted_minutes"])
+        self.assertIsNone(empty["hydration"]["value_ml"])
+        self.assertTrue(all(row is None for row in empty["readings"].values()))
+
+        def save(body, **kwargs):
+            return self.post(path, json.dumps(body).encode(), server=srv, **kwargs)
+
+        self.assertEqual(save({"timer_hours": 12}, token=False)[0], 403)
+        self.assertEqual(save({"timer_hours": 12}, headers={"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(save({"weekly_intensity_goal": 150, "age": True})[0], 400)
+        self.assertFalse(srv.db.exists(), "invalid settings should leave first-run storage untouched")
+        status, saved = save({"weekly_intensity_goal": 160, "timer_hours": 12, "age": 65, "height_cm": 180})
+        self.assertEqual(status, 200, saved)
+        self.assertEqual(saved["settings"], {"weekly_intensity_goal": 160, "age": 65, "height_cm": 180})
+        self.assertTrue(43190 <= saved["timer"]["seconds_left"] <= 43200)
+        self.assertIn("sync", self.get("/api/state", base=srv.base))
+
+        add_recovery_days(srv.db, date.fromisoformat(saved["today"]))
+        data = self.get(path, base=srv.base)
+        self.assertEqual((data["intensity"]["weighted_minutes"], data["intensity"]["goal_minutes"]), (50, 160))
+        self.assertEqual((data["hydration"]["value_ml"], data["hydration"]["goal_ml"], data["hydration"]["source"]),
+                         (2000, 2500, "garmin"))
+        self.assertEqual(data["readings"]["weight"]["value"], 72)
+        self.assertEqual(data["readings"]["hrv"]["usual"]["days"], 7)
+        self.assertEqual(data["readings"]["sleep_seconds"]["value"], 27000)
+        self.assertIn("7–8 hours", data["explanations"]["sleep_seconds"]["reference"])
+        self.assertIn("BMI of 22.2", data["explanations"]["weight"]["reference"])
+        self.assertEqual(set(data["explanations"]), {"timer", "intensity", "hydration", *data["readings"]})
+        self.assertEqual(save({"weekly_intensity_goal": 200, "height_cm": -1})[0], 400)
+        self.assertEqual(self.get(path, base=srv.base)["settings"]["weekly_intensity_goal"], 160)
+
+        with urllib.request.urlopen(srv.base + "/api/export.csv", timeout=30) as response:
+            rows = [r for r in csv.DictReader(io.TextIOWrapper(response, encoding="utf-8", newline=""))
+                    if r["dataset"].startswith("recovery_")]
+        weighted = [r for r in rows if r["dataset"] == "recovery_intensity" and r["field"] == "weighted_minutes"]
+        self.assertEqual({float(r["value"]) for r in weighted}, {30, 50})
+        self.assertTrue(all(r["record_type"] == "cross_engineered" for r in rows))
+        bmi = next(r for r in rows if r["dataset"] == "recovery_screening" and r["field"] == "bmi")
+        self.assertAlmostEqual(float(bmi["value"]), 22.2, places=1)
+        timer = next(r for r in rows if r["dataset"] == "recovery_timer")
+        self.assertEqual(json.loads(timer["details_json"])["basis"], "Watch estimate entered by user")
+
+        status, ended = save({"timer_hours": 0})
+        self.assertEqual((status, ended["timer"]["state"], ended["timer"]["seconds_left"]), (200, "ended", 0))
+        status, cleared = save({"timer_hours": None})
+        self.assertEqual((status, cleared["timer"]["state"]), (200, "missing"))
+        self.assertEqual(cleared["settings"], data["settings"])
 
     def test_day_week_sleep_load(self):
         s = self.get("/api/state")

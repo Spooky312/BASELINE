@@ -244,6 +244,56 @@ class BrowserTest(unittest.TestCase):
                 finally:
                     ctx.close()
 
+    def test_recovery_tab_and_metric_explanations(self):
+        from datetime import date  # noqa: PLC0415
+        from recovery_samples import add_recovery_days  # noqa: PLC0415
+
+        for view, viewport, scheme in VIEWS:
+            with self.subTest(view=view):
+                srv = LiveServer(None)
+                self.addCleanup(srv.stop)
+                endpoint = srv.base + "/api/recovery"
+                with urllib.request.urlopen(endpoint) as response:
+                    today = date.fromisoformat(json.load(response)["today"])
+                add_recovery_days(srv.db, today)
+                ctx, page, problems = self.open(viewport, scheme, reduced=True)
+                try:
+                    page.goto(srv.base)
+                    page.get_by_role("button", name="Recovery", exact=True).click()
+                    page.get_by_role("heading", name="Recovery", exact=True).wait_for()
+                    timer = page.get_by_role("timer", name="Watch recovery timer")
+                    timer.filter(has_text="No timer entered").wait_for()
+
+                    def save(button):
+                        with page.expect_response(lambda r: r.url == endpoint and r.request.method == "POST") as response:
+                            page.get_by_role("button", name=button, exact=True).click()
+                        self.assertTrue(response.value.ok)
+                        return response.value.json()
+
+                    page.get_by_label("Watch recovery hours").fill("2")
+                    self.assertEqual(save("Save timer")["timer"]["state"], "counting")
+                    page.get_by_label("Weekly intensity goal (minutes)").fill("170")
+                    intensity = save("Save goal")["intensity"]
+                    self.assertEqual((intensity["goal_minutes"], intensity["weighted_minutes"]), (170, 50))
+
+                    page.get_by_text("Age and height references", exact=True).click()
+                    page.get_by_label("Age (years)").fill("65")
+                    page.get_by_label("Height (cm)").fill("180")
+                    self.assertEqual(save("Save references")["settings"]["age"], 65)
+                    for label in ("Recovery timer", "Weekly intensity", "Hydration", "Weight", "Sleep duration",
+                                  "Heart rate variability", "Resting heart rate", "Body Battery", "Stress"):
+                        page.get_by_text(f"About {label}", exact=True).wait_for()
+                    page.get_by_text("About Sleep duration", exact=True).press("Enter")
+                    page.get_by_text(re.compile("7–8 hours")).wait_for()
+                    page.get_by_role("link", name="National Sleep Foundation recommendations").wait_for()
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 1)
+                    self.assertEqual(problems, [])
+                except Exception as e:
+                    keep_evidence(page, f"{view} Recovery tab", problems, e)
+                    raise
+                finally:
+                    ctx.close()
+
 
 # Chart text that runs past the edge of its chart, so part of it can't be read.
 CUT_OFF = """els => els.filter(e => {
@@ -257,6 +307,7 @@ class PeopleTest(BrowserTest):
     WHO = ("new_runner", "pro_cyclist", "competitive_swimmer", "amateur_runner", "triathlete", "adaptive_athletes", "no_devices", "nothing_yet")
     test_every_page = test_interactions = test_reduced_motion = test_garmin_watch_zone_display = None  # tested above
     test_running_trends_planning = None
+    test_recovery_tab_and_metric_explanations = None
 
     @classmethod
     def setUpClass(cls):
