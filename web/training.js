@@ -127,7 +127,7 @@ function MetricCard({ card, sport, nav, i }) {
       ${!card.warning && html`<${Recent} card=${card} color=${color}/>`}</div>`}
     <${Warning} text=${card.warning}/>
   </div><div class="metric-info-inset"><${MetricHelp} category="sport" metric=${`${sport}/${card.name}`} label=${card.label}
-    fallback=${{ meaning: card.what, method: card.how.method, limitations: card.how.limits, sources: card.how.sources }} compact=${true}/></div></div>`;
+    fallback=${{ meaning: card.what, sources: card.how.sources }} compact=${true}/></div></div>`;
 }
 
 function SportPage({ sport, nav }) {
@@ -283,8 +283,7 @@ function TrainingMetric({ arg, query, nav, syncFinished }) {
       ${m.reason && m.state !== "not_enough" && html`<div class="note info" style=${{ marginTop: "10px", fontSize: "13px" }}>${m.reason}</div>`}
       ${m.coverage && html`<div class="muted" style=${{ fontSize: "12.5px", marginTop: "8px" }}>${`Heart rate on ${m.coverage.samples + m.coverage.average} of ${m.coverage.sessions} workouts.`}</div>`}
       <${MetricHelp} category="sport" metric=${`${sport}/${name}`} label=${m.label}
-        summary="How this works" comparison=${m.zones_from} fallback=${{ meaning: m.what, method: m.how.method, studied: m.how.studied,
-          limitations: m.how.limits, choices: m.how.choices, sources: m.how.sources }}/>
+        summary="How this works" comparison=${m.zones_from} fallback=${{ meaning: m.what, sources: m.how.sources }}/>
     </div></div>`;
 }
 

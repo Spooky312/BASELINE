@@ -283,9 +283,11 @@ class BrowserTest(unittest.TestCase):
                     for label in ("Recovery timer", "Weekly intensity", "Hydration", "Weight", "Sleep duration",
                                   "Heart rate variability", "Resting heart rate", "Body Battery", "Stress"):
                         page.get_by_text(f"About {label}", exact=True).wait_for()
-                    page.get_by_text("About Sleep duration", exact=True).press("Enter")
-                    page.get_by_text(re.compile("7–8 hours")).wait_for()
-                    page.get_by_role("link", name="National Sleep Foundation recommendations").wait_for()
+                    sleep = page.get_by_text("About Sleep duration", exact=True)
+                    sleep.press("Enter")
+                    box = sleep.locator("..").locator(".metric-explanation-content")
+                    box.locator(".metric-explanation-text").filter(has_text="7–8 hours").wait_for()
+                    box.get_by_role("link", name="National Sleep Foundation recommendations").wait_for()
                     self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 1)
                     self.assertEqual(problems, [])
                 except Exception as e:
@@ -307,7 +309,13 @@ class BrowserTest(unittest.TestCase):
                     self.visit(page, "")
                     steps = page.locator('summary[aria-label="About Steps"]').first
                     steps.press("Enter")
-                    steps.locator("..").get_by_text(re.compile("6,000–8,000 steps")).wait_for()
+                    box = steps.locator("..").locator(".metric-explanation-content")
+                    box.get_by_text(re.compile("6,000–8,000 steps")).wait_for()
+                    self.assertLessEqual(len(re.split(r"(?<=[.!?])\s+", box.locator(".metric-explanation-text").inner_text())), 4)
+                    links = box.get_by_role("list", name="References").get_by_role("link")
+                    self.assertEqual(links.count(), 1)
+                    self.assertEqual(links.first.get_attribute("href"), "https://pubmed.ncbi.nlm.nih.gov/35247352/")
+                    self.assertEqual(box.locator("dl").count(), 0, "use a short paragraph instead of a glossary")
                     self.assertTrue(page.url.endswith("#/"), "opening help should leave the metric card in place")
                     steps.press("Enter")
                     steps.locator("..").get_by_text(re.compile("6,000–8,000 steps")).wait_for(state="hidden")
@@ -318,9 +326,11 @@ class BrowserTest(unittest.TestCase):
                     page.get_by_role("link", name="AHA resting pulse").wait_for()
 
                     self.visit(page, "training/running/pace")
-                    page.get_by_text("How this works", exact=True).click()
-                    page.get_by_text(re.compile("lower.*faster", re.I)).first.wait_for()
-                    page.locator(".metric-explanation-content").get_by_text("Method", exact=True).wait_for()
+                    sport = page.get_by_text("How this works", exact=True)
+                    sport.click()
+                    sport_box = sport.locator("..").locator(".metric-explanation-content")
+                    sport_box.get_by_text(re.compile("lower.*faster", re.I)).wait_for()
+                    sport_box.get_by_role("list", name="References").get_by_role("link").first.wait_for()
 
                     self.visit(page, "field/hk.WalkingSpeed")
                     page.get_by_text("About Walking Speed", exact=True).click()
@@ -346,7 +356,8 @@ class BrowserTest(unittest.TestCase):
                     columns.click()
                     column = columns.locator("..").locator(".metric-explanation > summary").first
                     column.click()
-                    column.locator("..").get_by_text("What it measures", exact=True).wait_for()
+                    column.locator("..").locator(".metric-explanation-text").wait_for()
+                    column.locator("..").get_by_role("list", name="References").get_by_role("link").first.wait_for()
 
                     self.visit(page, self.routes[-1])
                     page.get_by_role("tab", name="Splits", exact=True).click()

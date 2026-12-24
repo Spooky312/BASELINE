@@ -149,9 +149,9 @@ starts closed.
 | **Technique** | How am I moving? | Cadence, stroke rate. There are no targets |
 | **Advanced** | More detailed or experimental numbers | Decoupling, SWOLF, ACWR, experimental critical speed |
 
-- **Every metric works the same way:** a plain sentence, its latest value, and
-  its own graph. **How this works** gives the method, its limits and who it was
-  studied on, and says which limits are the app's own choice.
+- Each sport metric shows a short description, its latest value and its own
+  graph. **How this works** explains the reading in plain language and links
+  to its study or guide.
 - **There are no skill levels.** What you see depends on what you've recorded.
   Metrics you've never recorded data for, such as power without a power meter,
   are hidden. Otherwise they say what's missing. Missing data is never shown as 0.
@@ -370,8 +370,8 @@ private.
 ### Reading the numbers
 
 - Open **About** beside a metric, or **Metric explanations** below a chart or
-  table, to see what the value measures, what higher and lower mean, and the
-  applicable reference and sources. [Metric explanations](docs/metric-explanations.md)
+  table, for a short explanation followed by applicable ranges and source
+  links. [Metric explanations](docs/metric-explanations.md)
 - **Your usual range** is the mean ± one standard deviation of the 30 days
   before the latest reading. It describes you; it isn't a medical norm.
 - **Metric details show when readings were taken and where they came from.**

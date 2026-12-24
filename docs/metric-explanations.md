@@ -1,6 +1,6 @@
 # Metric explanations
 
-Open **About** next to a reading to see what it measures and how to interpret higher or lower values. On a chart or table, use **Metric explanations** or **Column explanations** to find the explanation for each repeated series. A sport trend's detail page calls this section **How this works**. Keyboard users can open and close these sections with Enter or Space.
+Open **About** next to a reading for a short explanation of what it measures and how to read it. Relevant ranges and links to a study, guide or device article follow the explanation. Use **Metric explanations** or **Column explanations** for a chart or table. On sport trend details, open **How this works**. Use Enter or Space to open and close the boxes with a keyboard.
 
 | Where | What is explained |
 | --- | --- |
@@ -30,4 +30,16 @@ Open **About** next to a reading to see what it measures and how to interpret hi
 | Nutrition | Adult energy-share ranges, athlete protein guidance and label Daily Values. The amount shown depends on the completeness of your food log. [National Academies](https://www.nationalacademies.org/read/27957/chapter/5), [Thomas et al.](https://pubmed.ncbi.nlm.nih.gov/26891166/), [FDA](https://www.fda.gov/food/nutrition-facts-label/daily-value-nutrition-and-supplement-facts-labels) |
 | Garmin Sleep Score | The device's four score categories. [Garmin sleep tracking](https://support.garmin.com/en-US/?faq=mBRMf4ks7XAQ03qtsbI8J6) |
 
-The app uses the same explanation catalogue across pages. `baseline/dashboard/metric_evidence.py` links raw fields to an exact measurement and compatible units. Training definitions use the existing sport registry, including its methods, study populations and limitations. Recovery references use the preferences already stored in the local database. The explanations come from the local dashboard and their citations open only when clicked.
+## Chart statistics
+
+**Count** is the number of included records, such as workouts or days with a reading. **Coverage** is how much of the selected interval those records represent. Check coverage before comparing totals or averages where devices were worn for different lengths of time. [NIST guide to percentiles](https://itl.nist.gov/div898/handbook/prc/section2/prc262.htm)
+
+## Paired workout measurements
+
+Baseline compares speed, distance or power with heart rate over parts of a workout where both readings are available. **Metres per beat** divides matched distance by estimated heartbeats. **Watts per bpm** divides average power by average heart rate over matching samples.
+
+**Running efficiency** adjusts speed for hills before comparing distance per heartbeat. **Aerobic decoupling** compares adjusted speed per heartbeat across the first and second halves of a steady run. Compare similar workouts with good sensor coverage. [Training metric inventory](training-metric-inventory.md)
+
+## About this guide
+
+The app uses the same explanation catalogue across pages. `baseline/dashboard/metric_evidence.py` links raw fields to an exact measurement and compatible units. The sport registry in `baseline/training/metrics.py` holds the full methods, study populations and limitations. Recovery references use the preferences already stored in the local database. Source pages open when you click their links.

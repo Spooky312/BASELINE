@@ -6,11 +6,11 @@ Extend Recovery's **About** boxes to the metrics on Today, Trends, individual me
 
 | Phase | Branch | Deliverable |
 | --- | --- | --- |
-| Plan | `codex/metric-explanations` | Inventory the metric surfaces and agree on what qualifies as a reference range. |
-| Evidence | `codex/metric-explanations-evidence` | Add shared source metadata, reviewed health reference text, sport-specific direction and specialist metric descriptions. Reuse Recovery and the training registry. |
-| Interface | `codex/metric-explanations-ui` | Apply the shared, keyboard-accessible component to overview cards, detail views, workout charts and tables, and source fields. Keep it outside existing navigation actions. |
-| Verification | `codex/metric-explanations-tests` | Check registry completeness, reference applicability and unfamiliar fields, then exercise the surfaces with synthetic browser and API data. |
-| Integration | `codex/metric-explanations` | Merge the branches, update the README and evidence guide, verify the outgoing files and CI, and open the PR for review. Record meaningful steps in private local context. |
+| Plan | `feature/metric-explanations` | Inventory the metric surfaces and agree on what qualifies as a reference range. |
+| Evidence | `feature/metric-explanations-evidence` | Add shared source metadata, reviewed health reference text, sport-specific direction and specialist metric descriptions. Reuse Recovery and the training registry. |
+| Interface | `feature/metric-explanations-ui` | Apply the shared, keyboard-accessible component to overview cards, detail views, workout charts and tables, and source fields. Keep it outside existing navigation actions. |
+| Verification | `feature/metric-explanations-tests` | Check registry completeness, reference applicability and unfamiliar fields, then exercise the surfaces with synthetic browser and API data. |
+| Integration | `feature/metric-explanations` | Merge the branches, update the README and evidence guide, verify the outgoing files and CI, and open the PR for review. Record meaningful steps in private local context. |
 
 ## Reference rules
 

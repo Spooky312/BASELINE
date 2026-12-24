@@ -6,11 +6,11 @@ The Running tab will help you review how consistently you trained and how much o
 
 | Phase | Branch | Acceptance |
 | --- | --- | --- |
-| 1. Project layout and refactor | `codex/baseline-layout` | Group Python modules by responsibility. Separate stateful services from the HTTP entry point. Verify the launcher, command-line tools, static assets and tests against the new layout before starting the features. |
-| 2. Week structure | `codex/trends-week-structure` | Show a Monday–Sunday history with session counts, run days, gaps, duration and separate outdoor and indoor totals. Link to the longest outdoor run when its distance is known. Mark the current week as in progress. |
-| 3. Intensity mix | `codex/trends-intensity-mix` | Reclassify samples against one set of BPM floors. Allow an explicit save or replacement of that reference. Show sampled time and estimated distance with separate coverage. |
-| 4. Trends interface | `codex/trends-planning-ui` | Put both views on Trends → Running. Match the existing period controls, support keyboard and touch, and make missing measurements, preview zones and the incomplete week visible. |
-| 5. Integration and documentation | `codex/trends-training-planning` | Merge the sub-branches locally. Add typed CSV rows for calculated values, exercise both features end to end with synthetic data, and update the README and metric documentation. |
+| 1. Project layout and refactor | `feature/baseline-layout` | Group Python modules by responsibility. Separate stateful services from the HTTP entry point. Verify the launcher, command-line tools, static assets and tests against the new layout before starting the features. |
+| 2. Week structure | `feature/trends-week-structure` | Show a Monday–Sunday history with session counts, run days, gaps, duration and separate outdoor and indoor totals. Link to the longest outdoor run when its distance is known. Mark the current week as in progress. |
+| 3. Intensity mix | `feature/trends-intensity-mix` | Reclassify samples against one set of BPM floors. Allow an explicit save or replacement of that reference. Show sampled time and estimated distance with separate coverage. |
+| 4. Trends interface | `feature/trends-planning-ui` | Put both views on Trends → Running. Match the existing period controls, support keyboard and touch, and make missing measurements, preview zones and the incomplete week visible. |
+| 5. Integration and documentation | `feature/trends-training-planning` | Merge the sub-branches locally. Add typed CSV rows for calculated values, exercise both features end to end with synthetic data, and update the README and metric documentation. |
 | 6. Publication | PR to `main` | Review outgoing commit trees and scan for credentials before pushing. Require GitHub CI, including the privacy, coverage, browser and Docker jobs. Merge the verified head, build the merged source, back up local data, confirm the server and container are idle, and redeploy. |
 
 ## Calculation rules

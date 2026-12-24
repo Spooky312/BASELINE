@@ -6,13 +6,13 @@ Add **Recovery** as a top-level tab. It will bring a workout recovery timer, a w
 
 | Phase | Branch | Deliverable |
 | --- | --- | --- |
-| 1. Plan | `codex/recovery` | Confirm which supported Garmin and Apple fields exist, how each number is calculated, and which targets are backed by evidence. |
+| 1. Plan | `feature/recovery` | Confirm which supported Garmin and Apple fields exist, how each number is calculated, and which targets are backed by evidence. |
 | 2. Regression audit | `testing` | Keep a dedicated unit and regression branch. Audit the recent CSV, recorded Garmin zones, Running Trends and packaged entry points. Add synthetic tests for concrete gaps. Merge the reviewed tests through the integration branch. |
-| 3. Recovery data and settings | `codex/recovery-data` | Build a local Recovery API and CSV provenance. Persist personal inputs with the existing preferences store. Test blank, zero, stale and partial data plus settings validation. |
-| 4. Recovery interface | `codex/recovery-ui` | Add the desktop and mobile tab, countdown gauge, goal input and metric cards. Show missing data and the date of each recorded value. |
-| 5. Metric explanations | `codex/recovery-explanations` | Give every Recovery metric a box explaining what it measures, how to interpret changes, which reference applies and what the source supports. |
-| 6. Integration and release | `codex/recovery` | Merge the phase branches, exercise the complete page with synthetic API and browser tests, update README and public documentation, and verify the outgoing files and commit history. Merge the exact CI-tested head to main and verify the local Docker deployment after backup and idle checks. Keep the testing branch available. |
-| 7. First-sync follow-up | `testing`, `codex/recovery-first-sync-status` | The first post-merge CI run reproduced an earlier sync-status failure. Add its regression test to `testing`, make SQLite schema setup atomic and keep the job status available during initialisation. Verify the fix in CI and redeploy through the same gates. |
+| 3. Recovery data and settings | `feature/recovery-data` | Build a local Recovery API and CSV provenance. Persist personal inputs with the existing preferences store. Test blank, zero, stale and partial data plus settings validation. |
+| 4. Recovery interface | `feature/recovery-ui` | Add the desktop and mobile tab, countdown gauge, goal input and metric cards. Show missing data and the date of each recorded value. |
+| 5. Metric explanations | `feature/recovery-explanations` | Give every Recovery metric a box explaining what it measures, how to interpret changes, which reference applies and what the source supports. |
+| 6. Integration and release | `feature/recovery` | Merge the phase branches, exercise the complete page with synthetic API and browser tests, update README and public documentation, and verify the outgoing files and commit history. Merge the exact CI-tested head to main and verify the local Docker deployment after backup and idle checks. Keep the testing branch available. |
+| 7. First-sync follow-up | `testing`, `feature/recovery-first-sync-status` | The first post-merge CI run reproduced an earlier sync-status failure. Add its regression test to `testing`, make SQLite schema setup atomic and keep the job status available during initialisation. Verify the fix in CI and redeploy through the same gates. |
 
 ## Data and interpretation
 

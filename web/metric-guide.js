@@ -3,13 +3,9 @@
 const { html, useEffect, useState, useFetch } = window.H;
 const { createContext, useContext } = window.React;
 const Guide = createContext(null);
-const SECTIONS = [
-  ["meaning", "What it measures"], ["direction", "How to read it"], ["reference", "Reference"],
-  ["comparison", "Your comparison"], ["method", "Method"], ["studied", "Who it was studied on"],
-  ["limitations", "What affects it"], ["choices", "This app's own choices"],
-];
 const GARMIN = { title: "Garmin Personal API", url: "https://developer.garmin.com/gc-developer-program/personal/swagger-docs/" };
 const APPLE = { title: "Apple HealthKit data types", url: "https://developer.apple.com/documentation/healthkit/data-types" };
+const BASELINE = { title: "Baseline metric guide", url: "https://github.com/Spooky312/BASELINE/blob/main/docs/metric-explanations.md" };
 
 function GuideProvider({ refreshKey, children }) {
   const [version, setVersion] = useState(0);
@@ -22,17 +18,18 @@ function GuideProvider({ refreshKey, children }) {
   return html`<${Guide.Provider} value=${data}>${children}<//>`;
 }
 
-function ExplanationBox({ evidence, label, compact = false, summary }) {
+function ExplanationBox({ evidence, label, context, compact = false, summary }) {
   const [open, setOpen] = useState(false);
   if (!evidence) return null;
   const title = `About ${label}`;
+  const sources = evidence.sources?.length ? evidence.sources.slice(0, 2) : [BASELINE];
   return html`<details class=${"metric-explanation" + (compact ? " compact-help" : "")} onToggle=${e => setOpen(e.currentTarget.open)}>
     <summary aria-label=${summary || compact ? title : undefined}>${summary || (compact ? "About" : title)}</summary>
     ${open && html`<div class="metric-explanation-content">
-      <dl>${SECTIONS.filter(([key]) => evidence[key]).map(([key, heading]) => html`<div key=${key}>
-        <dt>${heading}</dt><dd>${evidence[key]}</dd></div>`)}</dl>
-      ${evidence.sources?.length > 0 && html`<ul aria-label="Sources">${evidence.sources.map(({ title: name, url }) =>
-        html`<li key=${url}><a href=${url} target="_blank" rel="noopener noreferrer">${name}</a></li>`)}</ul>`}
+      <p class="metric-explanation-text">${[evidence.meaning, evidence.direction, evidence.reference].filter(Boolean).join(" ")}</p>
+      ${context && html`<p class="metric-explanation-context">${context}</p>`}
+      <ul class="metric-references" role="list" aria-label="References">${sources.map(({ title: name, url }) =>
+        html`<li key=${url}><a href=${url} target="_blank" rel="noopener noreferrer">${name}</a></li>`)}</ul>
     </div>`}
   </details>`;
 }
@@ -43,13 +40,11 @@ function sourceFallback({ label, field, unit, source, kind }) {
   const unitText = unit ? ` in ${unit}` : "";
   const id = field && field !== label ? ` (source field ${field})` : "";
   return {
-    meaning: `${label}${id} is reported${unitText}${provider ? ` by ${provider}` : " in this view"}.`,
+    meaning: `${label}${id} is recorded${unitText}${provider ? ` by ${provider}` : ""}.`,
     direction: kind === "status"
-      ? "This is a reported category. Compare its label and date with the device's other categories."
-      : "Higher and lower describe the reported value. Compare the same field, source, units and recording conditions.",
-    reference: "A validated target range is unavailable for this field.",
-    limitations: "The interpretation depends on how this field was measured, estimated or recorded.",
-    sources: provider === "Garmin" ? [GARMIN] : provider === "Apple Health" ? [APPLE] : [],
+      ? "Compare the reported category with earlier readings."
+      : "Compare readings from the same source and unit. A validated target range is unavailable.",
+    sources: [provider === "Garmin" ? GARMIN : provider === "Apple Health" ? APPLE : BASELINE],
   };
 }
 
@@ -74,8 +69,7 @@ function MetricHelp({ metric, category = "health", field, label, unit, source, k
   const entry = kind === "status" ? null : lookup(data, category, metric, field, unit, title);
   const evidence = entry || fallback ||
     sourceFallback({ label: title, field, unit, source, kind });
-  return html`<${ExplanationBox} label=${title} evidence=${{ ...evidence, method: method || evidence.method, comparison }}
-    compact=${compact} summary=${summary}/>`;
+  return html`<${ExplanationBox} label=${title} evidence=${evidence} context=${method || comparison} compact=${compact} summary=${summary}/>`;
 }
 
 function MetricKey({ items, title = "Metric explanations" }) {

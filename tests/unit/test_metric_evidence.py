@@ -1,6 +1,7 @@
 """Coverage and applicability of the shared metric explanations."""
 from __future__ import annotations
 
+import re
 import unittest
 
 import common  # noqa: F401 - isolate the test process before loading Baseline
@@ -22,12 +23,29 @@ class MetricEvidenceTest(unittest.TestCase):
         for category in ("health", "sport", "measures"):
             for key, info in self.guide[category].items():
                 with self.subTest(category=category, key=key):
-                    self.assertTrue(all(info[field] for field in ("meaning", "direction", "reference", "limitations")))
+                    self.assertTrue(all(info[field] for field in ("meaning", "direction", "limitations")))
+                    self.assertTrue(info["sources"])
         for m in METRICS:
             for sport in m.sports:
                 info = self.guide["sport"][f"{sport}/{m.name}"]
                 self.assertEqual((info["method"], info["studied"], info["choices"]), (m.how, m.studied, m.choices))
-                self.assertEqual([(s["title"], s["url"]) for s in info["sources"]], list(m.sources))
+                if m.sources:
+                    self.assertEqual([(s["title"], s["url"]) for s in info["sources"]], list(m.sources))
+
+    def test_brief_copy_and_sources_for_every_explanation(self):
+        populated = {"settings": {"age": 65, "height_cm": 180}, "readings": {"weight": {"value": 72}}, "units": "imperial"}
+        for settings in (self.snapshot, populated):
+            guide = metric_guide(settings)
+            for category, entries in (("health", guide["health"]), ("sport", guide["sport"]),
+                                      ("measures", guide["measures"]), ("recovery", recovery_explanations(settings))):
+                for key, info in entries.items():
+                    with self.subTest(category=category, key=key):
+                        prose = " ".join(info[part] for part in ("meaning", "direction", "reference") if info[part])
+                        # One sentence of per-view context can follow this shared copy.
+                        self.assertLessEqual(len(re.split(r"(?<=[.!?])\s+", prose)), 4)
+                        self.assertLessEqual(len(prose.split()), 60)
+                        self.assertTrue(info["sources"])
+                        self.assertTrue(all(s["title"] and s["url"].startswith("https://") for s in info["sources"]))
 
     def test_context_for_published_references_and_device_values(self):
         health, measures = self.guide["health"], self.guide["measures"]
@@ -40,7 +58,7 @@ class MetricEvidenceTest(unittest.TestCase):
         self.assertIn("1.2–2.0 g per kg", measures["protein"]["reference"])
         self.assertIn("1,300 mg", measures["calcium"]["reference"])
         recovery = recovery_explanations(self.snapshot)
-        for key in ("hrv", "body_battery", "stress", "hydration", "weight", "sleep_seconds"):
+        for key in ("hrv", "body_battery", "stress", "hydration", "weight", "sleep_seconds", "resting_hr"):
             self.assertEqual(health[key], recovery[key])
 
     def test_raw_reference_targets_exist_and_are_exact(self):
